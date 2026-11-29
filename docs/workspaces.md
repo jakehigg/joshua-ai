@@ -298,8 +298,9 @@ tool, so it cannot read on from a cut: the note tells it to call the tool again
 for a smaller part, or to give the whole reading to a subagent. The cut is the
 last step of the call, so the call log, the refusal check, and the items of the
 workspace all read the whole result; a cut result keeps no structured copy of
-itself, because that copy is the same text again. A turn of any other chat gets
-the whole result.
+itself, because that copy is the same text again, so the tool list of a
+workspace session declares no output schema either. A turn of any other chat
+gets the whole result.
 
 **`read_file` reads a window.** One `read_file` of the files server gives
 `files.read_default_lines` (500) lines, with a header that names the lines, the

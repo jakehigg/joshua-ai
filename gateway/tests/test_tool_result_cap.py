@@ -8,6 +8,8 @@ agent would read it: at the end of the proxy, after every hook.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from conftest import gateway_session
 from joshua_gateway import tool_result_cap
@@ -84,6 +86,13 @@ async def _call(app, headers: dict[str, str], tool: str, args: dict | None = Non
             return await session.call_tool(tool, args or {})
 
 
+async def _schemas(app, headers: dict[str, str]) -> dict[str, Any]:
+    async with lifespan(app):
+        async with gateway_session(app, "/documents", "core", headers) as session:
+            listed = await session.list_tools()
+            return {tool.name: tool.output_schema for tool in listed.tools}
+
+
 def _texts(result) -> list[str]:
     return [block.text for block in result.content if isinstance(block, TextContent)]
 
@@ -138,6 +147,23 @@ async def test_the_parts_after_the_cut_are_one_note(app):
     assert second.startswith("b" * 100)
     assert "Cut here" in second
     assert "1 more part(s) of this result are not here" in note
+
+
+async def test_a_workspace_session_lists_no_output_schema(app):
+    """A cut result has no structured copy, so a client must not expect one."""
+    assert await _schemas(app(), STAMPED) == {
+        "long_text": None,
+        "three_parts": None,
+        "text_and_link": None,
+    }
+
+
+async def test_another_chat_lists_the_output_schema_of_the_upstream(app):
+    assert (await _schemas(app(), PLAIN))["long_text"] is not None
+
+
+async def test_the_output_schema_stays_when_the_cut_is_off(app):
+    assert (await _schemas(app(0), STAMPED))["long_text"] is not None
 
 
 async def test_a_block_that_is_not_text_stays(app):

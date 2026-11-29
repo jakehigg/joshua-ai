@@ -242,7 +242,11 @@ def cap_result(res: Any, limit: int) -> Any:
     not text, an image or a resource link, passes through whole. A result that
     was cut keeps no structured copy of itself, because that copy is the same
     text again. ``tool_result_cap`` says why a workspace turn has a limit.
+
+    A limit of 0 or less cuts nothing, so the result passes through whole.
     """
+    if limit <= 0:
+        return res
     blocks: list[Any] = []
     budget, dropped, was_cut = limit, 0, False
     for block in getattr(res, "content", None) or []:
@@ -299,7 +303,10 @@ def build_upstream_server(
     succeeds is handed to ``on_workspace_result``. A call from any other chat
     carries no such key. The result of a call from a workspace is cut to
     ``workspaces.tool_result_max_chars`` characters by :func:`cap_result`,
-    after every hook has read it whole.
+    after every hook has read it whole. A cut result keeps no structured copy,
+    so the tool list of a workspace session declares no output schema either: a
+    client that validates a result against that schema would otherwise refuse
+    the cut one.
     """
 
     async def forward(fn: Callable[[ClientSession], Awaitable[Any]]) -> Any:
@@ -314,6 +321,8 @@ def build_upstream_server(
         person, group = person_ctx.get(), group_ctx.get()
         result = await forward(lambda session: session.list_tools())
         tools = [t for t in result.tools if permits(link.spec, t.name, person, group)]
+        if workspace_ctx.get() and tool_result_cap.workspace_limit() > 0:
+            tools = [t.model_copy(update={"output_schema": None}) for t in tools]
         return types.ListToolsResult(tools=tools)
 
     async def on_call_tool(ctx, params):

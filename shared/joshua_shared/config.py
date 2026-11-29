@@ -1645,6 +1645,7 @@ class JoshuaConfig(_Model):
         "workspaces",
         "code_execution",
         "subagent",
+        "files",
         mode="before",
     )
     @classmethod

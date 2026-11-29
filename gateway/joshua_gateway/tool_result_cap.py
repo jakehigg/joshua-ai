@@ -11,6 +11,11 @@ every tool call of every upstream and of the builtin servers passes.
 The cut is for the workspace thread alone. Every other chat gets the whole
 result, because a normal chat does not read a repository turn after turn.
 
+A cut result keeps no structured copy of itself, because that copy is the same
+text again, so the tool list of a workspace session declares no output schema
+either: a client that validates a result against that schema would otherwise
+refuse the cut one.
+
 The agent has no file tool, so it cannot read on from a cut result: the note
 says what it can do instead. Ask the tool again for a smaller part, or send the
 whole reading job to a subagent, which reads it all in a session of its own and
