@@ -31,6 +31,14 @@
 // Joshua leaves its draft in the browser (draft.ts); the next open offers to
 // send it again, and a send with a file shows a progress toast.
 //
+// A row another screen wrote arrives over the chat socket of the thread
+// (useLive.ts): the message of another person of a shared workspace, and
+// Joshua's answer chunk by chunk, each on screen with no call of this screen's
+// own (store.ts `applyLive`). A finished answer loads the newest page, so a
+// live row takes its transcript id. While the socket is not there the screen
+// reads the history on a timer instead (useHistory.ts), which is how the chat
+// works in a browser, or behind a proxy, that has no socket at all.
+//
 // Text that is typed and not sent is a draft on the server, for this thread
 // and this person (useComposerDraft.ts): the composer finds it again after a
 // reload, on another device, and when the person comes back from another
@@ -87,6 +95,7 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError, getJson } from "../api/client";
+import type { LiveEvent } from "../api/stream";
 import { getWorkspace, linkOf, markRead, type Workspace } from "../api/workspaces";
 import Shell, { useNavDrawer, type Session } from "../shell/Shell";
 import ErrorLine from "../ui/ErrorLine";
@@ -111,8 +120,9 @@ import { rememberPerson } from "./Home";
 import { Divider } from "./Divider";
 import { MessageList } from "./MessageList";
 import { validPerson } from "./people";
-import { EMPTY_VIEW, type ChatMessage, type View } from "./store";
+import { applyLive, EMPTY_VIEW, type ChatMessage, type View } from "./store";
 import { useHistory } from "./useHistory";
+import { useLive } from "./useLive";
 import { useTurn, type Upload } from "./useTurn";
 import { useKeyboardFit } from "./viewport";
 import { PanelWidthsPerson, usePanelWidths } from "./widths";
@@ -204,7 +214,21 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     view.pending !== null,
   );
   const polling = !turn.running && (view.pending !== null || detached !== null);
-  // A shared workspace has other writers: its history refreshes on its own.
+  // The chat socket of this thread: a row another person wrote arrives here,
+  // with no call of this screen's own. A finished answer is in the transcript,
+  // so the page is loaded again and the live rows take their row ids.
+  const onLive = useCallback(
+    (event: LiveEvent) => {
+      setMessages((messages) => applyLive(messages, event));
+      if (event.type === "done" || event.type === "error") refreshRef.current();
+    },
+    [setMessages],
+  );
+  // A reconnect missed the rows of the time it was away.
+  const onMissed = useCallback(() => refreshRef.current(), []);
+  const live = useLive(person, { workspace, onEvent: onLive, onMissed });
+  // A shared workspace has other writers, so its history refreshes on its own
+  // while the socket is not there to push their rows.
   const history = useHistory(
     person,
     setView,
@@ -212,7 +236,7 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     showToast,
     workspace,
     polling,
-    ws?.shared ?? false,
+    (ws?.shared ?? false) && live.polling,
   );
   refreshRef.current = history.refresh;
   // The stream is gone: look for the turn now, not at the first poll.

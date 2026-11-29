@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CLIENT_HEADER, clientId } from "../api/stream";
 import * as draft from "./draft";
 import { repliesWith, stubXhr } from "./fakeXhr";
 import type { ChatMessage } from "./store";
@@ -359,7 +360,12 @@ describe("useTurn", () => {
     expect(form.get("text")).toBe("what is on this?");
     expect((form.get("file") as File).name).toBe("photo.png");
     expect((form.get("file") as File).type).toBe("image/png");
-    expect(sent[0]?.headers).toEqual({ Accept: "text/event-stream" });
+    // The turn names the screen that sent it, so the chat socket of that
+    // screen knows the rows it already shows (api/stream.ts).
+    expect(sent[0]?.headers).toEqual({
+      Accept: "text/event-stream",
+      [CLIENT_HEADER]: clientId(),
+    });
     expect(hook.result.current.messages[0]).toMatchObject({ role: "person", fileName: "photo.png", file: photo });
     // Retry sends the same text with the same file.
     act(() => hook.result.current.turn.retry(hook.result.current.messages[1] as ChatMessage));

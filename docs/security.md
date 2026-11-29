@@ -301,10 +301,14 @@ failure is never cached. Every write of the viewer checks the `Origin` header,
 the sign-in and the change of a secret among them.
 
 A chat route of the viewer (`/api/v1/chat/<person>/...`: the turns, the
-history, the hold, and the draft) acts for the person of its path. The path
-must name the person of the cookie. Any other id gets 403, whether Joshua
-knows that person or not, so one person cannot read or write the chat of
-another, and the answer tells nobody who else is on the roster.
+history, the hold, the draft, and the socket) acts for the person of its path.
+The path must name the person of the cookie. Any other id gets 403, whether
+Joshua knows that person or not, so one person cannot read or write the chat of
+another, and the answer tells nobody who else is on the roster. The socket
+carries the same rule in a close code, because a handshake has no body:
+`/api/v1/chat/<person>/stream` is closed with 4403 before it is accepted, and
+a workspace thread is open only to the people core gives the workspace to.
+[contracts.md](contracts.md#the-chat-socket) has the codes.
 
 The viewer serves plain HTTP. Terminate TLS at a reverse proxy, and keep the
 address on a network you trust: this is the interface of one instance for the

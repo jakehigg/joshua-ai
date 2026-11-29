@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryMessage, HistoryPage } from "../api/client";
+import type { LiveEvent, LiveRow } from "../api/stream";
 import {
   EMPTY_VIEW,
   appendMessage,
+  applyLive,
   fromServer,
   keepLocal,
   prependOlder,
@@ -133,6 +135,82 @@ describe("a silent reply in a history page", () => {
   it("keeps a person text of that word, and a failed row", () => {
     const rows = [row(1, "person", "[IGNORE]"), row(2, "joshua", "[IGNORE]", "failed")];
     expect(reconcile(EMPTY_VIEW, page(rows)).messages).toHaveLength(2);
+  });
+});
+
+describe("a row of the chat socket", () => {
+  const liveRow = (extra: Partial<LiveRow> = {}): LiveRow => ({
+    role: "joshua",
+    text: "",
+    status: "ok",
+    at: "2026-11-20T10:00:00Z",
+    ...extra,
+  });
+  const live = (type: LiveEvent["type"], row: LiveRow, turnId = "t-1"): LiveEvent => ({
+    type,
+    chat: "alex",
+    workspace: "w-1",
+    turnId,
+    client: "c-other",
+    row,
+  });
+
+  it("adds the message of another person, with their name", () => {
+    const next = applyLive([], live("message", liveRow({ role: "person", text: "hi", who: "Mia" })));
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({
+      role: "person",
+      text: "hi",
+      who: "Mia",
+      state: "ok",
+      live: true,
+      turnId: "t-1",
+    });
+    expect(next[0]?.serverId).toBeUndefined();
+  });
+
+  it("grows the answer chunk by chunk and ends it on done", () => {
+    let messages = applyLive([], live("delta", liveRow({ text: "Hel" })));
+    expect(messages[0]).toMatchObject({ role: "joshua", text: "Hel", state: "pending" });
+    messages = applyLive(messages, live("delta", liveRow({ text: "lo" })));
+    expect(messages[0]?.text).toBe("Hello");
+    messages = applyLive(messages, live("done", liveRow({ text: "Hello", tools: ["recall"] })));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ text: "Hello", state: "ok", tools: ["recall"] });
+  });
+
+  it("shows a turn that failed", () => {
+    const messages = applyLive(
+      applyLive([], live("delta", liveRow({ text: "Hel" }))),
+      live("error", liveRow({ status: "failed", error: "Joshua could not finish" })),
+    );
+    expect(messages[0]).toMatchObject({ state: "failed", error: "Joshua could not finish" });
+  });
+
+  it("adds nothing to a row the screen already shows", () => {
+    // The person's own turn, as useTurn.ts put it on screen, and a row a
+    // history page brought: neither is a live row.
+    const own = local("p", { turnId: "t-1" });
+    expect(applyLive([own], live("message", liveRow({ role: "person", text: "hi" })))).toEqual([own]);
+    const answer = fromServer(row(4, { role: "joshua", text: "Hello", turnId: "t-1" }));
+    expect(applyLive([answer], live("done", liveRow({ text: "Hello" })))).toEqual([answer]);
+  });
+
+  it("is ignored with no row and with no turn", () => {
+    const empty = { ...live("message", liveRow()), row: null };
+    expect(applyLive([], empty)).toEqual([]);
+    expect(applyLive([], live("message", liveRow(), ""))).toEqual([]);
+  });
+
+  it("stays on screen until a page brings the same row", () => {
+    const pushed = applyLive([], live("message", liveRow({ role: "person", text: "hi" })));
+    const view: View = { messages: pushed, nextBefore: null, pending: null };
+    // The page does not hold the row of that turn yet: the live row stays.
+    expect(reconcile(view, page([1])).messages.map((m) => m.text)).toEqual(["row 1", "hi"]);
+    // The page brings it, with its transcript id: the live row goes.
+    const fresh = { ...page([1, 2]), messages: [row(1), row(2, { turnId: "t-1" })] };
+    const next = reconcile(view, fresh);
+    expect(next.messages.map((m) => m.serverId)).toEqual([1, 2]);
   });
 });
 

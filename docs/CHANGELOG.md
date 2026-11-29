@@ -52,6 +52,15 @@ with the images and the packaged chart, are at
   name the person gave it, and a file whose text was cut at the extract cap
   tells the agent that it holds the first part only. See
   [channels.md](channels.md#attachments).
+- **The web chat shows a new message without a reload.** The chat screen holds
+  a socket of its thread, and the viewer pushes each new row down it: in a
+  shared workspace the message of the other person appears as they send it, and
+  Joshua's answer arrives word by word on every screen of the thread. A socket
+  reaches only a thread its reader may read: the person's own chat, their own
+  workspace, or a workspace shared with them. A browser that cannot open the
+  socket, and one behind a proxy that drops it, reads the chat on a timer as
+  before and loses no message. See
+  [contracts.md](contracts.md#the-chat-socket).
 - **The viewer opens at the chat, and without waiting for Joshua.** `/` is the
   chat of the person who is signed in, in the browser and in the app on a home
   screen, which starts there too; the wiki is in the navigation, at `/wiki/`,
