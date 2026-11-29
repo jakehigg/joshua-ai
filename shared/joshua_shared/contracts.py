@@ -78,7 +78,10 @@ class Chat(_Model):
 
 
 class Attachment(_Model):
-    """One inbound file. ``path`` is files-MCP relative: ``attachments/YYYY/MM/<file>``.
+    """One inbound file. ``path`` is relative to the data volume:
+    ``people/<id>/attachments/YYYY/MM/<file>`` for a file of one person,
+    ``shared/attachments/<group>/YYYY/MM/<file>`` for a file of a group, and
+    ``wiki/attachments/YYYY/MM/<file>`` once core has filed it into the wiki.
 
     ``name`` is the stored filename. ``original_name`` is what the platform called
     the file, so the agent can name it back to the person.

@@ -1714,6 +1714,16 @@ html.vv-fit .chat-screen .ws-overlay {
   height: 100%;
   visibility: hidden;
 }
+/* A photo of a message this screen sent, on screen from the bytes the browser
+   holds while the stored one loads behind it (Message.tsx). The stored one is
+   laid out over it and hidden, so it loads and the swap shows no gap. */
+.chat-screen .thumb-box.holding .thumb.served {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+}
 .chat-screen .file-chip,
 .chat-screen .file-chip.sent {
   display: inline-flex;

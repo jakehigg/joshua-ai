@@ -6,18 +6,18 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
-- **The notes of a workspace are a document.** They live in
-  `documents/<owner or shared>/ws-<slug>-notes.md`, the first item of the
-  workspace, pinned at the top of the item panel. A click opens them as a
-  document, where the `+` of a line leaves a comment; an open comment stands
-  in the workspace block, so Joshua answers it on the next turn and resolves
-  it when the notes are changed. The edit drawer of the workspace links to the
-  document instead of holding a Notes field, and the first start after the
-  upgrade copies the notes of each workspace into its document. The `## Rules`
-  section is append-only for Joshua: his tools may add a rule, and a call that
-  drops or changes one is refused and told to ask the person. The limit stays
-  `workspaces.notes_max_chars`. See
-  [workspaces.md](workspaces.md#the-notes).
+- **Joshua can hand a side job to a subagent.** A subagent is one
+  short-lived session for one errand of a turn: research a product, summarise
+  a long page, write one document. It holds the brief Joshua writes and
+  nothing else — no conversation, no profile, no memory — and only its report
+  of a few hundred words comes back, so the sources and the drafts of the
+  errand stay out of the conversation. It reaches the `files` server alone
+  unless the brief asks for `internet` or `documents`, it runs as the person
+  of the turn, it writes no wiki page and sends no message, and it cannot
+  start a subagent of its own. One runs at a time for a person, it stops at
+  its turn cap, its token cap, or after two minutes, and its tokens show on
+  the usage page under `subagent`. The `subagent:` section of `joshua.yaml`
+  holds the knobs. See [subagent.md](subagent.md).
 - **An assignment session reaches no git host.** The git proxy is a container
   of its own, `assignments-git-proxy` in compose and the `joshua-git-proxy`
   pod in the chart: it is the one container with a route to the git hosts, and
@@ -34,6 +34,16 @@ with the images and the packaged chart, are at
   `kind: builtin` in the `mcp:` section of `joshua.yaml`, and keep the name in
   the `tools` of a spec that needs research. See
   [mcp-servers.md](mcp-servers.md#the-builtin-servers).
+- **The web chat shows an attached photo at once, and never a broken image.**
+  The composer shows a photo from the bytes the browser already holds, with no
+  call to the server, and a PDF or a text file shows a chip with its name and
+  its size. The message keeps those bytes on screen until the stored file
+  answers and then swaps to it, so the picture never blinks out and a message
+  that waits for its photo shows a box of the right size instead of a broken
+  image. The viewer serves every image the pipeline stores with its own
+  content type, so a BMP renders in the chat instead of arriving as a
+  download, and it builds the address of an attachment for each of the three
+  paths a stored file can have.
 - **The web chat takes a text file.** The composer attaches a `.txt`, `.csv`,
   `.tsv`, `.md`, `.markdown`, or `.json` export beside a photo and a PDF,
   through the paperclip, a paste, or a drop on the composer, and it reads the
@@ -42,6 +52,27 @@ with the images and the packaged chart, are at
   name the person gave it, and a file whose text was cut at the extract cap
   tells the agent that it holds the first part only. See
   [channels.md](channels.md#attachments).
+- **The web chat shows a new message without a reload.** The chat screen holds
+  a socket of its thread, and the viewer pushes each new row down it: in a
+  shared workspace the message of the other person appears as they send it, and
+  Joshua's answer arrives word by word on every screen of the thread. A socket
+  reaches only a thread its reader may read: the person's own chat, their own
+  workspace, or a workspace shared with them. A browser that cannot open the
+  socket, and one behind a proxy that drops it, reads the chat on a timer as
+  before and loses no message. See
+  [contracts.md](contracts.md#the-chat-socket).
+- **The notes of a workspace are a document.** They live in
+  `documents/<owner or shared>/ws-<slug>-notes.md`, the first item of the
+  workspace, pinned at the top of the item panel. A click opens them as a
+  document, where the `+` of a line leaves a comment; an open comment stands
+  in the workspace block, so Joshua answers it on the next turn and resolves
+  it when the notes are changed. The edit drawer of the workspace links to the
+  document instead of holding a Notes field, and the first start after the
+  upgrade copies the notes of each workspace into its document. The `## Rules`
+  section is append-only for Joshua: his tools may add a rule, and a call that
+  drops or changes one is refused and told to ask the person. The limit stays
+  `workspaces.notes_max_chars`. See
+  [workspaces.md](workspaces.md#the-notes).
 
 ## 0.4.3 - 2026-11-27
 

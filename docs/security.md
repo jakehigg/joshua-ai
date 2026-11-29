@@ -19,8 +19,9 @@ Every ability the agent has is an MCP server:
 
 - Inside `core`: `search_memory`, `search_history` and `read_history`, the
   scheduling tools, `add_user` and `list_users`, `check_limits`, which reads
-  the subscription limits, and `use_internet`, which asks the internet agent
-  one question.
+  the subscription limits, `use_internet`, which asks the internet agent
+  one question, and `subagent`, which hands one side job to a session that
+  holds a brief and a few tools. See [subagent.md](subagent.md).
 - Behind `gateway`: the `files` server and every server you add in `mcp:`.
   The optional `code-execution` server runs Python that the agent writes, in
   a container of its own with no network. See
@@ -300,10 +301,14 @@ failure is never cached. Every write of the viewer checks the `Origin` header,
 the sign-in and the change of a secret among them.
 
 A chat route of the viewer (`/api/v1/chat/<person>/...`: the turns, the
-history, the hold, and the draft) acts for the person of its path. The path
-must name the person of the cookie. Any other id gets 403, whether Joshua
-knows that person or not, so one person cannot read or write the chat of
-another, and the answer tells nobody who else is on the roster.
+history, the hold, the draft, and the socket) acts for the person of its path.
+The path must name the person of the cookie. Any other id gets 403, whether
+Joshua knows that person or not, so one person cannot read or write the chat of
+another, and the answer tells nobody who else is on the roster. The socket
+carries the same rule in a close code, because a handshake has no body:
+`/api/v1/chat/<person>/stream` is closed with 4403 before it is accepted, and
+a workspace thread is open only to the people core gives the workspace to.
+[contracts.md](contracts.md#the-chat-socket) has the codes.
 
 The viewer serves plain HTTP. Terminate TLS at a reverse proxy, and keep the
 address on a network you trust: this is the interface of one instance for the

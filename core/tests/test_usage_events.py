@@ -121,6 +121,7 @@ def test_usage_features_are_the_call_groups() -> None:
         "chat",
         "reflection",
         "internet",
+        "subagent",
         "describe",
         "assignment",
         "developer",

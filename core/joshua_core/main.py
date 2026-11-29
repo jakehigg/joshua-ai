@@ -42,6 +42,7 @@ from joshua_core.engine.tools import (
     scheduling,
 )
 from joshua_core.engine.tools import limits as limits_tool
+from joshua_core.engine.tools import subagent as subagent_tool
 from joshua_core.engine.tools import workspace as workspace_tool
 from joshua_core.engine.url_grants import UrlGrants
 from joshua_core.engine.workspace import WorkspaceBlock
@@ -355,8 +356,11 @@ def _build_manager(
 
     The gateway url and the core fleet token route the agent's MCP servers
     through the gateway. The ``registration``, ``scheduling``, ``history``,
-    ``limits``, and ``workspace`` builtins register here. ``limits`` goes only to the jobs
-    that ``limits.chat_tool`` and ``limits.voice_tool`` name.
+    ``limits``, ``subagent``, and ``workspace`` builtins register here.
+    ``limits`` goes only to the jobs that ``limits.chat_tool`` and
+    ``limits.voice_tool`` name. The ``subagent`` builtin gets the gateway
+    address of its own sessions, because their tool calls go through the
+    gateway as the person of the calling turn.
     """
     composer = PromptComposer(settings.core.prompts_dir)
     data_dir = os.environ.get(DATA_DIR_ENV, "/data")
@@ -388,6 +392,14 @@ def _build_manager(
     scheduling.register(manager)
     history.register(manager)
     limits_tool.register(manager, limits_tracker, settings)
+    subagent_tool.register(
+        manager,
+        settings,
+        limits_tracker,
+        gateway_url=os.environ.get(GATEWAY_URL_ENV, ""),
+        gateway_token=os.environ.get(CORE_TOKEN_ENV, ""),
+        data_dir=data_dir,
+    )
     workspace_tool.register(manager, settings, deliverer, data_dir=data_dir)
     return manager
 

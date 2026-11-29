@@ -12,8 +12,10 @@
 // code points, after trim.
 //
 // The paperclip takes one photo, one PDF, or one text file (.txt, .csv,
-// .tsv, .md, .markdown, .json). The chosen file shows as a chip
-// above the box, with a button to take it off. A file over MAX_FILE_BYTES
+// .tsv, .md, .markdown, .json). A photo shows above the box at once, from the
+// bytes the browser already holds, so the person sees it with no call to the
+// server; every other file shows as a chip with its name and its size. Both
+// carry a button to take the file off. A file over MAX_FILE_BYTES
 // is not attached and says so; the backend holds the same limit. With a
 // file attached, a message with no text can be sent.
 //
@@ -47,6 +49,7 @@ import {
   type KeyboardEvent,
 } from "react";
 
+import { fileSize } from "./fileSize";
 import { useMedia } from "./viewport";
 
 export const MAX_CHARS = 8000;
@@ -111,7 +114,11 @@ function ClipIcon() {
 }
 
 // The chosen file above the box: a photo as a small rounded thumbnail with the
-// remove button on its corner, anything else as a chip with the same button.
+// remove button on its corner, anything else as a chip that names the file and
+// its size, with the same button. The thumbnail is the bytes the browser
+// already holds (`URL.createObjectURL`), so the photo is on screen as soon as
+// the person picks or pastes it, with no call to the server. A file that is
+// not a photo gets no `img` tag at all.
 function Preview({ file, onRemove }: { file: File; onRemove: () => void }) {
   const url = useMemo(
     () =>
@@ -146,6 +153,7 @@ function Preview({ file, onRemove }: { file: File; onRemove: () => void }) {
       <span className="file-chip">
         <span aria-hidden="true">📎</span>
         <span className="file-name">{file.name}</span>
+        <span className="j-meta">{fileSize(file.size)}</span>
         {remove}
       </span>
     </div>

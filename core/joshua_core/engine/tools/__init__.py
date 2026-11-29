@@ -24,3 +24,6 @@ class ToolDeps:
     # for a shared session it is the resolved sender (or None). Member-gated tools
     # read this, not the session's fixed ``conversation.person_id``.
     person_id: str | None = None
+    # The id of the current turn, rebound per turn by the manager beside
+    # ``person_id``. A tool that writes a usage row refers to the turn with it.
+    turn_id: str = ""

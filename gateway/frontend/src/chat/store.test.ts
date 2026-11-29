@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryMessage, HistoryPage } from "../api/client";
+import type { LiveEvent, LiveRow } from "../api/stream";
 import {
   EMPTY_VIEW,
   appendMessage,
+  applyLive,
   fromServer,
   keepLocal,
   prependOlder,
@@ -136,6 +138,82 @@ describe("a silent reply in a history page", () => {
   });
 });
 
+describe("a row of the chat socket", () => {
+  const liveRow = (extra: Partial<LiveRow> = {}): LiveRow => ({
+    role: "joshua",
+    text: "",
+    status: "ok",
+    at: "2026-11-20T10:00:00Z",
+    ...extra,
+  });
+  const live = (type: LiveEvent["type"], row: LiveRow, turnId = "t-1"): LiveEvent => ({
+    type,
+    chat: "alex",
+    workspace: "w-1",
+    turnId,
+    client: "c-other",
+    row,
+  });
+
+  it("adds the message of another person, with their name", () => {
+    const next = applyLive([], live("message", liveRow({ role: "person", text: "hi", who: "Mia" })));
+    expect(next).toHaveLength(1);
+    expect(next[0]).toMatchObject({
+      role: "person",
+      text: "hi",
+      who: "Mia",
+      state: "ok",
+      live: true,
+      turnId: "t-1",
+    });
+    expect(next[0]?.serverId).toBeUndefined();
+  });
+
+  it("grows the answer chunk by chunk and ends it on done", () => {
+    let messages = applyLive([], live("delta", liveRow({ text: "Hel" })));
+    expect(messages[0]).toMatchObject({ role: "joshua", text: "Hel", state: "pending" });
+    messages = applyLive(messages, live("delta", liveRow({ text: "lo" })));
+    expect(messages[0]?.text).toBe("Hello");
+    messages = applyLive(messages, live("done", liveRow({ text: "Hello", tools: ["recall"] })));
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatchObject({ text: "Hello", state: "ok", tools: ["recall"] });
+  });
+
+  it("shows a turn that failed", () => {
+    const messages = applyLive(
+      applyLive([], live("delta", liveRow({ text: "Hel" }))),
+      live("error", liveRow({ status: "failed", error: "Joshua could not finish" })),
+    );
+    expect(messages[0]).toMatchObject({ state: "failed", error: "Joshua could not finish" });
+  });
+
+  it("adds nothing to a row the screen already shows", () => {
+    // The person's own turn, as useTurn.ts put it on screen, and a row a
+    // history page brought: neither is a live row.
+    const own = local("p", { turnId: "t-1" });
+    expect(applyLive([own], live("message", liveRow({ role: "person", text: "hi" })))).toEqual([own]);
+    const answer = fromServer(row(4, { role: "joshua", text: "Hello", turnId: "t-1" }));
+    expect(applyLive([answer], live("done", liveRow({ text: "Hello" })))).toEqual([answer]);
+  });
+
+  it("is ignored with no row and with no turn", () => {
+    const empty = { ...live("message", liveRow()), row: null };
+    expect(applyLive([], empty)).toEqual([]);
+    expect(applyLive([], live("message", liveRow(), ""))).toEqual([]);
+  });
+
+  it("stays on screen until a page brings the same row", () => {
+    const pushed = applyLive([], live("message", liveRow({ role: "person", text: "hi" })));
+    const view: View = { messages: pushed, nextBefore: null, pending: null };
+    // The page does not hold the row of that turn yet: the live row stays.
+    expect(reconcile(view, page([1])).messages.map((m) => m.text)).toEqual(["row 1", "hi"]);
+    // The page brings it, with its transcript id: the live row goes.
+    const fresh = { ...page([1, 2]), messages: [row(1), row(2, { turnId: "t-1" })] };
+    const next = reconcile(view, fresh);
+    expect(next.messages.map((m) => m.serverId)).toEqual([1, 2]);
+  });
+});
+
 describe("pending and files in the view", () => {
   const PENDING = { turnId: "t-1", state: "running" as const, since: "2026-01-01T10:00:00Z", text: "hi" };
 
@@ -156,5 +234,56 @@ describe("pending and files in the view", () => {
     const files = [{ name: "a.jpg", mime: "image/jpeg", url: "/api/v1/files/wiki/a.jpg" }];
     expect(fromServer(row(4, { attachments: files })).attachments).toEqual(files);
     expect("attachments" in fromServer(row(5))).toBe(false);
+  });
+});
+
+describe("the picture of a sent message", () => {
+  const files = [{ name: "2026-plant.jpg", mime: "image/jpeg", url: "/api/v1/files/wiki/a.jpg" }];
+  const photo = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
+
+  function sent(text: string): View {
+    return { messages: [local("l1", { text, file: photo })], nextBefore: null, pending: null };
+  }
+
+  function served(text: string): HistoryPage {
+    return { messages: [row(9, { text, attachments: files })], nextBefore: null, pending: null };
+  }
+
+  it("goes onto the row of the transcript, so the picture does not blink out", () => {
+    const view = reconcile(sent("the rotation"), served("the rotation"));
+    expect(view.messages.map((m) => m.serverId)).toEqual([9]);
+    expect(view.messages[0]?.preview).toBe(photo);
+  });
+
+  it("matches the row of a file that was sent with no caption", () => {
+    const view = reconcile(sent(""), served("(file attached — no caption)"));
+    expect(view.messages[0]?.preview).toBe(photo);
+  });
+
+  it("stays on the row at the next refresh", () => {
+    const once = reconcile(sent("the rotation"), served("the rotation"));
+    const twice = reconcile(once, { ...served("the rotation"), nextBefore: 9 });
+    expect(twice.messages[0]?.preview).toBe(photo);
+  });
+
+  it("goes onto no other message", () => {
+    const view = reconcile(sent("the rotation"), served("another message"));
+    expect(view.messages[0]?.preview).toBeUndefined();
+    // A row with no file of its own never takes one either.
+    expect(reconcile(sent("the rotation"), page([9])).messages[0]?.preview).toBeUndefined();
+  });
+
+  it("is not taken from a message that is still on screen on its own", () => {
+    const waiting: View = {
+      messages: [
+        local("l1", { text: "the rotation", file: photo }),
+        local("l2", { role: "joshua", text: "", state: "pending", forId: "l1" }),
+      ],
+      nextBefore: null,
+      pending: null,
+    };
+    const view = reconcile(waiting, served("the rotation"));
+    expect(view.messages.find((m) => m.serverId === 9)?.preview).toBeUndefined();
+    expect(view.messages.find((m) => m.id === "l1")?.file).toBe(photo);
   });
 });

@@ -21,6 +21,12 @@ end of the stream. While channels is silent, a comment line goes out every
 ``SSE_KEEPALIVE_S`` seconds, so a proxy with a read timeout keeps the stream
 open through a long turn.
 
+Each frame of a turn also goes to the chat socket of the thread
+(``viewer_api.stream``), so every other screen of that thread sees the message
+and the answer as they arrive. The turn carries the ``X-Joshua-Client`` header,
+the id the browser gives itself, and each event names it, so the screen that
+wrote the turn shows its rows once.
+
 A turn body and a history query take an optional ``workspace``: a slug, an id,
 or a two-segment ref (``shared/<slug>`` for a shared workspace,
 ``<owner>/<slug>`` for the workspace of a person). Without it, the turn runs in
@@ -86,7 +92,7 @@ from pydantic import BaseModel, StringConstraints, ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 
-from joshua_gateway import viewer_channels
+from joshua_gateway import viewer_channels, viewer_stream
 from joshua_gateway.viewer_api.edit import _origin_ok
 from joshua_gateway.viewer_api.files import file_url
 from joshua_gateway.viewer_channels import (
@@ -122,6 +128,10 @@ UNREACHABLE = "Joshua is unreachable"
 CROSS_SITE = "the request comes from another site"
 
 PERSON_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+# The id a browser gives itself, on the ``X-Joshua-Client`` header of a turn.
+# It names no person: it says which screen wrote the turn, so that screen
+# shows the rows of its own turn once (``viewer_stream``).
+CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 # The ref of a workspace: a slug, an id, or two segments
 # (``shared/<slug>`` for a shared workspace, ``<owner>/<slug>`` for the
 # workspace of a person). Core finds it for the person.
@@ -193,6 +203,17 @@ def channels_error(exc: ChannelsError) -> JSONResponse:
 
 def unreachable() -> JSONResponse:
     return _json({"error": UNREACHABLE}, 503)
+
+
+def _client_id(request: Request) -> str:
+    """The id of the screen that sent a turn, or "" when it sent none.
+
+    It goes on each event of the chat socket, so the screen that wrote the
+    turn knows the rows it already shows (``viewer_stream``). A value that is
+    not an id shape is dropped.
+    """
+    value = request.headers.get(viewer_stream.CLIENT_HEADER, "").strip()
+    return value if CLIENT_ID.fullmatch(value) else ""
 
 
 def _known(person: str) -> bool:
@@ -422,6 +443,11 @@ class Relay:
     after a ``done`` frame, ``error`` after an ``error`` frame, ``lost`` when
     the connection to channels failed, and ``incomplete`` when the stream ended
     with neither.
+
+    Each frame also goes to ``feed``, the chat socket of the thread
+    (``viewer_stream``), so every other screen of that thread sees the message
+    and the answer with no poll. A browser that leaves does not stop that
+    either: the task reads the stream to its end.
     """
 
     def __init__(
@@ -432,6 +458,7 @@ class Relay:
         started: float,
         chars_in: int,
         file_bytes: int = 0,
+        feed: viewer_stream.ThreadFeed | None = None,
     ) -> None:
         self.status = "incomplete"
         self.client_gone = False
@@ -440,6 +467,7 @@ class Relay:
         self._client = client
         self._log = (person, started, chars_in, file_bytes)
         self._person = person
+        self._feed = feed
         self.task = asyncio.create_task(self._pump(), name="viewer-turn-relay")
         _relays.add(self.task)
         self.task.add_done_callback(_relays.discard)
@@ -451,9 +479,13 @@ class Relay:
                     self.status = "ok"
                 elif event == "error":
                     self.status = "error"
+                if self._feed is not None:
+                    self._feed.frame(event, data)
                 self._queue.put_nowait((event, data))
         except httpx.HTTPError:
             self.status = "lost"
+            if self._feed is not None:
+                self._feed.frame("error", {"message": LOST})
             self._queue.put_nowait(("error", {"message": LOST}))
         finally:
             self._queue.put_nowait(None)
@@ -526,7 +558,10 @@ async def turns(request: Request, person: Person) -> JSONResponse | StreamingRes
         # The body has gone out by now, so the temporary file can go.
         if upload is not None:
             upload.close()
-    relay = Relay(stream, client, who, started, chars_in, file_bytes)
+    feed = viewer_stream.ThreadFeed(
+        who, person.name, turn.text, turn.workspace, _client_id(request)
+    )
+    relay = Relay(stream, client, who, started, chars_in, file_bytes, feed)
     return StreamingResponse(
         relay.frames(),
         media_type="text/event-stream",
@@ -812,6 +847,13 @@ def attachment_url(path: str, person: str) -> str | None:
     The files route serves the wiki, the shared files, and the attachments of
     the person who signed in. A file of another person gets no address, and a
     path with ``..`` in it never gets one.
+
+    A file reaches this with one of three path forms, and each one gets an
+    address: ``people/<id>/attachments/YYYY/MM/<file>``, the form ``channels``
+    stores a file under; ``wiki/attachments/YYYY/MM/<file>``, the second path
+    a file carries once core has filed it into the wiki; and
+    ``attachments/YYYY/MM/<file>``, the files-MCP form of the turn contract,
+    which names the folder of the person it belongs to.
     """
     parts = path.split("/")
     if ".." in parts or "" in parts:
@@ -827,6 +869,8 @@ def attachment_url(path: str, person: str) -> str | None:
         and parts[2] == "attachments"
     ):
         return file_url("attachments", "/".join(parts[3:]))
+    if len(parts) >= 2 and parts[0] == "attachments":
+        return file_url("attachments", "/".join(parts[1:]))
     return None
 
 

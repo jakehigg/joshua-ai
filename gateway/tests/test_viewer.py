@@ -14,7 +14,7 @@ import pytest
 from conftest import bad_cookie, signed_in
 from joshua_gateway import viewer, viewer_api
 from joshua_shared import config
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
 from starlette.testclient import TestClient
 
 CONFIG = textwrap.dedent("""\
@@ -249,14 +249,18 @@ def test_the_route_table_is_the_probes_the_api_and_the_two_documents(client):
     """The two probes, every JSON route of ``viewer_api``, and the two routes
     of a document the chat calls. The mount of the React app is last, and an
     image with no build has none."""
-    routes = [route for route in viewer.build_app().routes if isinstance(route, Route)]
+    table = viewer.build_app().routes
+    routes = [route for route in table if isinstance(route, Route)]
     assert [route.path for route in routes[:2]] == ["/healthz", "/readyz"]
-    api = [route.path for route in viewer_api.routes()]
+    api = [route.path for route in viewer_api.routes() if isinstance(route, Route)]
     assert [route.path for route in routes[2 : 2 + len(api)]] == api
     assert [route.path for route in routes[2 + len(api) :]] == [
         "/documents/{owner}/{slug}.json",
         "/documents/{owner}/{slug}/artifact",
     ]
+    # The chat socket is the one route that is not HTTP (``test_viewer_api_stream``).
+    sockets = [route for route in table if isinstance(route, WebSocketRoute)]
+    assert [route.path for route in sockets] == ["/api/v1/chat/{person}/stream"]
 
 
 # A value for each path parameter of the JSON routes, so an address can be
@@ -291,11 +295,14 @@ def test_every_json_route_answers_for_a_signed_in_person(client, monkeypatch):
     of an address that no route matches. A 404 here is a handler saying that
     a document or an assignment is not there, which each suite covers on its
     own. Nothing upstream is set, so the chat and the workspaces answer
-    without a call.
+    without a call. The chat socket is not an HTTP route and is left out;
+    ``test_viewer_api_stream`` covers it.
     """
     for name in ("CHANNELS_URL", "CORE_URL", "ASSIGNMENTS_URL"):
         monkeypatch.delenv(name, raising=False)
     for route in viewer_api.routes():
+        if not isinstance(route, Route):
+            continue
         address = _an_address_of(route.path)
         method = sorted(route.methods - {"HEAD", "OPTIONS"})[0]
         response = client.request(method, address, auth=ALEX, json={})
