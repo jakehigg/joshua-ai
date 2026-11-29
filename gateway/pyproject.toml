@@ -14,6 +14,9 @@ dependencies = [
     "bcrypt>=4.0",
     "httpx>=0.27",
     "aiohttp>=3.14",
+    # The chat socket of the viewer: uvicorn speaks WebSocket only with one of
+    # these behind it.
+    "websockets>=14",
 ]
 
 [tool.uv.sources]

@@ -57,7 +57,7 @@ from typing import Any
 import httpx
 from joshua_shared.http import FleetClient
 from joshua_shared.log import get_logger
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import Response
 
 logger = get_logger("viewer.session")
@@ -435,8 +435,11 @@ async def current_stamp(core: CoreAuth, person_id: str) -> str | None:
     return stamp
 
 
-async def person_from_cookie(request: Request) -> str | None:
+async def person_from_cookie(request: HTTPConnection) -> str | None:
     """The id of the person a request's cookie names, or None.
+
+    ``request`` is any connection that carries cookies: a request, and the
+    WebSocket of the chat socket.
 
     None is every failure: no cookie, a cookie this key did not sign, an
     expired one, one whose stamp is not the one core holds, and one core
