@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 import { ApiError, getJson, type Person } from "../api/client";
 import Shell from "../shell/Shell";
-import WikiTree from "../shell/WikiTree";
 import Empty from "../ui/Empty";
 import ErrorLine from "../ui/ErrorLine";
 import Page from "../ui/Page";
@@ -45,8 +44,9 @@ function Attachments({ items }: { items: Attachment[] }) {
  * `/me`, "Profile" in the navigation: the page of the person who signed in.
  * It holds the settings of that person (their secret, their instructions to
  * Joshua, and their journal consent), then the link to their profile page,
- * the link to the journal, their recent attachments and the wiki tree. The anonymous identity is no person on disk, so it gets no profile
- * link and no attachments.
+ * the link to the journal and their recent attachments. The tree of the wiki
+ * is on the wiki page, not here. The anonymous identity is no person on disk,
+ * so it gets no profile link and no attachments.
  */
 export default function Me() {
   const [me, setMe] = useState<MePerson | null>(null);
@@ -101,8 +101,6 @@ export default function Me() {
         </p>
         {!anonymous && <ProfileSettings />}
         {!anonymous && <Attachments items={me.attachments} />}
-        <h2 className="j-label">wiki</h2>
-        <WikiTree />
       </Page>
     </Shell>
   );

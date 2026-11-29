@@ -1,4 +1,4 @@
-"""The JSON routes of the wiki: one address, and the whole tree.
+"""The JSON routes of the wiki: one address, and the tree.
 
 ``GET /api/v1/wiki?path=<root-relative path>`` answers one of three shapes,
 by what the path names:
@@ -15,7 +15,7 @@ The path starts with a root name (``wiki/recipes/pizza.md``,
 ``shared/team.jpg``, ``attachments/2026/11/a.jpg``) and goes through the
 resolver of the files MCP, so a path that escapes its root is 404.
 
-``GET /api/v1/wiki/tree`` is the wiki as nested JSON.
+``GET /api/v1/wiki/tree`` is one folder of the wiki as nested JSON.
 
 The tree comes from ``viewer_wiki.build_tree``, the one traversal of the
 wiki, so this route adds no second walk of the folder. Each node is
@@ -26,16 +26,29 @@ shows it beside the folder and cannot count the files, because a file that
 is not a page is not a node. The front page of the wiki is the first child
 of the root. The journal is a feed, not a tree, so its folder is one node
 with no child and the address ``/journal``.
+
+``?path=`` names the folder, wiki-relative, and the whole wiki without it.
+The answer holds one level: a subfolder is named, titled and counted, and
+its children come from a second call, so the app reads one folder at a time
+and no answer grows with the wiki. ``?depth=all`` answers the whole subtree
+in one body instead, which is the whole-tree mode of the app.
+
+The answer carries an ``ETag`` and revalidates (``no-cache, private``), so a
+reload asks and gets 304 with no body. It is the one route of this package a
+browser may store: there is one wiki, and every person who reads the viewer
+reads the same tree of it. ``private`` keeps it out of a shared cache.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
 from joshua_shared.config import Person, is_member
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from joshua_gateway import viewer_wiki as wiki_mod
 from joshua_gateway.files_mcp.paths import PathError, Root, resolve
@@ -51,6 +64,10 @@ EMPTY_TREE: dict[str, Any] = {
     "count": 0,
     "children": [],
 }
+
+# How the tree is cached: a browser may store it, and asks every time whether
+# what it stored still holds. Nothing else of this package is cached.
+TREE_CACHE = {"Cache-Control": "no-cache, private"}
 
 
 def _page_node(page: wiki_mod.Page) -> dict[str, Any]:
@@ -78,21 +95,65 @@ def _folder_node(folder: wiki_mod.Folder) -> dict[str, Any]:
 
 
 def tree_json(root: wiki_mod.Folder) -> dict[str, Any]:
-    """The whole wiki as nested JSON, the front page first."""
+    """The wiki as nested JSON, the front page first.
+
+    As deep as the walk went: the whole wiki, or the root with one level.
+    """
     node = _folder_node(root)
     if root.index is not None:
         node["children"].insert(0, _page_node(root.index))
     return node
 
 
-async def tree(request: Request, person: Person) -> JSONResponse:
-    """The wiki tree the person reads."""
+def _etag(body: dict[str, Any]) -> str:
+    """The tag of one answer: the digest of the body it would send.
+
+    A title comes from a page, and a page is a file, so no stamp of the folder
+    says that the tree is unchanged. The body does.
+    """
+    raw = json.dumps(body, sort_keys=True, default=str).encode()
+    return f'"{hashlib.sha256(raw).hexdigest()[:32]}"'
+
+
+def _matches(header: str | None, etag: str) -> bool:
+    """True when ``If-None-Match`` holds the tag of this answer."""
+    if not header:
+        return False
+    return any(part.strip().removeprefix("W/") == etag for part in header.split(","))
+
+
+async def tree(request: Request, person: Person) -> Response:
+    """One folder of the wiki tree, with one level of its children.
+
+    ``?path=`` names the folder and the whole wiki without it; ``?depth=all``
+    answers the whole subtree. A path that is no folder of the wiki, or one
+    that escapes it, is 404, as it is for the content route; a volume with no
+    wiki folder yet is the empty tree.
+    """
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
-    folder = wiki_mod.build_tree(viewer._roots_for(person)["wiki"].base)
-    return JSONResponse(
-        tree_json(folder) if folder is not None else EMPTY_TREE, headers=viewer._NO_STORE
-    )
+    roots = viewer._roots_for(person)
+    asked = (request.query_params.get("path") or "").strip("/")
+    try:
+        root, directory = resolve(f"wiki/{asked}" if asked else "wiki", roots, write=False)
+    except PathError:
+        return _not_found()
+    under = directory.relative_to(root.base).as_posix()
+    rel = "" if under == "." else under
+    whole = request.query_params.get("depth") == "all"
+    folder = wiki_mod.build_tree(root.base, rel, depth=None if whole else 1)
+    if folder is None:
+        if rel != "":
+            return _not_found()
+        body = EMPTY_TREE
+    else:
+        # The root carries the front page of the wiki as its first child; a
+        # folder below it carries its index page as its title, not as a child.
+        body = tree_json(folder) if rel == "" else _folder_node(folder)
+    etag = _etag(body)
+    if _matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers={"ETag": etag, **TREE_CACHE})
+    return JSONResponse(body, headers={"ETag": etag, **TREE_CACHE})
 
 
 # -- one address ------------------------------------------------------------
@@ -152,10 +213,14 @@ def folder_json(root: Root, rel: str, person: Person) -> dict[str, Any] | None:
     ``rel`` is wiki-relative, ``""`` for the whole wiki. The index page of a
     folder sits beside it, one folder up, so its body resolves its own
     relative links there. None when ``rel`` is no folder of the wiki.
+
+    The answer names the folders and the pages of this folder alone, so the
+    walk fills one level: the whole wiki would read every page of it for a
+    title the answer never carries.
     """
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
-    folder = wiki_mod.build_tree(root.base, rel)
+    folder = wiki_mod.build_tree(root.base, rel, depth=1)
     if folder is None:
         return None
     index_markdown = None
