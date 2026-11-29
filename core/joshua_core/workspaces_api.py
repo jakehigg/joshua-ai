@@ -21,9 +21,8 @@ checked before the body is read. A ``person`` that is not a member of
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
   ``servers``, ``notify``, ``style``, ``members``). The slug comes from the
   title. The create also makes the channel ``workspace:<id>`` and its
-  conversation.
-  The create also writes the notes document of the workspace and pins it as
-  the first item (``role`` ``notes``).
+  conversation, writes the notes document of the workspace, and pins that
+  document as the first item (``role`` ``notes``).
   ``members`` makes it a shared workspace: one thread that the owner and the
   members write in. The slug of a shared workspace is one for everyone, so a
   taken one answers 409 and names it. The people are set here and never
@@ -32,7 +31,7 @@ checked before the body is read. A ``person`` that is not a member of
 - ``GET`` and ``PATCH /v1/workspaces/{slug}`` read and change one (``title``,
   ``goal``, ``notes``, ``servers``, ``model``, ``notify``, ``style``,
   ``status``). ``notes`` is the body of the notes document of the workspace
-  (``workspace_notes.py``), which the answer also names as ``notes_path``: a
+  (``workspace_notes.py``), which the answer also names as ``notes_url``: a
   read gives that body and a write replaces it, with every section, so the
   person changes a rule here. ``workspaces.notes_max_chars`` is the limit, and
   longer notes are 422. ``{slug}`` may also be the id, or a two-segment ref:
@@ -101,7 +100,7 @@ from joshua_core.store.models import (
 )
 from joshua_core.store.notify import NOTIFY_MODES, default_mode
 from joshua_core.store.repo import SHARED_NAMESPACE, SlugTaken
-from joshua_core.workspace_notes import ensure_notes, notes_path, read_notes, write_notes
+from joshua_core.workspace_notes import ensure_notes, notes_url, read_notes, write_notes
 
 logger = get_logger("workspaces_api")
 
@@ -246,7 +245,7 @@ def _iso(value: Any) -> str | None:
 
 def workspace_json(workspace: Workspace) -> dict[str, Any]:
     """One workspace as the viewer reads it. ``notes`` is the body of the notes
-    document of the workspace, and ``notes_path`` is where that document is."""
+    document of the workspace, and ``notes_url`` the page that opens it."""
     return {
         "id": workspace.id,
         "slug": workspace.slug,
@@ -254,7 +253,7 @@ def workspace_json(workspace: Workspace) -> dict[str, Any]:
         "owner": workspace.owner,
         "goal": workspace.goal,
         "notes": read_notes(workspace),
-        "notes_path": notes_path(workspace),
+        "notes_url": notes_url(workspace),
         "servers": list(workspace.servers),
         "model": workspace.model,
         "notify": workspace.notify,

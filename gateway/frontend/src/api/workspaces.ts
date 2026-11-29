@@ -21,7 +21,11 @@ export interface Workspace {
   title: string;
   owner: string;
   goal: string;
+  // The notes of the workspace: the body of its notes document, which is also
+  // its first item, pinned. `notes_url` is the page of the viewer that opens
+  // that document, where a person comments on a line of the notes.
   notes: string;
+  notes_url: string;
   servers: string[];
   model: string | null;
   notify: Notify;

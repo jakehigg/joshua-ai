@@ -22,6 +22,7 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     owner: "alex",
     goal: "",
     notes: "",
+    notes_url: "/documents/alex/ws-solar-notes",
     servers: [],
     model: null,
     notify: "none",

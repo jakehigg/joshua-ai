@@ -1001,7 +1001,7 @@ async def test_item_routes(client) -> None:
 async def test_a_create_writes_the_notes_document_and_pins_it_first(client, seeded) -> None:
     made = await _create(client)
     workspace = await seeded.get_workspace(made["id"])
-    assert made["notes"] == "" and made["notes_path"] == notes_path(workspace)
+    assert made["notes"] == "" and made["notes_url"] == notes_url(workspace)
 
     items = await seeded.list_workspace_items(made["id"])
     first = items[0]
