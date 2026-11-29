@@ -19,6 +19,11 @@ of the conversation, four ``held`` routes hold the messages written while a
 turn still runs, and two ``draft`` routes keep the text of a composer that is
 not sent yet. They all go to the channels container (``CHANNELS_URL``).
 
+``/api/v1/chat/<person>/stream`` is the one WebSocket of the viewer: it pushes
+each new row of a thread to the screens that hold it open, so a message of
+another person needs no poll. It holds the reach rule of a thread
+(``viewer_api.stream``) and reads the hub of ``viewer_stream``.
+
 The workspaces have twelve routes under ``/api/v1/workspaces``, which proxy
 core (``CORE_URL``). See ``viewer_api.workspaces``.
 
@@ -41,7 +46,7 @@ mount of the React app and after the probes.
 
 from __future__ import annotations
 
-from starlette.routing import Route
+from starlette.routing import BaseRoute, Route, WebSocketRoute
 
 from joshua_gateway.viewer_api import (
     admin,
@@ -56,6 +61,7 @@ from joshua_gateway.viewer_api import (
     push,
     search,
     session,
+    stream,
     usage,
     wiki,
     workspaces,
@@ -70,8 +76,12 @@ def api_path(suffix: str) -> str:
     return f"{API_PREFIX}/{suffix.strip('/')}"
 
 
-def routes() -> list[Route]:
+def routes() -> list[BaseRoute]:
     """The JSON routes, each behind the same sign-in as a page.
+
+    The chat socket is here too, and it is the one route that is not JSON: it
+    authenticates the connection itself, because ``_require_auth`` wraps an
+    HTTP handler.
 
     The import of ``viewer`` is here, because ``viewer`` imports this package
     to build its app.
@@ -135,6 +145,8 @@ def routes() -> list[Route]:
         ),
         Route(api_path("chat/{person}/turns"), _require_auth(chat.turns), methods=["POST"]),
         Route(api_path("chat/{person}/history"), _require_auth(chat.history)),
+        # The socket of one thread: the new rows, as they arrive.
+        WebSocketRoute(api_path("chat/{person}/stream"), stream.stream),
         # The hold: the messages written while a turn of the thread still runs.
         # ``take`` comes first, because it is a name and not a hold id.
         Route(api_path("chat/{person}/held/take"), _require_auth(chat.take_held), methods=["POST"]),

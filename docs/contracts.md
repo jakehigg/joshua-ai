@@ -948,6 +948,67 @@ roster already holds.
 | `POST /api/v1/admin/users/{id}/role` | `{"role"}` | core's answer to `POST /admin/people/{id}/role`. `422` for a body that is not a JSON object. |
 | `POST /api/v1/admin/users/{id}/remove` | empty | core's answer to `POST /admin/people/{id}/remove`: the person is off the roster, and their handles and their secret go with them. |
 
+### The chat socket
+
+`GET /api/v1/chat/<person>/stream` is a WebSocket. One chat screen opens one
+for the thread it shows, and the viewer pushes each new row of that thread down
+it: the message another person wrote, and Joshua's answer chunk by chunk. The
+`workspace` query value is the id or the ref of a workspace thread; with none
+the socket carries the main chat of the person.
+
+The credential is the session cookie, as on every other route of the viewer.
+The socket carries no body and no token, and the path must name the person who
+signed in. A thread is reachable when:
+
+- the main chat of a person: that person alone;
+- a personal workspace: its owner alone;
+- a shared workspace: each person of it.
+
+A thread of several people is a shared workspace: the viewer's chat has no
+group channel of its own, and a guest reaches no workspace at all. The viewer
+asks core for the workspace as the signed-in person
+(`GET /v1/workspaces/<ref>`), so the rule of a workspace is core's own. A
+connection that fails the rule is closed before it is accepted, with a close
+code that says why:
+
+| Code | Why |
+|---|---|
+| 4401 | nobody is signed in |
+| 4403 | the chat of another person, or a workspace this person does not reach |
+| 4404 | `joshua.yaml` does not know the person |
+| 4422 | the `workspace` value is not a workspace ref |
+| 4503 | the workspace could not be checked: no `CORE_URL`, no token, or core did not answer |
+
+A client that is refused, and one whose socket drops and does not open again,
+reads the history route on a timer, which is the path of every browser with no
+socket. A client that reconnects loads the newest history page, so the rows of
+the time it was away are not lost. The server keeps no backlog.
+
+Every event is one JSON object of this shape:
+
+| Field | Meaning |
+|---|---|
+| `v` | the version of the shape, `1`. A client that does not know a version ignores the event. |
+| `type` | `open`, `ping`, `message`, `delta`, `done`, or `error`. A client ignores a type it does not know, so a later release can send another one here. |
+| `chat` | the person whose thread it is, as the path names them |
+| `workspace` | the id of the workspace thread, or `null` for the main chat |
+| `turnId` | the turn the row belongs to. It is empty on `open` and `ping`. |
+| `client` | the id of the screen that sent the turn, from the `X-Joshua-Client` header of the turn route, or empty. That screen shows the rows of its own turn already and drops the events it reads back. |
+| `row` | the row, or `null` on `open` and `ping` |
+
+A row is a history row without its `id`: `{"role", "text", "status", "at", "turnId"}`,
+with `who` on the message of a person of a shared workspace, `tools` on a
+finished answer, and `error` on one that failed. The transcript gives the id,
+and the socket never waits for it: the next history page brings the row with
+its id.
+
+`message` carries the person's row, when core has accepted the turn. `delta` is
+one chunk of Joshua's answer, `done` is the answer in full, and `error` is a
+turn that failed (`status` is `failed`). `open` is the first event of an
+accepted socket, and `ping` goes out after 25 s with nothing to send, so a
+proxy with a read timeout keeps the socket open. The server reads nothing from
+the client: a frame from the browser is ignored, and a close ends the socket.
+
 ## assignments
 
 Port 8000 in the container. Compose does not publish it. The gateway calls

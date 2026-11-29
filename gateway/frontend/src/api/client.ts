@@ -10,6 +10,7 @@
  */
 
 import { SseParser } from "./sse";
+import { CLIENT_HEADER, clientId } from "./stream";
 
 /** The base of every JSON route of the viewer. */
 export const API_BASE = "/api/v1";
@@ -274,7 +275,9 @@ function parseFrame(event: string, data: string): TurnFrame {
 }
 
 // The body of one turn: JSON, or multipart when a file comes with it. The
-// browser sets the multipart Content-Type itself, with its boundary.
+// browser sets the multipart Content-Type itself, with its boundary. Every
+// turn names the screen that sent it (`CLIENT_HEADER`), so the chat socket of
+// that screen knows the rows it already shows (api/stream.ts).
 function turnBody(
   text: string,
   file?: File | null,
@@ -283,7 +286,11 @@ function turnBody(
 ): RequestInit {
   if (!file) {
     return {
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        [CLIENT_HEADER]: clientId(),
+      },
       body: JSON.stringify({
         text,
         ...(workspace ? { workspace } : {}),
@@ -296,7 +303,7 @@ function turnBody(
   if (workspace) form.append("workspace", workspace);
   if (heldTake) form.append("heldTake", heldTake);
   form.append("file", file);
-  return { headers: { Accept: "text/event-stream" }, body: form };
+  return { headers: { Accept: "text/event-stream", [CLIENT_HEADER]: clientId() }, body: form };
 }
 
 // What the caller hears while a turn goes out.
@@ -366,6 +373,7 @@ function postTurnXhr(
     const settled = () => signal?.removeEventListener("abort", abort);
     xhr.open("POST", url);
     xhr.setRequestHeader("Accept", "text/event-stream");
+    xhr.setRequestHeader(CLIENT_HEADER, clientId());
     xhr.upload.onprogress = (e) => {
       hooks.onActivity?.();
       if (e.lengthComputable) hooks.onUploadProgress?.(e.loaded, e.total);

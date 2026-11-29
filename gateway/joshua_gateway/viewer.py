@@ -22,7 +22,10 @@ the wiki, the file bytes, the journal, the search, the usage, the links, the
 documents with their comments, the assignments and the saved ones with
 theirs, the edit, the new page, the save and the delete, the chat
 (``chat/<person>/turns``, which streams one turn, and
-``chat/<person>/history``), and the ten workspace routes. The chat and the
+``chat/<person>/history``), and the ten workspace routes. One route is a
+WebSocket and not JSON: ``chat/<person>/stream`` pushes each new row of a
+thread to the screens that hold it open (``viewer_api.stream`` and
+``viewer_stream``), so a message of another person needs no poll. The chat and the
 workspaces are routes of the viewer, not another app: the chat reaches the
 channels container through ``viewer_channels`` and ``viewer_multipart``, and
 the workspaces proxy core's ``/v1/workspaces`` through
@@ -98,7 +101,7 @@ from joshua_shared.log import get_logger, install_healthcheck_filter
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
+from starlette.requests import HTTPConnection, Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
@@ -152,8 +155,11 @@ def _anonymous_person(cfg: config.JoshuaConfig) -> Person | None:
     return None
 
 
-async def _authenticate(request: Request) -> Person | None:
+async def _authenticate(request: HTTPConnection) -> Person | None:
     """Return the signed-in person, or None for a cookie that does not stand.
+
+    ``request`` is any connection that carries the cookie: a request, and the
+    WebSocket of the chat socket (``viewer_api.stream``).
 
     A request with no ``joshua_session`` cookie is served as the person of
     ``_anonymous_person``, so a private network needs no sign-in. A request
