@@ -5,6 +5,10 @@ sits behind the sign-in of a page (``viewer._require_auth``), so a request
 with no session cookie gets the same 401 as a page when ``viewer.anonymous``
 is off. Each handler takes ``(request, person)``.
 
+``GET wiki/tree`` is the one answer a browser may store. It carries an
+``ETag`` and revalidates, so a reload of the wiki page asks and gets 304
+instead of the tree again (``viewer_api.wiki``).
+
 Four routes are the exception, because the sign-in page calls them before
 there is a session: ``POST session/sign-in``, ``POST session/sign-out``,
 ``GET auth-method``, and ``GET sign-in/people`` for the ``pin`` method. Their

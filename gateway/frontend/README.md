@@ -7,6 +7,20 @@ image builds it (see `gateway/Dockerfile`) and copies `dist/` into
 With no build in the image, the viewer logs
 `no frontend build; the React pages are off` and serves the JSON API alone.
 
+`/` is the chat: the app sends the browser to the chat of the person who is
+signed in, which the session names, and the wiki is `/wiki/`, from the
+navigation.
+
+The shell comes from the route alone, so no call holds the first paint. `App`
+reads `GET /api/v1/session` for every screen under it and renders the route
+while that answer is on its way: the shell is on the screen with no item in
+its navigation, and the items appear when the answer is there
+(`SessionWaitingContext`). Each panel reads its own data, shows its own
+placeholder, and keeps its own error, so a slow or refused call fills in or
+fails in one panel and the rest of the page works. The tree of the wiki is
+the wiki page's own, and it reads one folder at a time
+(`src/shell/treeSource.ts`).
+
 ## Work on it
 
 ```
@@ -40,13 +54,15 @@ installs, never the chat alone. `public/manifest.webmanifest` names it,
 in a build.
 
 Add to Home Screen, from the address of the instance, puts a Joshua icon, the
-elephant on the dark square, on the home screen. It opens at the wiki, the
-front door of the viewer, with no address bar and no browser chrome, on the
-same dark background (`#080d17`), and it signs in as the browser does. Every
-screen of the viewer is in it, the chat among them, because its scope is the
-whole app. On a slow network the shell comes from the cache and the page is
-there at once; the data behind it still comes from the network, because no
-answer under `/api/v1/` is ever cached.
+elephant on the dark square, on the home screen. The `start_url` of the
+manifest is `/`, so it opens at the chat, with no address bar and no browser
+chrome, on the same dark background (`#080d17`), and it signs in as the
+browser does. Every screen of the viewer is in it, the wiki among them,
+because its scope is the whole app. On a slow network the shell comes from
+the cache and the page is there at once; the data behind it still comes from
+the network, because the worker caches no answer under `/api/v1/`. The tree
+of the wiki is the one answer the browser's own cache keeps: it carries an
+`ETag`, so a reload of the wiki page asks and gets 304 with no body.
 
 A new build reaches an installed app on its own. The build writes an id into
 `dist/sw.js` in place of `__BUILD_ID__` (`src/buildStamp.ts`). The id is
