@@ -847,6 +847,13 @@ def attachment_url(path: str, person: str) -> str | None:
     The files route serves the wiki, the shared files, and the attachments of
     the person who signed in. A file of another person gets no address, and a
     path with ``..`` in it never gets one.
+
+    A file reaches this with one of three path forms, and each one gets an
+    address: ``people/<id>/attachments/YYYY/MM/<file>``, the form ``channels``
+    stores a file under; ``wiki/attachments/YYYY/MM/<file>``, the second path
+    a file carries once core has filed it into the wiki; and
+    ``attachments/YYYY/MM/<file>``, the files-MCP form of the turn contract,
+    which names the folder of the person it belongs to.
     """
     parts = path.split("/")
     if ".." in parts or "" in parts:
@@ -862,6 +869,8 @@ def attachment_url(path: str, person: str) -> str | None:
         and parts[2] == "attachments"
     ):
         return file_url("attachments", "/".join(parts[3:]))
+    if len(parts) >= 2 and parts[0] == "attachments":
+        return file_url("attachments", "/".join(parts[1:]))
     return None
 
 

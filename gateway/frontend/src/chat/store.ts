@@ -56,6 +56,9 @@ export interface ChatMessage {
   file?: File;
   // On a server person message: the files that came with it.
   attachments?: FileRef[];
+  // On a server person message: the file this screen sent with it, kept so
+  // the picture stays on screen until the served address answers.
+  preview?: File;
   // On a local Joshua message: the turn waits for another turn of the
   // conversation to end.
   waiting?: boolean;
@@ -181,6 +184,45 @@ export function applyLive(messages: ChatMessage[], event: LiveEvent): ChatMessag
   return updateMessage(messages, found.id, patch);
 }
 
+// The text the backend gives a file that was sent with no caption of its own
+// (shared/attachments.py). The row of the transcript carries it, so a local
+// message with no text matches the row of itself by it.
+export const NO_CAPTION = "(file attached — no caption)";
+
+/**
+ * The picture a sent message keeps while its stored file loads.
+ *
+ * A refresh puts the transcript row of a sent message on screen in place of
+ * the local one. The row names the stored file, which the browser has to
+ * fetch, so the picture the person is looking at would blink out. The file
+ * this screen holds goes onto the row instead: the row shows those bytes
+ * until the served address answers, and then swaps to it (Message.tsx).
+ *
+ * A row keeps the file it was given, so a later refresh does not lose it. A
+ * local message that is still on screen keeps its own picture, and a row that
+ * no local message matches shows the served file alone.
+ */
+function withPreviews(fresh: ChatMessage[], shown: ChatMessage[], kept: ChatMessage[]): ChatMessage[] {
+  const before = new Map(
+    shown.filter((m) => m.serverId !== undefined && m.preview).map((m) => [m.serverId, m.preview]),
+  );
+  const local = new Set(kept.map((m) => m.id));
+  const sent = shown.filter(
+    (m) => m.serverId === undefined && m.role === "person" && m.file && !local.has(m.id),
+  );
+  let next = 0;
+  return fresh.map((row) => {
+    const preview = before.get(row.serverId);
+    if (preview) return { ...row, preview };
+    const mine = sent[next];
+    if (!mine || row.role !== "person" || !row.attachments?.length) return row;
+    const caption = mine.text.trim();
+    if (row.text !== caption && !(caption === "" && row.text === NO_CAPTION)) return row;
+    next += 1;
+    return { ...row, preview: mine.file };
+  });
+}
+
 function unique(messages: ChatMessage[]): ChatMessage[] {
   const seen = new Set<number>();
   return messages.filter((m) => {
@@ -197,9 +239,13 @@ function unique(messages: ChatMessage[]): ChatMessage[] {
 // cursor stays too. The live rows the page does not hold yet, and the local
 // messages that `keepLocal` names, stay at the end.
 export function reconcile(view: View, page: HistoryPage): View {
-  const fresh = unique(listed(page.messages).map(fromServer));
-  const live = keepLive(view.messages, fresh);
   const local = keepLocal(view.messages);
+  const fresh = withPreviews(
+    unique(listed(page.messages).map(fromServer)),
+    view.messages,
+    local,
+  );
+  const live = keepLive(view.messages, fresh);
   if (fresh.length === 0 || page.nextBefore === null) {
     return {
       messages: [...fresh, ...live, ...local],

@@ -2,7 +2,7 @@
   "$defs": {
     "Attachment": {
       "additionalProperties": false,
-      "description": "One inbound file. ``path`` is files-MCP relative: ``attachments/YYYY/MM/<file>``.\n\n``name`` is the stored filename. ``original_name`` is what the platform called\nthe file, so the agent can name it back to the person.",
+      "description": "One inbound file. ``path`` is relative to the data volume:\n``people/<id>/attachments/YYYY/MM/<file>`` for a file of one person,\n``shared/attachments/<group>/YYYY/MM/<file>`` for a file of a group, and\n``wiki/attachments/YYYY/MM/<file>`` once core has filed it into the wiki.\n\n``name`` is the stored filename. ``original_name`` is what the platform called\nthe file, so the agent can name it back to the person.",
       "properties": {
         "mime": {
           "title": "Mime",

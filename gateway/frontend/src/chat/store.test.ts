@@ -236,3 +236,54 @@ describe("pending and files in the view", () => {
     expect("attachments" in fromServer(row(5))).toBe(false);
   });
 });
+
+describe("the picture of a sent message", () => {
+  const files = [{ name: "2026-plant.jpg", mime: "image/jpeg", url: "/api/v1/files/wiki/a.jpg" }];
+  const photo = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
+
+  function sent(text: string): View {
+    return { messages: [local("l1", { text, file: photo })], nextBefore: null, pending: null };
+  }
+
+  function served(text: string): HistoryPage {
+    return { messages: [row(9, { text, attachments: files })], nextBefore: null, pending: null };
+  }
+
+  it("goes onto the row of the transcript, so the picture does not blink out", () => {
+    const view = reconcile(sent("the rotation"), served("the rotation"));
+    expect(view.messages.map((m) => m.serverId)).toEqual([9]);
+    expect(view.messages[0]?.preview).toBe(photo);
+  });
+
+  it("matches the row of a file that was sent with no caption", () => {
+    const view = reconcile(sent(""), served("(file attached — no caption)"));
+    expect(view.messages[0]?.preview).toBe(photo);
+  });
+
+  it("stays on the row at the next refresh", () => {
+    const once = reconcile(sent("the rotation"), served("the rotation"));
+    const twice = reconcile(once, { ...served("the rotation"), nextBefore: 9 });
+    expect(twice.messages[0]?.preview).toBe(photo);
+  });
+
+  it("goes onto no other message", () => {
+    const view = reconcile(sent("the rotation"), served("another message"));
+    expect(view.messages[0]?.preview).toBeUndefined();
+    // A row with no file of its own never takes one either.
+    expect(reconcile(sent("the rotation"), page([9])).messages[0]?.preview).toBeUndefined();
+  });
+
+  it("is not taken from a message that is still on screen on its own", () => {
+    const waiting: View = {
+      messages: [
+        local("l1", { text: "the rotation", file: photo }),
+        local("l2", { role: "joshua", text: "", state: "pending", forId: "l1" }),
+      ],
+      nextBefore: null,
+      pending: null,
+    };
+    const view = reconcile(waiting, served("the rotation"));
+    expect(view.messages.find((m) => m.serverId === 9)?.preview).toBeUndefined();
+    expect(view.messages.find((m) => m.id === "l1")?.file).toBe(photo);
+  });
+});

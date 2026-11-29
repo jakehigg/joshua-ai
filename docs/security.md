@@ -19,8 +19,9 @@ Every ability the agent has is an MCP server:
 
 - Inside `core`: `search_memory`, `search_history` and `read_history`, the
   scheduling tools, `add_user` and `list_users`, `check_limits`, which reads
-  the subscription limits, and `use_internet`, which asks the internet agent
-  one question.
+  the subscription limits, `use_internet`, which asks the internet agent
+  one question, and `subagent`, which hands one side job to a session that
+  holds a brief and a few tools. See [subagent.md](subagent.md).
 - Behind `gateway`: the `files` server and every server you add in `mcp:`.
   The optional `code-execution` server runs Python that the agent writes, in
   a container of its own with no network. See

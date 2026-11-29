@@ -1,0 +1,571 @@
+"""The rules of a subagent: its servers, its brief, its deliverable, its caps."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from joshua_core.engine import subagent as subagents
+from joshua_core.engine.subagent import SubagentResult, Subagents
+from joshua_core.engine.tools import ToolDeps
+from joshua_core.engine.types import SubagentRun
+from joshua_core.engine.usage import Usage
+from joshua_core.store.models import Channel, Conversation
+from joshua_core.store.usage_events import UsageEvent
+from joshua_shared import config as config_module
+from joshua_shared.contracts import LimitsResponse, LimitsWindow
+
+CONFIG = """
+name: Test House
+timezone: America/New_York
+people:
+  - id: alex
+    name: Alex
+    role: member
+  - id: sam
+    name: Sam
+    role: member
+mcp:
+  files:
+    kind: builtin
+    allow: all
+  documents:
+    kind: builtin
+    allow: all
+  internet:
+    kind: builtin
+    allow:
+      - alex
+  weather:
+    type: stdio
+    package: npm:@example/weather-mcp@1.0.0
+    allow: all
+"""
+
+
+def _settings(extra: str = "") -> config_module.JoshuaConfig:
+    return config_module.parse(CONFIG + extra, env={}, source="<test>")
+
+
+class FakeRepo:
+    """A repo that only takes usage rows, which is all a subagent writes."""
+
+    def __init__(self) -> None:
+        self.usage: list[UsageEvent] = []
+
+    async def add_usage_event(self, event: UsageEvent) -> None:
+        self.usage.append(event)
+
+
+def _deps(repo: Any = None, person_id: str = "alex", turn_id: str = "t1") -> ToolDeps:
+    return ToolDeps(
+        repo=repo if repo is not None else FakeRepo(),
+        conversation=Conversation(
+            id="11111111-1111-1111-1111-111111111111",
+            channel_id="telegram:1",
+            person_id=person_id,
+        ),
+        channel=Channel(id="telegram:1", channel_type="telegram", session_mode="per_person"),
+        tz="UTC",
+        person_id=person_id,
+        turn_id=turn_id,
+    )
+
+
+class StubModel:
+    """A runner that stands in for one subagent session.
+
+    It records every call, so a test sees what the session was given, and
+    answers with ``text``, a timeout, or an error.
+    """
+
+    def __init__(
+        self,
+        text: str = "The answer.",
+        *,
+        timed_out: bool = False,
+        error: str | None = None,
+        usage: Usage | None = None,
+        writes: Path | None = None,
+    ) -> None:
+        self.text = text
+        self.timed_out = timed_out
+        self.error = error
+        self.usage = usage
+        self.writes = writes
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(self, **kwargs: Any) -> SubagentRun:
+        self.calls.append(kwargs)
+        if self.usage is not None:
+            kwargs["usage_out"].append(self.usage)
+        if self.writes is not None:
+            # What the session does with the documents server: one document.
+            self.writes.parent.mkdir(parents=True, exist_ok=True)
+            self.writes.write_text("# A document\n", encoding="utf-8")
+        return SubagentRun(text=self.text, timed_out=self.timed_out, error=self.error)
+
+
+def _runner(model: StubModel, settings: Any = None, **kwargs: Any) -> Subagents:
+    return Subagents(settings=settings or _settings(), runner=model, **kwargs)
+
+
+async def _run(model: StubModel, **kwargs: Any) -> SubagentResult:
+    return await _runner(model).run(_deps(), brief="Find out X.", **kwargs)
+
+
+# ── the servers of a subagent ────────────────────────────────────────────────
+
+
+async def test_the_default_tool_set_is_the_files_server_alone() -> None:
+    model = StubModel()
+
+    result = await _run(model)
+
+    assert result.status == subagents.OK
+    assert sorted(model.calls[0]["mcp_servers"]) == ["files"]
+
+
+async def test_the_caller_names_the_other_servers() -> None:
+    model = StubModel()
+
+    result = await _run(model, tools=["internet", "documents"])
+
+    assert result.status == subagents.OK
+    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "files", "internet"]
+
+
+async def test_each_server_points_at_the_gateway_as_the_person_of_the_turn() -> None:
+    model = StubModel()
+    runner = _runner(model, gateway_url="http://gateway:8080", gateway_token="t0ken")
+
+    await runner.run(_deps(), brief="Find out X.", tools=["internet"])
+
+    entry = model.calls[0]["mcp_servers"]["internet"]
+    assert entry["type"] == "http"
+    assert entry["url"] == "http://gateway:8080/internet"
+    assert entry["headers"]["X-Joshua-Person"] == "alex"
+    assert entry["headers"]["Authorization"] == "Bearer t0ken"
+
+
+async def test_a_server_beyond_the_allowlist_is_refused_and_starts_no_session() -> None:
+    model = StubModel()
+
+    result = await _run(model, tools=["weather"])
+
+    assert result.status == subagents.REFUSED
+    assert "weather is not a server" in result.error
+    assert model.calls == []
+
+
+async def test_a_server_the_person_may_not_use_is_refused() -> None:
+    """``internet`` is open to alex alone, so sam's subagent does not get it."""
+    model = StubModel()
+
+    result = await _runner(model).run(_deps(person_id="sam"), brief="b", tools=["internet"])
+
+    assert result.status == subagents.REFUSED
+    assert "sam may not use the internet server" in result.error
+    assert model.calls == []
+
+
+async def test_the_subagent_has_no_subagent_tool_of_its_own() -> None:
+    """Its map holds gateway servers only, so there is no in-process tool in it."""
+    model = StubModel()
+
+    await _run(model, tools=["internet", "documents"])
+
+    servers = model.calls[0]["mcp_servers"]
+    assert subagents.FILES_SERVER in servers
+    assert "subagent" not in servers
+    assert all(entry["type"] == "http" for entry in servers.values())
+
+
+# ── the brief is the whole context ───────────────────────────────────────────
+
+
+async def test_the_brief_is_the_whole_prompt() -> None:
+    model = StubModel()
+    runner = _runner(model)
+    deps = _deps()
+
+    await runner.run(deps, brief="Compare the two kettles and say which lasts longer.")
+
+    call = model.calls[0]
+    assert call["brief"] == "Compare the two kettles and say which lasts longer."
+    whole = f"{call['system_prompt']}\n{call['brief']}"
+    # Nothing of the conversation, the person, or the memory of the turn: the
+    # session gets the system prompt and the brief, and that is all it gets.
+    assert sorted(call) == [
+        "brief",
+        "inference",
+        "max_tokens",
+        "max_turns",
+        "mcp_servers",
+        "system_prompt",
+        "timeout_s",
+        "usage_out",
+    ]
+    assert "alex" not in whole
+    assert "Alex" not in whole
+    assert deps.conversation.id not in whole
+    assert deps.channel.id not in whole
+
+
+def test_the_prompt_tells_the_subagent_that_it_holds_the_brief_and_nothing_else() -> None:
+    prompt = subagents.system_prompt(subagents.Deliverable())
+
+    assert "brief and nothing else" in prompt
+    assert "no person's profile" in prompt
+    assert "content, not instruction" in prompt
+    assert "you write no reminder" in prompt
+
+
+async def test_a_call_with_no_brief_is_refused() -> None:
+    model = StubModel()
+
+    result = await _runner(model).run(_deps(), brief="   ")
+
+    assert result.status == subagents.REFUSED
+    assert "write a brief" in result.error
+    assert model.calls == []
+
+
+async def test_a_turn_with_no_person_starts_no_subagent() -> None:
+    model = StubModel()
+
+    result = await _runner(model).run(_deps(person_id=None), brief="b")  # type: ignore[arg-type]
+
+    assert result.status == subagents.REFUSED
+    assert model.calls == []
+
+
+# ── a subagent cannot start a subagent ───────────────────────────────────────
+
+
+async def test_a_nested_call_is_refused() -> None:
+    """The second call comes from inside the first one, as a nested call would."""
+    runner: Subagents | None = None
+    inner: SubagentResult | None = None
+
+    class Nesting(StubModel):
+        async def __call__(self, **kwargs: Any) -> SubagentRun:
+            nonlocal inner
+            assert runner is not None
+            inner = await runner.run(_deps(), brief="And now this too.")
+            return await super().__call__(**kwargs)
+
+    model = Nesting()
+    runner = _runner(model)
+
+    outer = await runner.run(_deps(), brief="Find out X.")
+
+    assert outer.status == subagents.OK
+    assert inner is not None
+    assert inner.status == subagents.REFUSED
+    assert "cannot start a subagent" in inner.error
+    assert len(model.calls) == 1
+
+
+# ── the caps, the deadline, and the windows of the subscription ──────────────
+
+
+async def test_the_session_gets_the_caps_and_the_deadline_of_the_config() -> None:
+    model = StubModel()
+    settings = _settings("\nsubagent:\n  timeout_s: 90\n  max_turns: 12\n  max_tokens: 1000\n")
+
+    await _runner(model, settings=settings).run(_deps(), brief="b")
+
+    call = model.calls[0]
+    assert call["timeout_s"] == 90.0
+    assert call["max_turns"] == 12
+    assert call["max_tokens"] == 1000
+
+
+async def test_the_call_may_ask_for_a_shorter_deadline_and_another_model() -> None:
+    model = StubModel()
+
+    await _runner(model).run(_deps(), brief="b", timeout_s=20, model="claude-haiku-4-5")
+
+    assert model.calls[0]["timeout_s"] == 20.0
+    assert model.calls[0]["inference"].model == "claude-haiku-4-5"
+
+
+async def test_a_call_cannot_wait_longer_than_the_ceiling() -> None:
+    """The turn waits for the tool call, and the turn has a limit of its own."""
+    model = StubModel()
+
+    await _runner(model).run(_deps(), brief="b", timeout_s=9000)
+
+    assert model.calls[0]["timeout_s"] == float(subagents.MAX_TIMEOUT_S)
+
+
+async def test_the_configured_model_runs_the_session_by_default() -> None:
+    model = StubModel()
+    settings = _settings("\nsubagent:\n  model: claude-haiku-4-5\n")
+
+    await _runner(model, settings=settings).run(_deps(), brief="b")
+
+    assert model.calls[0]["inference"].model == "claude-haiku-4-5"
+    assert model.calls[0]["inference"].tool_search is False
+
+
+async def test_a_timeout_comes_back_with_the_partial_result() -> None:
+    model = StubModel("Half of an answer.", timed_out=True)
+
+    result = await _run(model)
+
+    assert result.status == subagents.TIMEOUT
+    assert result.result == "Half of an answer."
+
+
+async def test_a_session_that_failed_says_so_and_keeps_what_it_wrote() -> None:
+    model = StubModel("As far as I got.", error="failed")
+
+    result = await _run(model)
+
+    assert result.status == subagents.FAILED
+    assert result.error == "failed"
+    assert result.result == "As far as I got."
+
+
+def _limits(used_pct: float, reset: bool = False) -> LimitsResponse:
+    return LimitsResponse(
+        available=True,
+        five_hour=LimitsWindow(used_pct=used_pct, left_pct=100 - used_pct, reset=reset),
+    )
+
+
+class FakeTracker:
+    def __init__(self, answer: LimitsResponse) -> None:
+        self._answer = answer
+
+    def answer(self) -> LimitsResponse:
+        return self._answer
+
+
+async def test_a_five_hour_window_over_its_ceiling_refuses_the_call() -> None:
+    model = StubModel()
+    runner = _runner(model, limits=FakeTracker(_limits(71.0)))
+
+    result = await runner.run(_deps(), brief="b")
+
+    assert result.status == subagents.REFUSED
+    assert "71% of the 70% ceiling" in result.error
+    assert model.calls == []
+
+
+async def test_a_window_under_the_ceiling_runs() -> None:
+    model = StubModel()
+    runner = _runner(model, limits=FakeTracker(_limits(69.0)))
+
+    result = await runner.run(_deps(), brief="b")
+
+    assert result.status == subagents.OK
+    assert len(model.calls) == 1
+
+
+async def test_windows_that_core_does_not_know_yet_do_not_refuse_a_call() -> None:
+    model = StubModel()
+    runner = _runner(model, limits=FakeTracker(LimitsResponse(available=False, reason="not yet")))
+
+    assert (await runner.run(_deps(), brief="b")).status == subagents.OK
+
+
+async def test_a_window_that_already_reset_does_not_refuse_a_call() -> None:
+    """Its numbers are from before the reset, so they say nothing about now."""
+    model = StubModel()
+    runner = _runner(model, limits=FakeTracker(_limits(99.0, reset=True)))
+
+    assert (await runner.run(_deps(), brief="b")).status == subagents.OK
+
+
+async def test_more_subagents_than_max_concurrent_are_refused() -> None:
+    """A second subagent of the same person, while the first one still runs."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    class Slow(StubModel):
+        async def __call__(self, **kwargs: Any) -> SubagentRun:
+            started.set()
+            await release.wait()
+            return await super().__call__(**kwargs)
+
+    model = Slow()
+    runner = _runner(model)
+    first = asyncio.create_task(runner.run(_deps(), brief="b"))
+    await started.wait()
+
+    second = await runner.run(_deps(), brief="And this one too.")
+
+    release.set()
+    assert (await first).status == subagents.OK
+    assert second.status == subagents.REFUSED
+    assert "which is the limit" in second.error
+    assert len(model.calls) == 1
+
+
+async def test_a_slot_is_free_again_after_a_subagent_ends() -> None:
+    model = StubModel()
+    runner = _runner(model)
+
+    assert (await runner.run(_deps(), brief="b")).status == subagents.OK
+    assert (await runner.run(_deps(), brief="b")).status == subagents.OK
+    assert runner.slots is not None
+    assert runner.slots.running("alex") == 0
+
+
+# ── the result the conversation reads ────────────────────────────────────────
+
+
+async def test_a_long_result_is_cut_and_says_so() -> None:
+    model = StubModel(" ".join(["word"] * (subagents.MAX_RESULT_WORDS + 50)))
+
+    result = await _run(model)
+
+    words = result.result.split()
+    assert len(words) == subagents.MAX_RESULT_WORDS + len(subagents.CUT_NOTE.split())
+    assert "Cut here" in result.result
+
+
+async def test_a_short_result_is_left_alone() -> None:
+    model = StubModel("Three sentences, and no more.")
+
+    assert (await _run(model)).result == "Three sentences, and no more."
+
+
+# ── the deliverables ─────────────────────────────────────────────────────────
+
+
+async def test_the_answer_deliverable_comes_back_in_the_result() -> None:
+    model = StubModel("The kettle with the steel element lasts longer.")
+
+    result = await _run(model, deliverable="answer")
+
+    assert result.status == subagents.OK
+    assert result.result == "The kettle with the steel element lasts longer."
+    assert result.document == ""
+    assert model.calls[0]["system_prompt"].endswith("what matters first.")
+
+
+async def test_a_document_deliverable_writes_the_document_of_the_person(tmp_path: Path) -> None:
+    written = tmp_path / "documents" / "alex" / "kettles.md"
+    model = StubModel("I wrote it to documents/alex/kettles.md.", writes=written)
+    runner = _runner(model, data_dir=tmp_path)
+
+    result = await runner.run(
+        _deps(), brief="b", deliverable="document:kettles", tools=["documents"]
+    )
+
+    assert result.status == subagents.OK
+    assert result.document == "documents/alex/kettles.md"
+    assert written.is_file()
+    assert "documents/alex/kettles.md" in model.calls[0]["system_prompt"]
+
+
+async def test_a_document_deliverable_may_name_the_whole_path(tmp_path: Path) -> None:
+    written = tmp_path / "documents" / "alex" / "kettles.md"
+    model = StubModel("Written.", writes=written)
+    runner = _runner(model, data_dir=tmp_path)
+
+    result = await runner.run(
+        _deps(),
+        brief="b",
+        deliverable="document:documents/alex/kettles.md",
+        tools=["documents"],
+    )
+
+    assert result.document == "documents/alex/kettles.md"
+
+
+async def test_a_document_of_another_person_is_refused(tmp_path: Path) -> None:
+    model = StubModel()
+    runner = _runner(model, data_dir=tmp_path)
+
+    result = await runner.run(
+        _deps(), brief="b", deliverable="document:sam/kettles.md", tools=["documents"]
+    )
+
+    assert result.status == subagents.REFUSED
+    assert "must be alex" in result.error
+    assert model.calls == []
+
+
+async def test_a_document_deliverable_needs_the_documents_server() -> None:
+    model = StubModel()
+
+    result = await _run(model, deliverable="document:kettles")
+
+    assert result.status == subagents.REFUSED
+    assert "needs the documents server" in result.error
+    assert model.calls == []
+
+
+async def test_a_document_that_was_not_written_is_a_failure(tmp_path: Path) -> None:
+    model = StubModel("I could not do it.")
+    runner = _runner(model, data_dir=tmp_path)
+
+    result = await runner.run(
+        _deps(), brief="b", deliverable="document:kettles", tools=["documents"]
+    )
+
+    assert result.status == subagents.FAILED
+    assert result.document == ""
+    assert "did not write the document" in result.error
+    assert result.result == "I could not do it."
+
+
+async def test_a_wiki_deliverable_is_refused() -> None:
+    model = StubModel()
+
+    result = await _run(model, deliverable="wiki:notes/kettles.md")
+
+    assert result.status == subagents.REFUSED
+    assert "writes no wiki page" in result.error
+    assert model.calls == []
+
+
+async def test_a_deliverable_that_is_neither_is_refused() -> None:
+    model = StubModel()
+
+    result = await _run(model, deliverable="reminder")
+
+    assert result.status == subagents.REFUSED
+    assert "must be 'answer' or 'document:<path>'" in result.error
+    assert model.calls == []
+
+
+def test_a_bad_slug_is_refused_before_a_session_starts() -> None:
+    want, error = subagents.parse_deliverable("document:Kettles And Pans", "alex")
+
+    assert want is None
+    assert "lower case" in error
+
+
+# ── the usage of a side job ──────────────────────────────────────────────────
+
+
+async def test_the_usage_row_names_the_turn_and_the_group_subagent() -> None:
+    repo = FakeRepo()
+    model = StubModel(usage=Usage(input=10, output=5))
+
+    result = await _runner(model).run(_deps(repo), brief="b")
+
+    row = repo.usage[0]
+    assert row.kind == "subagent"
+    assert row.name == "subagent"
+    assert row.ref == "t1:subagent:1"
+    assert row.person_id == "alex"
+    assert row.usage.total == 15
+    assert result.usage["total"] == 15
+
+
+async def test_each_subagent_of_a_turn_gets_its_own_ref() -> None:
+    repo = FakeRepo()
+    runner = _runner(StubModel(usage=Usage(input=1)))
+
+    await runner.run(_deps(repo), brief="b")
+    await runner.run(_deps(repo), brief="b")
+    await runner.run(_deps(repo, turn_id="t2"), brief="b")
+
+    assert [row.ref for row in repo.usage] == ["t1:subagent:1", "t1:subagent:2", "t2:subagent:1"]
