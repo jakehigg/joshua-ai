@@ -31,7 +31,7 @@ The agent calls one tool, `subagent`:
 |---|---|---|
 | `brief` | — | Everything the subagent gets. |
 | `deliverable` | `answer` | `answer`, or `document:<slug>`. |
-| `tools` | `[]` | The servers beyond `files`: `internet`, `documents`. |
+| `tools` | `[]` | The servers beyond `files`: `internet`, `documents`, and in a workspace thread the servers of that workspace. |
 | `model` | the configured one | The model of this session. |
 | `timeout_s` | the configured one | How long the tool call waits. |
 
@@ -50,8 +50,9 @@ instruction.
   who knows nothing about the conversation can do the job, and leave out
   anything private that the job does not need.
 - **No tool it was not given.** `files` alone by default. The caller adds
-  `internet` and `documents`, and nothing else: another server is refused and
-  no session starts. A server the person may not use is refused too.
+  `internet` and `documents`, and, in a workspace thread, the servers of that
+  workspace; nothing else: another server is refused and no session starts. A
+  server the person may not use is refused too.
 - **No subagent of its own.** Its tool map holds gateway servers only, so the
   `subagent` tool is not in it, and a second-level call is refused.
 - **No way to reach a person.** It sends no message, writes no reminder, no
@@ -64,6 +65,23 @@ The subagent runs as the person who owns the calling turn. Each of its tool
 calls goes through the gateway with that person's identity, exactly as a
 conversation's calls do, so the per-person policy of the gateway applies
 ([security.md](security.md)).
+
+## A reading job of a workspace
+
+A workspace thread reads its project through its own servers: a repository, a
+pipeline, a task list. Reading fills that thread faster than anything else, and
+what it read once it reads again after each reset. So a subagent of a workspace
+thread may name any server of that workspace in `tools`: "read these twelve
+files and these job logs and tell me why the build fails" runs in a session of
+its own, and the thread keeps the conclusion.
+
+Those servers are a ceiling, never a grant. A subagent adds no capability: the
+create route of a workspace stored only servers that every person of it may
+use, and `plan_servers` checks each name again against what the person of the
+calling turn may use. A server that the workspace did not pick is refused as
+anywhere else, and a thread that is not a workspace gets `files`, `internet`
+and `documents` only. [workspaces.md](workspaces.md) has what else keeps a
+heavy read out of a workspace thread.
 
 ## The deliverables
 

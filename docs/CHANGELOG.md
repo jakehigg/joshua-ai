@@ -61,6 +61,21 @@ with the images and the packaged chart, are at
   socket, and one behind a proxy that drops it, reads the chat on a timer as
   before and loses no message. See
   [contracts.md](contracts.md#the-chat-socket).
+- **A workspace keeps the conclusions of a heavy read, not the sources.** A
+  busy workspace thread used to fill its context with tool results — one page
+  of a repository, the files of a pull request, a job log, a task that came
+  back whole — and started over about every five turns. Three things change
+  that. A subagent of a workspace thread may now hold the servers of that
+  workspace, so "read these files and these logs and tell me why the build
+  fails" runs in a session of its own and comes back in a few hundred words;
+  the servers of the workspace are a ceiling on it and never a grant. The
+  gateway cuts one tool result of a workspace turn to
+  `workspaces.tool_result_max_chars` (20000) characters and says what to do
+  instead. And one `read_file` of the files server gives
+  `files.read_default_lines` (500) lines, with a header that says how to ask
+  for the rest. A thread that sends its reading to a subagent now runs about
+  sixty turns before it starts over. Every other chat is unchanged. See
+  [workspaces.md](workspaces.md) and [subagent.md](subagent.md).
 
 ## 0.4.3 - 2026-11-27
 
