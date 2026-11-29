@@ -52,7 +52,10 @@ something up on the open web). The rest sit behind `gateway`.
 
 The `internet` tool asks the internet agent, an ephemeral worker in `core`. The
 worker gets one question and none of the conversation, and it holds the web
-tools and nothing else. On the Anthropic server, a search runs on Anthropic's
+tools and nothing else. The `subagent` tool starts a session of the same kind
+for a larger errand: it gets a brief, a few MCP servers through `gateway`, and
+nothing of the conversation, and only its short report comes back
+([subagent.md](subagent.md)). On the Anthropic server, a search runs on Anthropic's
 side as `WebSearch`. On another server, a search goes through the gateway
 route `POST /v1/search` to the SearXNG instance of `internet.search`, and with
 no `internet.search` the worker has no search. Reading a page runs in `core`, only when

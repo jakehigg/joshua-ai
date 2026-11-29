@@ -36,7 +36,7 @@ from joshua_shared.inference import TOOL_SEARCH_KEY, TOOL_SEARCH_ON, ResolvedInf
 from joshua_shared.log import get_logger
 
 from joshua_core import limits
-from joshua_core.engine.types import OnDelta, TurnResult
+from joshua_core.engine.types import TOKEN_CAP_ERROR, OnDelta, SubagentRun, TurnResult
 from joshua_core.engine.usage import Usage, UsageMeter
 
 try:  # The SDK is absent in stub mode and in the offline test run.
@@ -117,6 +117,7 @@ SearchFn = Callable[[str], Awaitable[str]]
 
 __all__ = [
     "AgentSession",
+    "SubagentRun",
     "TurnResult",
     "Usage",
     "build_options",
@@ -129,6 +130,7 @@ __all__ = [
     "TOOL_SEARCH_TOOL",
     "run_oneshot",
     "run_structured",
+    "run_subagent_session",
     "run_worker_session",
     "tool",
 ]
@@ -505,6 +507,130 @@ async def _worker_turn(
         meter.flush(usage_out)
 
 
+async def run_subagent_session(
+    *,
+    system_prompt: str,
+    brief: str,
+    mcp_servers: dict[str, Any],
+    inference: ResolvedInference,
+    timeout_s: float,
+    max_turns: int,
+    max_tokens: int,
+    usage_out: list[Usage] | None = None,
+) -> SubagentRun:
+    """Run one subagent session and return what it wrote.
+
+    A subagent is a session of its own, and it is not the agent of a
+    conversation: it holds the brief, the servers of ``mcp_servers``, and no
+    history. ``build_options`` builds it, so the tool list is empty here too
+    and every capability is an MCP server. ``engine/subagent.py`` builds the
+    map, and each entry of it points at the gateway.
+
+    The session stops at ``max_turns``, when the tokens it used pass
+    ``max_tokens``, or after ``timeout_s``. Each stop keeps the last text that
+    arrived, so a partial answer reaches the caller. This never raises: a
+    failure gives a short label in ``SubagentRun.error`` and never the error
+    text. When ``usage_out`` is a list, the tokens of the session are appended
+    to it.
+    """
+    cwd = Path(tempfile.mkdtemp(prefix="joshua-subagent-"))
+    options = build_options(
+        system_prompt=system_prompt,
+        cwd=cwd,
+        mcp_servers=mcp_servers,
+        model=inference.model,
+        env=inference.env,
+        max_turns=max_turns,
+        resume=None,
+    )
+    client = ClaudeSDKClient(options=options)
+    meter = UsageMeter(subscription=limits.uses_subscription(inference.env))
+    parts: list[str] = []
+    try:
+        return await asyncio.wait_for(
+            _subagent_turn(client, brief, inference, meter, max_tokens, parts),
+            timeout=timeout_s,
+        )
+    except TimeoutError:
+        logger.warning(
+            {"message": "subagent timed out", "timeout_s": timeout_s, **_labels(inference)}
+        )
+        return SubagentRun(text=_last(parts), timed_out=True)
+    except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
+        logger.warning({"message": "subagent failed", "error": str(exc), **_labels(inference)})
+        return SubagentRun(text=_last(parts), error="failed")
+    finally:
+        meter.flush(usage_out)
+        try:
+            await client.disconnect()
+        except Exception:  # noqa: BLE001 — teardown is best effort
+            pass
+        shutil.rmtree(cwd, ignore_errors=True)
+
+
+def _last(parts: list[str]) -> str:
+    """The last text the model wrote, which is the partial result of a session
+    that was stopped."""
+    return parts[-1] if parts else ""
+
+
+async def _subagent_turn(
+    client: Any,
+    brief: str,
+    inference: ResolvedInference,
+    meter: UsageMeter,
+    max_tokens: int,
+    parts: list[str],
+) -> SubagentRun:
+    """Send the brief, let the subagent use its servers, return its text.
+
+    ``parts`` collects each text the model wrote, so the caller keeps the last
+    one when a timeout cancels this.
+    """
+    await client.connect()
+    await client.query(brief)
+    async for msg in client.receive_response():
+        meter.note(msg)
+        kind = type(msg).__name__
+        if kind == "AssistantMessage":
+            for block in getattr(msg, "content", None) or []:
+                name = getattr(block, "name", None)
+                if name and not getattr(block, "text", None):
+                    logger.info({"message": "subagent tool", "tool": str(name)})
+            text = _assistant_text(msg)
+            if text:
+                parts.append(text)
+        if meter.usage.total > max_tokens:
+            logger.warning(
+                {
+                    "message": "subagent stopped at its token cap",
+                    "max_tokens": max_tokens,
+                    **_labels(inference),
+                }
+            )
+            await _interrupt(client)
+            return SubagentRun(text=_last(parts), error=TOKEN_CAP_ERROR)
+        if kind == "ResultMessage":
+            if bool(getattr(msg, "is_error", False)):
+                label = _error_label(msg)
+                logger.warning(
+                    {"message": "subagent call failed", "error": label, **_labels(inference)}
+                )
+                return SubagentRun(text=_last(parts), error=label)
+            result = getattr(msg, "result", None)
+            text = (result or "").strip() if isinstance(result, str) else ""
+            return SubagentRun(text=text or _last(parts))
+    return SubagentRun(text=_last(parts))
+
+
+async def _interrupt(client: Any) -> None:
+    """Stop a session that passed a cap. Best effort: the disconnect ends it."""
+    try:
+        await client.interrupt()
+    except Exception as e:  # noqa: BLE001 — best-effort
+        logger.warning({"message": "interrupt failed", "error": str(e)})
+
+
 async def run_oneshot(
     *,
     system_prompt: str,
@@ -750,10 +876,7 @@ def _tool_results(msg: Any) -> dict[str, bool]:
 
 async def _teardown(client: Any) -> None:
     """Interrupt and disconnect a client that a session gave up. Best effort."""
-    try:
-        await client.interrupt()
-    except Exception as e:  # noqa: BLE001 — best-effort
-        logger.warning({"message": "interrupt failed", "error": str(e)})
+    await _interrupt(client)
     try:
         await client.disconnect()
     except Exception as e:  # noqa: BLE001 — best-effort

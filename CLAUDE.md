@@ -298,7 +298,7 @@ links the platform binary, so the install passes
 Never add `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebSearch`, or
 `WebFetch` to the agent's tool list. `engine/agent.py` passes `tools=[]` and
 asserts it. Every capability is an MCP server: `recall`, `history`,
-`internet`, `scheduling`, `registration`, and `limits` inside `core`, and `files`,
+`internet`, `scheduling`, `registration`, `limits`, and `subagent` inside `core`, and `files`,
 `documents`, `code-execution`, and every configured upstream behind `gateway`. If a task seems to need a
 built-in tool, the task is wrong. Open an issue.
 

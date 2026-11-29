@@ -247,8 +247,8 @@ describer), `assignment` (the model calls of the assignments container), and
 ```
 
 `groups` always holds every feature, also one with no usage: `chat`,
-`reflection`, `internet`, `describe`, `assignment`, and `developer`, in that
-order. After them come the
+`reflection`, `internet`, `subagent`, `describe`, `assignment`, and
+`developer`, in that order. After them come the
 other names of the rows in the window, sorted. `totals` holds one entry for
 each name of `groups`, with zero counts for a group with no usage. `rows` is
 newest first and holds only a day with usage, and a day holds only the groups
@@ -283,7 +283,7 @@ bearer before it reads the body.
 
 | Field | Rule |
 |---|---|
-| `kind` | `assignment` or `developer` only. A row of `chat`, `reflection`, `internet`, `describe`, or any other kind gets `400`. Only core writes those. |
+| `kind` | `assignment` or `developer` only. A row of `chat`, `reflection`, `internet`, `subagent`, `describe`, or any other kind gets `400`. Only core writes those. |
 | `name` | optional, the group on the usage page: `assignment` or `developer`. With none, the group is the `kind`. |
 | `worker` | optional, at most 64 characters. The usage page shows it as a worker of the group, for example one assignment or one developer task. |
 | `run_id` | optional, a positive integer, for example the id of the assignment. |
