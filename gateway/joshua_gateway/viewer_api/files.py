@@ -34,10 +34,14 @@ from joshua_gateway.files_mcp.server import IMAGE_MIME
 # The roots this route delivers: the display roots of ``viewer._roots_for``.
 ROOTS = ("wiki", "shared", "attachments")
 
-# The types this route serves inline, by the suffix of the stored name: the
-# images of the files MCP, and PDF. ``channels`` names a stored attachment
+# The types this route serves inline, by the suffix of the stored name: every
+# image a browser renders, and PDF. ``channels`` names a stored attachment
 # after the type it sniffed, so the suffix is the real type of the bytes.
-INLINE_MIME = {**IMAGE_MIME, ".pdf": "application/pdf"}
+# ``IMAGE_MIME`` is the list the model can see, and it holds no BMP, which
+# ``channels`` stores as it arrives: a browser renders one, so this route
+# names it. An image that answers as ``application/octet-stream`` renders in
+# no ``img`` tag, so every image the pipeline stores belongs in this map.
+INLINE_MIME = {**IMAGE_MIME, ".bmp": "image/bmp", ".pdf": "application/pdf"}
 
 # Every answer of this route carries these two. ``nosniff`` holds the browser
 # to the type named here, and ``sandbox`` gives the file an opaque origin with

@@ -21,6 +21,9 @@ FAILED_REPLY = "Sorry, something went wrong on my end. Please try again."
 # session still holds the tool work of that turn.
 MAX_TURNS_ERROR = "error_max_turns"
 
+# The ``error`` label of a subagent that was stopped at its token cap.
+TOKEN_CAP_ERROR = "error_token_cap"
+
 # The message that the manager sends to a session that passed the context cap,
 # before the session ends. The reply is the handoff for the fresh session.
 HANDOFF_PROMPT = (
@@ -98,6 +101,22 @@ class Attachment:
     mime: str
     name: str
     original_name: str | None = None
+
+
+@dataclass
+class SubagentRun:
+    """What one subagent session gave: its text, and how it ended.
+
+    ``text`` is the last text the model wrote, also when the session timed
+    out or stopped at a cap, so a partial answer is not lost. ``timed_out``
+    is True when the session passed its deadline. ``error`` is a short label
+    of a failed call or a cap that stopped the session, never the error text,
+    which can name a host.
+    """
+
+    text: str = ""
+    timed_out: bool = False
+    error: str | None = None
 
 
 @dataclass

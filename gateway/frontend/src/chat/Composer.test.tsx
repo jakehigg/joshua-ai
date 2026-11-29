@@ -276,6 +276,33 @@ describe("the file preview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove the file" }));
     expect(screen.queryByText("bill.pdf")).toBeNull();
   });
+
+  it("names the size of a file that is not a photo, and renders no image for it", () => {
+    render(<Composer onSend={vi.fn()} />);
+    pick(new File([new Uint8Array(2048)], "bill.pdf", { type: "application/pdf" }));
+    expect(document.querySelector(".file-chip")?.textContent).toContain("2 KB");
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("shows a picked photo from the bytes the browser holds, with no call to the server", () => {
+    const create = vi.fn(() => "blob:p");
+    const fetched = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() }));
+    vi.stubGlobal("fetch", fetched);
+    vi.stubGlobal(
+      "XMLHttpRequest",
+      class {
+        open() {
+          throw new Error("the preview asked the server");
+        }
+      },
+    );
+    render(<Composer onSend={vi.fn()} />);
+    pick(new File(["pixels"], "photo.png", { type: "image/png" }));
+    expect(document.querySelector(".preview-thumb img")?.getAttribute("src")).toBe("blob:p");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(fetched).not.toHaveBeenCalled();
+  });
 });
 
 describe("Composer paste", () => {

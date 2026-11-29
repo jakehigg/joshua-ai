@@ -274,4 +274,88 @@ describe("a photo that is still being stored", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("keeps the sent bytes in the box until the stored photo answers", () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:local", revokeObjectURL: vi.fn() });
+    try {
+      const file = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
+      const { container } = render(
+        <Message
+          message={{ ...base, serverId: 7, attachments: [photo], preview: file }}
+          canRetry
+          onRetry={() => undefined}
+        />,
+      );
+      const box = shown(container);
+      // The local photo stands in the box, so no empty placeholder shows.
+      expect(box.classList.contains("holding")).toBe(true);
+      expect(box.classList.contains("waiting")).toBe(false);
+      const sources = [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+      expect(sources).toEqual(["blob:local", photo.url]);
+      // The stored photo answers: the box swaps to it, and nothing else is left.
+      fireEvent.load(container.querySelector("img.served") as HTMLImageElement);
+      expect(shown(container).classList.contains("holding")).toBe(false);
+      expect([...container.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual([
+        photo.url,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("leaves the sent bytes on screen when the stored photo never answers", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:local", revokeObjectURL: vi.fn() });
+    try {
+      const file = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
+      const { container } = render(
+        <Message
+          message={{ ...base, serverId: 7, attachments: [photo], preview: file }}
+          canRetry
+          onRetry={() => undefined}
+        />,
+      );
+      for (let n = 1; n <= THUMB_TRIES + 1; n += 1) {
+        fireEvent.error(container.querySelector("img.served") as HTMLImageElement);
+        act(() => void vi.advanceTimersByTime(THUMB_BACKOFF_MS * n));
+      }
+      expect(container.querySelector(".thumb-failed")).toBeNull();
+      expect(screen.getByAltText("IMG_1.jpg").getAttribute("src")).toBe("blob:local");
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("a file that is not a photo", () => {
+  const base = { id: "m", role: "person" as const, text: "read this", ts: "2026-01-01T10:00:00Z", state: "ok" as const };
+
+  it("is a chip with its name and its size, and no image", () => {
+    const pdf = { name: "bill.pdf", mime: "application/pdf", size: 2048, url: "/api/v1/files/attachments/2026/11/bill.pdf" };
+    const { container } = render(
+      <Message message={{ ...base, attachments: [pdf] }} canRetry onRetry={() => undefined} />,
+    );
+    const chip = container.querySelector(".file-chip") as HTMLElement;
+    expect(chip.textContent).toContain("bill.pdf");
+    expect(chip.textContent).toContain("2 KB");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("is a chip for the file this screen just sent too", () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:local", revokeObjectURL: vi.fn() });
+    try {
+      const file = new File([new Uint8Array(3 * 1024 * 1024)], "bill.pdf", {
+        type: "application/pdf",
+      });
+      const { container } = render(
+        <Message message={{ ...base, file }} canRetry onRetry={() => undefined} />,
+      );
+      expect(container.querySelector(".file-chip")?.textContent).toContain("bill.pdf");
+      expect(container.querySelector(".file-chip")?.textContent).toContain("3.0 MB");
+      expect(container.querySelector("img")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

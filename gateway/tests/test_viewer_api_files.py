@@ -6,6 +6,10 @@ browser opens them in its own viewer. Anything else answers as an attachment
 with the name of the file. Every answer is ``nosniff`` and sandboxed. Only the
 three display roots of the viewer are reachable, and every path goes through
 the resolver of the files MCP.
+
+The address the chat builds for a stored file (``chat.attachment_url``) is
+answered here, in each of the three path forms a file carries, so the picture
+of a message renders in an ``img`` tag.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ import pytest
 from conftest import signed_in
 from joshua_gateway import viewer
 from joshua_gateway.viewer_api import files as files_api
+from joshua_gateway.viewer_api.chat import attachment_url
 from joshua_shared import config
 from starlette.testclient import TestClient
 
@@ -48,6 +53,12 @@ PNG = bytes.fromhex(
 # The head and the tail of a PDF. The route reads the suffix, not the bytes.
 PDF = b"%PDF-1.7\n1 0 obj\n<< >>\nendobj\n%%EOF\n"
 
+# A two-pixel BMP. ``channels`` keeps a BMP as a BMP, so this route meets one.
+BMP = bytes.fromhex(
+    "424d3a0000000000000036000000280000000200000001000000010018000000"
+    "00000400000000000000000000000000000000000000ff0000ff00000000"
+)
+
 
 def _write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,12 +67,14 @@ def _write_bytes(path: Path, data: bytes) -> None:
 
 def _tree(data: Path) -> None:
     _write_bytes(data / "wiki" / "attachments" / "2026" / "09" / "plant.png", PNG)
+    _write_bytes(data / "wiki" / "attachments" / "2026" / "09" / "plant-d7e122.jpg", PNG)
     _write_bytes(data / "wiki" / "notes" / 'a "quoted" name.txt', b"text\n")
     _write_bytes(data / "wiki" / "pizza.md", b"# Pizza\n")
     _write_bytes(data / "shared" / "attachments" / "team.png", PNG)
     own = data / "people" / "alex" / "attachments" / "2026" / "08"
     _write_bytes(own / "receipt.txt", b"3.50\n")
     _write_bytes(own / "bill.pdf", PDF)
+    _write_bytes(own / "window.bmp", BMP)
 
 
 @pytest.fixture
@@ -91,6 +104,43 @@ def test_a_pdf_opens_in_the_browser_viewer(client) -> None:
     assert response.headers["content-type"] == "application/pdf"
     assert response.headers["content-disposition"] == 'inline; filename="bill.pdf"'
     assert response.content == PDF
+
+
+def test_every_image_the_pipeline_stores_has_its_own_type(client) -> None:
+    """An image that answers ``application/octet-stream`` renders in no ``img``
+    tag, so every type ``channels`` stores answers with its own, BMP too."""
+    response = client.get("/api/v1/files/attachments/2026/08/window.bmp", auth=ALEX)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/bmp"
+    assert response.headers["content-disposition"] == 'inline; filename="window.bmp"'
+    assert response.content == BMP
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "people/alex/attachments/2026/08/bill.pdf",
+        "wiki/attachments/2026/09/plant-d7e122.jpg",
+        "attachments/2026/08/window.bmp",
+    ),
+)
+def test_the_address_the_chat_builds_answers_here(client, path) -> None:
+    """A message names a stored file in one of three forms: the form
+    ``channels`` stores it under, the second path it carries once core has
+    filed it into the wiki, and the files-MCP form of the turn contract. The
+    address the chat builds for each one answers with the bytes and the type
+    of the file."""
+    url = attachment_url(path, "alex")
+    assert url is not None, path
+    response = client.get(url, auth=ALEX)
+    assert response.status_code == 200, url
+    assert response.headers["content-type"] in ("image/jpeg", "image/bmp", "application/pdf")
+    assert response.headers["content-disposition"].startswith("inline")
+
+
+def test_the_file_of_another_person_gets_no_address() -> None:
+    assert attachment_url("people/mia/attachments/2026/08/bill.pdf", "alex") is None
+    assert attachment_url("people/alex/attachments/../../../etc/hostname", "alex") is None
 
 
 @pytest.mark.parametrize(

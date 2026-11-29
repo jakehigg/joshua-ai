@@ -6,19 +6,18 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
-- **The viewer opens at the chat.** `/` is the chat of the person who is
-  signed in, in the browser and in the app on a home screen, which starts
-  there too. The wiki is in the navigation, at `/wiki/`, where it always was.
-  A person whose instance has no chat for them still opens the wiki.
-- **The viewer opens without waiting for Joshua.** The shell is drawn from the
-  address alone: the navigation and the page are on the screen before the
-  first JSON answer, each panel reads its own data and shows its own
-  placeholder while it waits, and a call that fails leaves its error in that
-  one panel. The tree of the wiki is on the wiki page now, not on the profile
-  page, and it reads one folder at a time as a person opens it instead of the
-  whole wiki at once, so the opening of the viewer no longer grows with the
-  wiki. The tree carries an `ETag`, so a reload asks and gets 304 with no
-  body, and the page of a folder reads that folder alone.
+- **Joshua can hand a side job to a subagent.** A subagent is one
+  short-lived session for one errand of a turn: research a product, summarise
+  a long page, write one document. It holds the brief Joshua writes and
+  nothing else — no conversation, no profile, no memory — and only its report
+  of a few hundred words comes back, so the sources and the drafts of the
+  errand stay out of the conversation. It reaches the `files` server alone
+  unless the brief asks for `internet` or `documents`, it runs as the person
+  of the turn, it writes no wiki page and sends no message, and it cannot
+  start a subagent of its own. One runs at a time for a person, it stops at
+  its turn cap, its token cap, or after two minutes, and its tokens show on
+  the usage page under `subagent`. The `subagent:` section of `joshua.yaml`
+  holds the knobs. See [subagent.md](subagent.md).
 - **An assignment session reaches no git host.** The git proxy is a container
   of its own, `assignments-git-proxy` in compose and the `joshua-git-proxy`
   pod in the chart: it is the one container with a route to the git hosts, and
@@ -35,6 +34,16 @@ with the images and the packaged chart, are at
   `kind: builtin` in the `mcp:` section of `joshua.yaml`, and keep the name in
   the `tools` of a spec that needs research. See
   [mcp-servers.md](mcp-servers.md#the-builtin-servers).
+- **The web chat shows an attached photo at once, and never a broken image.**
+  The composer shows a photo from the bytes the browser already holds, with no
+  call to the server, and a PDF or a text file shows a chip with its name and
+  its size. The message keeps those bytes on screen until the stored file
+  answers and then swaps to it, so the picture never blinks out and a message
+  that waits for its photo shows a box of the right size instead of a broken
+  image. The viewer serves every image the pipeline stores with its own
+  content type, so a BMP renders in the chat instead of arriving as a
+  download, and it builds the address of an attachment for each of the three
+  paths a stored file can have.
 - **The web chat takes a text file.** The composer attaches a `.txt`, `.csv`,
   `.tsv`, `.md`, `.markdown`, or `.json` export beside a photo and a PDF,
   through the paperclip, a paste, or a drop on the composer, and it reads the
@@ -43,6 +52,19 @@ with the images and the packaged chart, are at
   name the person gave it, and a file whose text was cut at the extract cap
   tells the agent that it holds the first part only. See
   [channels.md](channels.md#attachments).
+- **The viewer opens at the chat, and without waiting for Joshua.** `/` is the
+  chat of the person who is signed in, in the browser and in the app on a home
+  screen, which starts there too; the wiki is in the navigation, at `/wiki/`,
+  where it always was, and a person whose instance has no chat for them still
+  opens the wiki. The shell is drawn from the address alone: the navigation
+  and the page are on the screen before the first JSON answer, each panel
+  reads its own data and shows its own placeholder while it waits, and a call
+  that fails leaves its error in that one panel. The tree of the wiki is on
+  the wiki page now, not on the profile page, and it reads one folder at a
+  time as a person opens it instead of the whole wiki at once, so the opening
+  of the viewer no longer grows with the wiki. The tree carries an `ETag`, so
+  a reload asks and gets 304 with no body, and the page of a folder reads that
+  folder alone.
 
 ## 0.4.3 - 2026-11-27
 

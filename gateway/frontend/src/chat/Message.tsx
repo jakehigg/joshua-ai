@@ -15,13 +15,18 @@
 // text, so a reloaded history row goes through this same code path.
 // A person message that carried a photo or a PDF shows it above its bubble, at
 // the right like the bubble, with no frame of its own (a file with no caption
-// has no bubble at all): a photo as a thumbnail that opens the full image, a PDF as a chip with its name. A
+// has no bubble at all): a photo as a thumbnail that opens the full image, a
+// PDF, and every other file that is not a photo, as a chip with its name and
+// its size and no `img` tag. A
 // message that this screen just sent shows the file it holds; a message from
 // the history shows the files the transcript row names, from the viewer's
 // files route. A photo of the history stands in its own shape while it loads,
 // and asks again a few times when it does not answer, so the broken-image
 // glyph of the browser never shows: a photo that really fails ends as a chip
-// that says so. A turn that waits for another turn of the conversation says so.
+// that says so. The row of a message this screen sent carries the file it
+// sent (`preview`, store.ts): the box holds those bytes until the served
+// address answers and then swaps to it, so the picture never blinks out.
+// A turn that waits for another turn of the conversation says so.
 // A message written while a turn runs (`Held`) is a person bubble that says
 // it waits, with a button to take it back.
 //
@@ -37,7 +42,8 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { FileRef } from "../api/client";
-import type { ChatMessage, HeldMessage } from "./store";
+import { NO_CAPTION, type ChatMessage, type HeldMessage } from "./store";
+import { fileSize } from "./fileSize";
 import { useDocumentPanel } from "./DocumentPanel";
 import { ARTIFACT_INFO, SPEECH_INFO, splitFence } from "./blocks";
 import { ArtifactCard } from "./ArtifactCard";
@@ -120,11 +126,14 @@ export function Held({
   );
 }
 
-function FileChip({ name, url }: { name: string; url?: string }) {
+// A file that is not a photo: its name and, when the message says how big it
+// is, its size. The chat renders no `img` for it.
+function FileChip({ name, url, size }: { name: string; url?: string; size?: number }) {
   const inner = (
     <>
       <span aria-hidden="true">📎</span>
       <span className="file-name">{name}</span>
+      {size !== undefined && <span className="j-meta">{fileSize(size)}</span>}
     </>
   );
   return url ? (
@@ -146,7 +155,13 @@ export const THUMB_BACKOFF_MS = 600;
 // image loads, so the browser's broken-image glyph never shows. An `error` is
 // tried again a few times, each after a longer wait; after that the photo is
 // a chip that says it did not load.
-function Thumb({ url, alt }: { url: string; alt: string }) {
+//
+// `fallback` is the same photo from the bytes the browser holds, for a message
+// this screen just sent. It stands in the box, full size, until the served
+// address answers, and then the box swaps to the served photo. A served photo
+// that never answers leaves the local one on screen: it is the same picture,
+// and the person is never shown a broken one.
+function Thumb({ url, alt, fallback }: { url: string; alt: string; fallback?: string }) {
   const [shown, setShown] = useState(false);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -158,6 +173,7 @@ function Thumb({ url, alt }: { url: string; alt: string }) {
   }, [url]);
   useEffect(() => () => clearTimeout(timer.current), []);
   if (failed) {
+    if (fallback) return <img className="thumb" src={fallback} alt={alt} />;
     return (
       <span className="file-chip sent thumb-failed" role="status">
         <span aria-hidden="true">🖼</span>
@@ -174,12 +190,14 @@ function Thumb({ url, alt }: { url: string; alt: string }) {
     const next = tries + 1;
     timer.current = setTimeout(() => setTries(next), THUMB_BACKOFF_MS * next);
   };
+  const holding = !shown && !!fallback;
   return (
-    <span className={`thumb-box${shown ? "" : " waiting"}`}>
+    <span className={`thumb-box${shown ? "" : holding ? " holding" : " waiting"}`}>
+      {holding && <img className="thumb" src={fallback} alt={alt} />}
       <img
-        className="thumb"
+        className="thumb served"
         src={tries ? `${url}${url.includes("?") ? "&" : "?"}try=${tries}` : url}
-        alt={alt}
+        alt={holding ? "" : alt}
         loading="lazy"
         onLoad={() => setShown(true)}
         onError={again}
@@ -189,9 +207,12 @@ function Thumb({ url, alt }: { url: string; alt: string }) {
 }
 
 // A photo as a thumbnail. A tap shows it full size in the panel of the chat;
-// outside a chat screen the link opens the image in a new tab.
-function Attachment({ file }: { file: FileRef }) {
+// outside a chat screen the link opens the image in a new tab. `preview` is
+// the file this screen sent, when it sent this message: the thumbnail is
+// those bytes until the served photo answers.
+function Attachment({ file, preview }: { file: FileRef; preview?: File }) {
   const panel = useDocumentPanel();
+  const local = useObjectUrl(preview);
   if (file.mime.startsWith("image/") && file.url) {
     const url = file.url;
     return (
@@ -206,18 +227,20 @@ function Attachment({ file }: { file: FileRef }) {
           panel.open({ type: "image", image: { url, title: file.name } });
         }}
       >
-        <Thumb url={url} alt={file.name} />
+        <Thumb url={url} alt={file.name} fallback={local ?? undefined} />
       </a>
     );
   }
-  return <FileChip name={file.name} url={file.url} />;
+  return <FileChip name={file.name} url={file.url} size={file.size} />;
 }
 
-// The file this screen just sent. A photo shows from the bytes in memory.
-function LocalFile({ file }: { file: File }) {
+// The address of the bytes a File holds, for as long as it is on screen, or
+// null for a file that is not a photo. A photo of the composer and of a
+// message this screen sent shows from these bytes, so it needs no server.
+function useObjectUrl(file?: File | null): string | null {
   const url = useMemo(
     () =>
-      file.type.startsWith("image/") && typeof URL.createObjectURL === "function"
+      file && file.type.startsWith("image/") && typeof URL.createObjectURL === "function"
         ? URL.createObjectURL(file)
         : null,
     [file],
@@ -228,12 +251,17 @@ function LocalFile({ file }: { file: File }) {
     },
     [url],
   );
-  if (!url) return <FileChip name={file.name} />;
-  return <img className="thumb" src={url} alt={file.name} />;
+  return url;
 }
 
-// The text that a file with no caption of its own gets (shared/attachments.py).
-const NO_CAPTION = "(file attached — no caption)";
+// The file this screen just sent. A photo shows from the bytes in memory, so
+// it is on screen before any address of the server answers. Any other file is
+// a chip with its name and its size.
+function LocalFile({ file }: { file: File }) {
+  const url = useObjectUrl(file);
+  if (!url) return <FileChip name={file.name} size={file.size} />;
+  return <img className="thumb" src={url} alt={file.name} />;
+}
 
 interface Props {
   message: ChatMessage;
@@ -351,7 +379,7 @@ export const Message = memo(function Message({
                 message.fileName && <FileChip name={message.fileName} />
               )}
               {message.attachments?.map((file) => (
-                <Attachment key={file.url ?? file.name} file={file} />
+                <Attachment key={file.url ?? file.name} file={file} preview={message.preview} />
               ))}
             </div>
           )}

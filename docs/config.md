@@ -1465,6 +1465,34 @@ mcp:
 
 `make validate` warns when `mcp.code-execution` is set and `code_execution.enabled` is false.
 
+## subagent
+
+`subagent` controls the subagent: one short-lived session that core starts for
+one side job of a turn, with a brief, a few tools, and one deliverable.
+[subagent.md](subagent.md) has the design.
+
+| Knob | Default | Effect |
+|---|---|---|
+| `model` | `claude-sonnet-5` | The model of a subagent session. A call may name another. |
+| `timeout_s` | `120` | How long the tool call waits, in seconds (1 to 600). A call may ask for less, or for more up to 600. |
+| `max_turns` | `30` | The tool calls of one subagent. No call can raise it. |
+| `max_tokens` | `400000` | The tokens of one subagent. It stops when it passes them. |
+| `max_concurrent` | `1` | How many subagents of one person run at the same time. A call over the limit is refused. |
+
+The ceilings on the subscription windows are `assignments.limits`, so one set
+of ceilings governs every job that runs beside a conversation: a call is
+refused when the 5-hour window is at or over `five_hour_pct`.
+
+```yaml
+subagent:
+  timeout_s: 90
+  max_concurrent: 2
+```
+
+A subagent reaches the `files` server alone unless the call names more. The
+`internet` and `documents` entries of `mcp` are what a call may add, so a
+document deliverable needs `mcp.documents`.
+
 ## assignments
 
 `assignments` controls the assignments container, which runs long jobs for a
