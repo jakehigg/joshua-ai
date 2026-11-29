@@ -75,6 +75,7 @@ from joshua_core.transcript_api import build_transcript_router
 from joshua_core.turns import RepoMessageClaims, TurnService, build_router
 from joshua_core.update import running_version
 from joshua_core.usage_api import build_usage_router
+from joshua_core.workspace_notes import migrate_notes
 from joshua_core.workspaces_api import build_workspaces_router
 
 logger = get_logger("core")
@@ -188,6 +189,9 @@ async def lifespan(app: FastAPI):
     # its own marker, and never stops the start.
     await import_once(repo, settings)
     _bootstrap_layout(settings)
+    # After the layout, because the notes document of a workspace stands in
+    # `documents/`. It is safe to run again, and it never stops the start.
+    await migrate_notes(repo, os.environ.get(DATA_DIR_ENV, "/data"))
 
     limits_tracker = await _build_limits(settings, repo)
     deliverer = build_deliverer()
@@ -372,7 +376,7 @@ def _build_manager(
     )
     # The workspace block comes first, ahead of the memory notes. The manager
     # keeps it for the block route, and for the sections that later phases add.
-    manager.workspace_block = WorkspaceBlock(repo)
+    manager.workspace_block = WorkspaceBlock(repo, data_dir)
     manager.add_context_provider(manager.workspace_block)
     # The sections of the block that need no network, and the next steps of a
     # linked tasks project when ``workspaces.tasks_url`` is set.
@@ -384,7 +388,7 @@ def _build_manager(
     scheduling.register(manager)
     history.register(manager)
     limits_tool.register(manager, limits_tracker, settings)
-    workspace_tool.register(manager, settings, deliverer)
+    workspace_tool.register(manager, settings, deliverer, data_dir=data_dir)
     return manager
 
 

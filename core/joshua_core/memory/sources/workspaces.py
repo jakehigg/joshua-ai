@@ -23,6 +23,7 @@ from typing import Any
 
 from joshua_core.memory.sources import Document
 from joshua_core.store.models import Workspace, WorkspaceItem
+from joshua_core.workspace_notes import read_notes
 
 WORKSPACES_SOURCE = "workspaces"
 WORKSPACES_PREFIX = "workspaces/"
@@ -56,12 +57,16 @@ def person_of_uri(uri: str) -> str | None:
 
 
 def record_text(workspace: Workspace, items: list[WorkspaceItem]) -> str:
-    """The text of the record: goal, notes, and item titles, on short lines."""
+    """The text of the record: goal, notes, and item titles, on short lines.
+
+    The notes are the body of the notes document of the workspace.
+    """
     parts = []
     if workspace.goal:
         parts.append(f"Goal: {workspace.goal}")
-    if workspace.notes:
-        parts.append(f"Notes: {workspace.notes}")
+    notes = read_notes(workspace)
+    if notes:
+        parts.append(f"Notes: {notes}")
     titles = [i.title or i.ref for i in items[:MAX_ITEM_TITLES]]
     if titles:
         parts.append("Items: " + "; ".join(titles))

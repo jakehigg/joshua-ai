@@ -122,6 +122,9 @@ class Workspace:
     title: str
     owner: str
     goal: str = ""
+    # The notes a workspace held before they became a document. Only the
+    # migration of ``joshua_core.workspace_notes`` reads it; the notes of a
+    # workspace are the body of its notes document.
     notes: str = ""
     servers: tuple[str, ...] = ()
     # None keeps the model of the chat job.
@@ -167,3 +170,7 @@ class WorkspaceItem:
     # False for an item that came from normal chat and that the workspace has
     # not yet seen in its block.
     seen: bool = True
+    # What this item is to the workspace, when it is not just a link: ``notes``
+    # marks the notes document (``joshua_core.workspace_notes``). None for
+    # every other item.
+    role: str | None = None

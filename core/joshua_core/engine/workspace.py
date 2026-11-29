@@ -33,6 +33,7 @@ from joshua_core.store.repo import (
     Repo,
 )
 from joshua_core.store.transcript import FAILED_STATUS, SILENT_REPLY
+from joshua_core.workspace_notes import NotesComment, open_comments, read_notes
 
 logger = get_logger("engine.workspace")
 
@@ -72,6 +73,14 @@ HISTORY_HINT = (
 )
 # A row from normal chat is shown in the block up to this length.
 CHAT_ROW_CHARS = 600
+# The heading of the open comments on the notes document. The person writes
+# them in the viewer, on the notes or on one of their lines, and the block
+# carries them so the agent sees them with no prompt from the person.
+COMMENTS_HEAD = (
+    "Comments on the notes (the people of this workspace wrote them, and "
+    "nobody has resolved them). Change the notes as each one says, then "
+    "resolve it with resolve_document_comment on the notes document:"
+)
 
 
 def workspace_id_of(channel_id: str) -> str | None:
@@ -224,6 +233,14 @@ def turn_lines(turns: list[list[dict[str, Any]]], default_name: str | None) -> l
     return lines
 
 
+def comment_lines(comments: list[NotesComment] | None) -> list[str]:
+    """The "Comments on the notes" section, or no line when every comment on
+    the notes document is resolved."""
+    if not comments:
+        return []
+    return [COMMENTS_HEAD, *(comment.line() for comment in comments)]
+
+
 def _people_line(workspace: Workspace) -> str:
     """Who writes in a shared workspace: the owner, marked, then the members."""
     people = ", ".join(
@@ -245,6 +262,8 @@ def render_block(
     workspace: Workspace,
     items: list[WorkspaceItem],
     *,
+    notes: str = "",
+    comments: list[NotesComment] | None = None,
     unseen: list[WorkspaceItem] | None = None,
     chat_rows: list[str] | None = None,
     recent: list[str] | None = None,
@@ -261,6 +280,8 @@ def render_block(
     not yet seen, and, for a fresh session, the handoff of the last session,
     the last turns of the thread whole, short lines for the rows before them,
     and the line that points at ``history``.
+    ``notes`` is the body of the notes document, which the block carries whole,
+    and ``comments`` the open comments a person left on it.
     ``chat_rows`` holds the text of the rows that normal chat sent to the
     thread and that no block has shown. ``extra`` holds the text of the
     sections that ``add_section`` registers. ``notify_modes`` is the notify
@@ -275,8 +296,9 @@ def render_block(
     lines.append(f"Notify: {workspace.notify}")
     if workspace.shared:
         lines.append(_notify_line(workspace, notify_modes or {}))
-    if workspace.notes:
-        lines += ["Notes:", workspace.notes]
+    if notes:
+        lines += ["Notes:", notes]
+    lines += comment_lines(comments)
     if items:
         lines.append(f"Items ({min(len(items), BLOCK_MAX_ITEMS)} of {len(items)}):")
         lines += [_item_line(i) for i in items[:BLOCK_MAX_ITEMS]]
@@ -328,10 +350,15 @@ class WorkspaceBlock:
 
     It acts only on a channel of type ``workspace``, and returns None for every
     other turn. ``add_section`` is the hook for the sections of later phases.
+
+    The notes come from the notes document of the workspace on the data volume
+    (``joshua_core.workspace_notes``), with the open comments on it.
+    ``data_dir`` is the volume; None is the one the environment names.
     """
 
-    def __init__(self, repo: Repo) -> None:
+    def __init__(self, repo: Repo, data_dir: str | None = None) -> None:
         self._repo = repo
+        self._data_dir = data_dir
         self._sections: list[BlockSection] = []
 
     def add_section(self, section: BlockSection) -> None:
@@ -367,6 +394,8 @@ class WorkspaceBlock:
         return render_block(
             workspace,
             items,
+            notes=read_notes(workspace, self._data_dir),
+            comments=open_comments(workspace, self._data_dir),
             unseen=unseen,
             chat_rows=[r["content"] for r in chat_rows],
             recent=recent,

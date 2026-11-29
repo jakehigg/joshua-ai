@@ -34,6 +34,7 @@ from joshua_core.memory.models import KbChunk
 from joshua_core.push import SendReport
 from joshua_core.store.models import Channel, Conversation, Person, Workspace, WorkspaceItem
 from joshua_core.store.notify import NotifyPref, default_mode
+from joshua_core.workspace_notes import read_notes, write_notes
 from joshua_shared import config as config_module
 from joshua_shared.inference import MODEL_TIER_KEYS, TOOL_SEARCH_KEY, TOOL_SEARCH_ON
 
@@ -154,7 +155,6 @@ class WsRepo(FakeRepo):
         self.handoff_log: list[str] = []
         self.seen: list[str] = []
         self.added: list[dict[str, Any]] = []
-        self.notes: list[str] = []
         self.main: Conversation | None = None
         self.mains: list[str] = []
         self.others: list[Workspace] = []
@@ -205,9 +205,6 @@ class WsRepo(FakeRepo):
 
     async def add_workspace_item(self, workspace_id, kind, ref, title, **kw):
         self.added.append({"workspace_id": workspace_id, "kind": kind, "ref": ref, **kw})
-
-    async def update_workspace(self, workspace_id, **fields):
-        self.notes.append(fields["notes"])
 
     async def main_conversation(self, person_id: str):
         self.mains.append(person_id)
@@ -530,7 +527,7 @@ def test_the_block_lists_pinned_first_then_newest_and_caps_at_thirty() -> None:
     items = [_item(ref="pin", title="Pinned plan", kind="plan", pinned=True)] + [
         _item(ref=f"d{i}", title=f"Doc {i}") for i in range(40)
     ]
-    text = ws.render_block(_ws(notes="Lauren is vegetarian"), items)
+    text = ws.render_block(_ws(), items, notes="Lauren is vegetarian")
     lines = text.splitlines()
     assert lines[0] == "[Workspace: Solar install (solar)]"
     assert "Goal: Go solar" in lines
@@ -1131,23 +1128,24 @@ async def test_add_refuses_a_bad_kind_and_an_empty_ref() -> None:
     assert repo.added == []
 
 
-async def test_update_notes_replaces_them_in_a_workspace_only() -> None:
+async def test_update_notes_replaces_them_in_a_workspace_only(tmp_path) -> None:
     repo = WsRepo(_ws())
     assert "Notes updated" in _text(
-        await ws_tools.do_update_workspace_notes(_deps(repo), notes=" a ")
+        await ws_tools.do_update_workspace_notes(_deps(repo), notes=" a ", data_dir=tmp_path)
     )
-    assert repo.notes == ["a"]
+    assert read_notes(_ws(), tmp_path) == "a"
     normal = Channel(id="cli:alex", channel_type="cli")
     assert "not a workspace" in _text(
-        await ws_tools.do_update_workspace_notes(_deps(repo, normal), notes="x")
+        await ws_tools.do_update_workspace_notes(_deps(repo, normal), notes="x", data_dir=tmp_path)
     )
     assert "Notes updated" in _text(
-        await ws_tools.do_update_workspace_notes(_deps(repo), notes="a" * 5000)
+        await ws_tools.do_update_workspace_notes(_deps(repo), notes="b" * 5000, data_dir=tmp_path)
     )
-    repo.notes.pop()
-    too_long = await ws_tools.do_update_workspace_notes(_deps(repo), notes="x" * 20_000)
+    too_long = await ws_tools.do_update_workspace_notes(
+        _deps(repo), notes="x" * 20_000, data_dir=tmp_path
+    )
     assert "Keep them under" in _text(too_long)
-    assert repo.notes == ["a"]
+    assert read_notes(_ws(), tmp_path) == "b" * 5000
 
 
 async def test_send_to_normal_chat_goes_to_the_main_conversation_with_a_link() -> None:
@@ -1249,7 +1247,7 @@ async def test_send_to_normal_chat_of_an_event_turn_reaches_the_owner() -> None:
     assert sent == [("telegram:1", "Done\n\nSolar install: /chat/w/shared/solar")]
 
 
-async def test_the_tools_of_a_shared_workspace_act_for_each_of_its_people() -> None:
+async def test_the_tools_of_a_shared_workspace_act_for_each_of_its_people(tmp_path) -> None:
     repo = WsRepo(_shared_ws())
     shared = _shared_channel()
     for person in ("alex", "mia", None):
@@ -1259,7 +1257,7 @@ async def test_the_tools_of_a_shared_workspace_act_for_each_of_its_people() -> N
         assert "Added link" in _text(added)
         assert "Notes updated" in _text(
             await ws_tools.do_update_workspace_notes(
-                _deps(repo, shared, person_id=person), notes="n"
+                _deps(repo, shared, person_id=person), notes="n", data_dir=tmp_path
             )
         )
     assert [a["workspace_id"] for a in repo.added] == [WS_ID] * 3
@@ -1268,8 +1266,11 @@ async def test_the_tools_of_a_shared_workspace_act_for_each_of_its_people() -> N
     assert "No such workspace" in _text(
         await ws_tools.do_add_to_workspace(outsider, kind="link", ref="r", title="Spec")
     )
-    assert "not found" in _text(await ws_tools.do_update_workspace_notes(outsider, notes="x"))
-    assert len(repo.added) == 3 and repo.notes == ["n"] * 3
+    assert "not found" in _text(
+        await ws_tools.do_update_workspace_notes(outsider, notes="x", data_dir=tmp_path)
+    )
+    assert len(repo.added) == 3
+    assert read_notes(_shared_ws(), tmp_path) == "n"
 
 
 # --- notify_user ---------------------------------------------------------------------------------
@@ -2163,19 +2164,22 @@ def test_a_missing_notes_section_is_added_and_an_empty_one_removed() -> None:
     assert (same, what) == ("x", "removed")
 
 
-async def test_the_notes_section_tool_keeps_the_limit() -> None:
-    repo = WsRepo(_ws(notes="## Rules\n\n- one"))
+async def test_the_notes_section_tool_keeps_the_limit(tmp_path) -> None:
+    repo = WsRepo(_ws())
+    write_notes(_ws(), "## Rules\n\n- one", tmp_path)
     ok = await ws_tools.do_update_workspace_notes_section(
-        _deps(repo), heading="Repositories", text="- a", limit=1000
+        _deps(repo), heading="Repositories", text="- a", limit=1000, data_dir=tmp_path
     )
     assert "Section added" in _text(ok)
-    assert repo.notes[-1].endswith("## Repositories\n\n- a")
+    assert read_notes(_ws(), tmp_path).endswith("## Repositories\n\n- a")
     big = await ws_tools.do_update_workspace_notes_section(
-        _deps(repo), heading="Repositories", text="x" * 2000, limit=1000
+        _deps(repo), heading="Repositories", text="x" * 2000, limit=1000, data_dir=tmp_path
     )
     assert "Keep them under 1000" in _text(big)
     assert "Name the heading" in _text(
-        await ws_tools.do_update_workspace_notes_section(_deps(repo), heading=" ## ", text="a")
+        await ws_tools.do_update_workspace_notes_section(
+            _deps(repo), heading=" ## ", text="a", data_dir=tmp_path
+        )
     )
 
 

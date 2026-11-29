@@ -10,6 +10,13 @@ workspace thread only: the server builder reads
 ``deps.channel.channel_type``. ``notify_user`` is in a shared workspace thread
 only, where the builder also reads ``deps.channel.session_mode``.
 
+The two notes tools write the notes document of the workspace
+(``joshua_core.workspace_notes``). The ``Rules`` section of it is append-only
+for the agent: a call that drops or changes a line of it is refused, and the
+answer tells the agent to ask the person. The person changes a rule in the
+viewer and through a comment on the document; this guard is on the tool calls
+of the agent alone.
+
 A direct chat that is not a workspace also gets ``send_to_workspace`` (a row and
 items in the thread, no turn), ``tell_workspace`` (the same, then one workspace
 turn whose reply stays in the thread), ``list_workspaces`` and
@@ -61,8 +68,10 @@ keyed by person and workspace.
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from joshua_shared.config import JoshuaConfig, Person, is_member
@@ -76,6 +85,7 @@ from joshua_core.push import Notification, SendReport, send_to_person
 from joshua_core.store.models import WORKSPACE_ITEM_KINDS, Workspace
 from joshua_core.store.notify import OFF, default_mode
 from joshua_core.store.repo import SHARED_NAMESPACE, WORKSPACE_CHANNEL_TYPE
+from joshua_core.workspace_notes import read_notes, write_notes
 
 logger = get_logger("tools.workspace")
 
@@ -244,9 +254,13 @@ def _too_long(size: int, limit: int) -> dict[str, Any]:
 
 
 async def do_update_workspace_notes(
-    deps: ToolDeps, *, notes: str, limit: int = NOTES_MAX_CHARS
+    deps: ToolDeps,
+    *,
+    notes: str,
+    limit: int = NOTES_MAX_CHARS,
+    data_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Replace the notes of the current workspace."""
+    """Replace the notes of the current workspace, in its notes document."""
     if not _in_workspace(deps):
         return _reply("This chat is not a workspace.")
     notes = (notes or "").strip()
@@ -255,7 +269,10 @@ async def do_update_workspace_notes(
     workspace = await _current(deps)
     if workspace is None:
         return _reply("The workspace of this chat was not found.")
-    await deps.repo.update_workspace(workspace.id, notes=notes)
+    dropped = dropped_rules(read_notes(workspace, data_dir), notes)
+    if dropped:
+        return _reply(rules_refusal(dropped))
+    write_notes(workspace, notes, data_dir)
     return _reply(f"Notes updated ({len(notes)} of {limit} characters).")
 
 
@@ -298,7 +315,12 @@ def replace_notes_section(notes: str, heading: str, text: str) -> tuple[str, str
 
 
 async def do_update_workspace_notes_section(
-    deps: ToolDeps, *, heading: str, text: str, limit: int = NOTES_MAX_CHARS
+    deps: ToolDeps,
+    *,
+    heading: str,
+    text: str,
+    limit: int = NOTES_MAX_CHARS,
+    data_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Replace one ``## `` section of the notes of the current workspace."""
     if not _in_workspace(deps):
@@ -308,11 +330,90 @@ async def do_update_workspace_notes_section(
     workspace = await _current(deps)
     if workspace is None:
         return _reply("The workspace of this chat was not found.")
-    notes, what = replace_notes_section(workspace.notes or "", heading, text or "")
+    current = read_notes(workspace, data_dir)
+    notes, what = replace_notes_section(current, heading, text or "")
     if len(notes) > limit:
         return _too_long(len(notes), limit)
-    await deps.repo.update_workspace(workspace.id, notes=notes)
+    dropped = dropped_rules(current, notes)
+    if dropped:
+        return _reply(rules_refusal(dropped))
+    write_notes(workspace, notes, data_dir)
     return _reply(f"Section {what} ({len(notes)} of {limit} characters).")
+
+
+# --- the Rules section is append-only for the agent --------------------------
+
+# The section of the notes that holds the rules and the corrections of the
+# person, in their words (``prompts/builtin/workspace.md``).
+RULES_HEADING = "rules"
+# A rule line may name where it came from: the transcript row that carries the
+# words, or the day the person gave it, in brackets at the end of the line, as
+# ``(row 1420)`` or ``[2026-11-29]``. The match ignores it, so adding the
+# source to a rule that is already there is not a change of the rule.
+_SOURCE_RE = re.compile(r"\s*[([](?:row\s*\d+|\d{4}-\d{2}-\d{2})[)\]]\s*$", re.IGNORECASE)
+# What the agent reads when a call would drop or change a rule. The section is
+# the words of the person, so only the person changes one.
+_RULES_REFUSAL = (
+    "The Rules section is append-only for you: you may add a rule, and only the "
+    "person may change or drop one. These lines of it are not in your text: "
+)
+
+
+def rules_refusal(dropped: list[str]) -> str:
+    """What the tool answers for a call that drops or changes a rule."""
+    lines = "; ".join(f'"{line}"' for line in dropped)
+    return (
+        f"{_RULES_REFUSAL}{lines}. Nothing was written. Send the text again with "
+        "each of them word for word, or ask the person to change the rule."
+    )
+
+
+def section_body(notes: str, heading: str) -> str:
+    """The text under ``## <heading>``, up to the next ``## `` line. Empty when
+    the notes hold no such section. The heading matches with no regard to case
+    or to the number of ``#``."""
+    lines = notes.splitlines()
+    start = next(
+        (
+            i
+            for i, line in enumerate(lines)
+            if line.startswith("## ") and _norm_heading(line) == heading.lower()
+        ),
+        None,
+    )
+    if start is None:
+        return ""
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start + 1 : end]).strip()
+
+
+def _rule_key(line: str) -> str:
+    """What two rule lines are matched by: the words of the rule, without its
+    source, its bullet, or the space and the case it is written in."""
+    text = _SOURCE_RE.sub("", line.strip())
+    return " ".join(text.lstrip("-*+").split()).casefold()
+
+
+def rule_lines(notes: str) -> dict[str, str]:
+    """The rules of the notes, by match key: one entry for each line of the
+    Rules section that holds words."""
+    rules: dict[str, str] = {}
+    for line in section_body(notes, RULES_HEADING).splitlines():
+        key = _rule_key(line)
+        if key:
+            rules.setdefault(key, line.strip())
+    return rules
+
+
+def dropped_rules(old: str, new: str) -> list[str]:
+    """The lines of the Rules section of ``old`` that ``new`` drops or changes.
+
+    A line that only gains or loses its source is the same rule, and a new line
+    is not a change: the agent may add a rule, and only the person may change
+    or drop one.
+    """
+    kept = set(rule_lines(new))
+    return [line for key, line in rule_lines(old).items() if key not in kept]
 
 
 def app_link(settings: JoshuaConfig, path: str) -> str:
@@ -924,6 +1025,7 @@ def build_workspace_server(
     run: RunTurn | None = None,
     render: RenderBlock | None = None,
     notify: Notify | None = None,
+    data_dir: str | Path | None = None,
 ) -> Any | None:
     """Build the ``workspace`` MCP server for one conversation.
 
@@ -967,7 +1069,9 @@ def build_workspace_server(
         _NOTES_SCHEMA,
     )
     async def update_workspace_notes(args: dict[str, Any]) -> dict[str, Any]:
-        return await do_update_workspace_notes(deps, notes=args.get("notes", ""), limit=notes_limit)
+        return await do_update_workspace_notes(
+            deps, notes=args.get("notes", ""), limit=notes_limit, data_dir=data_dir
+        )
 
     @tool(
         "update_workspace_notes_section",
@@ -979,7 +1083,11 @@ def build_workspace_server(
     )
     async def update_workspace_notes_section(args: dict[str, Any]) -> dict[str, Any]:
         return await do_update_workspace_notes_section(
-            deps, heading=args.get("heading", ""), text=args.get("text", ""), limit=notes_limit
+            deps,
+            heading=args.get("heading", ""),
+            text=args.get("text", ""),
+            limit=notes_limit,
+            data_dir=data_dir,
         )
 
     @tool(
@@ -1094,7 +1202,13 @@ def build_workspace_server(
     return create_sdk_mcp_server(name=SERVER_NAME, version="1.0.0", tools=tools)
 
 
-def register(manager: Any, settings: JoshuaConfig, deliverer: Any = None, repo: Any = None) -> None:
+def register(
+    manager: Any,
+    settings: JoshuaConfig,
+    deliverer: Any = None,
+    repo: Any = None,
+    data_dir: str | Path | None = None,
+) -> None:
     """Wire the ``workspace`` builtin into the conversation manager.
 
     ``deliverer`` is core's ``Deliverer``. Without one, ``send_to_normal_chat``
@@ -1142,5 +1256,5 @@ def register(manager: Any, settings: JoshuaConfig, deliverer: Any = None, repo: 
 
     manager.register_builtin(
         SERVER_NAME,
-        lambda deps: build_workspace_server(deps, settings, deliver, run, render, notify),
+        lambda deps: build_workspace_server(deps, settings, deliver, run, render, notify, data_dir),
     )
