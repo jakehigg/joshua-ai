@@ -19,10 +19,12 @@
 // wait for the rate limit.
 //
 // `live` is true for the thread of a shared workspace, where other people
-// write. The newest page is then loaded every LIVE_MS while the tab is
-// visible and every POLL_HIDDEN_MS while it is hidden, also when nothing is
-// pending, so a message of another person shows without a reload. Their
-// turn then shows as `pending`, and `polling` brings the answer.
+// write, while the chat socket of the screen is not carrying it (useLive.ts).
+// The newest page is then loaded every LIVE_MS while the tab is visible and
+// every POLL_HIDDEN_MS while it is hidden, also when nothing is pending, so a
+// message of another person shows without a reload. Their turn then shows as
+// `pending`, and `polling` brings the answer. This is the path of a browser
+// with no socket; with the socket, their rows arrive on it.
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { getHistory } from "../api/client";

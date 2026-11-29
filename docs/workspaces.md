@@ -132,9 +132,12 @@ next turn is from another person, core builds the session again before the
 turn runs, and the thread carries on. A turn with no person, a job event or a
 scheduled task, acts as the owner.
 
-**The screen.** The chat screen of a shared workspace loads the newest rows
-every 4 seconds while the tab shows, and every 30 seconds while it is hidden,
-so a message of another person shows with no reload. The thread reads like a
+**The screen.** The chat screen of a shared workspace holds a socket of the
+thread (`contracts.md`, "The chat socket"), so the message of another person
+and Joshua's answer arrive as they are written, with no reload and no call of
+the screen's own. A browser that cannot open the socket loads the newest rows
+every 4 seconds while the tab shows, and every 30 seconds while it is hidden.
+The thread reads like a
 group messaging app: the messages of the person who is signed in stand at the
 right, every other person's and Joshua's at the left, and each writer keeps
 one bubble colour. A bubble at the left is named, once for a run of messages

@@ -5,8 +5,15 @@
 // this screen sent and that the transcript does not show yet: the person
 // message of a turn and its Joshua answer while the answer streams, or a
 // person message that the backend refused.
+//
+// A live message (`live`) is a row another screen wrote, which the chat socket
+// pushed here (api/stream.ts): the message of another person of a shared
+// workspace, and Joshua's answer as it arrives. It has no `serverId` either,
+// because the socket sends no transcript id; the next history page brings the
+// row with its id, and `reconcile` then drops the live one.
 
 import type { FileRef, Held, HistoryMessage, HistoryPage, Pending } from "../api/client";
+import type { LiveEvent } from "../api/stream";
 import { isSilentReply } from "./silent";
 
 export type Role = "person" | "joshua" | "system";
@@ -52,6 +59,9 @@ export interface ChatMessage {
   // On a local Joshua message: the turn waits for another turn of the
   // conversation to end.
   waiting?: boolean;
+  // The row came over the chat socket: another screen wrote it, and the
+  // transcript does not show it here yet.
+  live?: boolean;
 }
 
 // One held message on screen: a message written while a turn ran, which the
@@ -99,7 +109,8 @@ export function fromServer(m: HistoryMessage): ChatMessage {
 
 // The local messages a refresh keeps: an answer that is still pending, the
 // person message it answers, and a refused person message that was not
-// retried (the transcript never has it).
+// retried (the transcript never has it). A live row is not a local one:
+// `keepLive` decides for it.
 export function keepLocal(messages: ChatMessage[]): ChatMessage[] {
   const answering = new Set(
     messages
@@ -109,8 +120,65 @@ export function keepLocal(messages: ChatMessage[]): ChatMessage[] {
   return messages.filter(
     (m) =>
       m.serverId === undefined &&
+      !m.live &&
       (m.state === "pending" || answering.has(m.id) || (!!m.refused && !m.retried)),
   );
+}
+
+// The key of one row of a turn: a turn has one person row and one answer, so
+// the pair says whether a page already holds what the socket pushed.
+function turnKey(message: ChatMessage): string {
+  return `${message.turnId ?? ""}:${message.role}`;
+}
+
+// The live rows a refresh keeps: the ones the page does not hold yet. A page
+// that brings the row of a live one replaces it, with its transcript id.
+export function keepLive(messages: ChatMessage[], fresh: ChatMessage[]): ChatMessage[] {
+  const known = new Set(fresh.filter((m) => m.turnId).map(turnKey));
+  return messages.filter((m) => m.live && !known.has(turnKey(m)));
+}
+
+function liveState(type: LiveEvent["type"]): MessageState {
+  if (type === "delta") return "pending";
+  return type === "error" ? "failed" : "ok";
+}
+
+// Puts the row of one socket event on screen (api/stream.ts).
+//
+// `message` adds the person's row, `delta` adds Joshua's answer and then grows
+// it chunk by chunk, and `done` and `error` end it. A row of a turn this
+// screen already shows — its own turn, or a row a history page brought — stays
+// as it is, so no event shows a message twice.
+export function applyLive(messages: ChatMessage[], event: LiveEvent): ChatMessage[] {
+  const row = event.row;
+  if (row === null || event.turnId === "") return messages;
+  const role: Role = event.type === "message" ? row.role : "joshua";
+  const found = messages.find((m) => m.turnId === event.turnId && m.role === role);
+  if (found === undefined) {
+    return [
+      ...messages,
+      {
+        id: newId(),
+        role,
+        text: row.text,
+        ts: row.at,
+        state: liveState(event.type),
+        live: true,
+        turnId: event.turnId,
+        ...(row.who ? { who: row.who } : {}),
+        ...(row.tools ? { tools: row.tools } : {}),
+        ...(row.error ? { error: row.error } : {}),
+      },
+    ];
+  }
+  if (!found.live) return messages;
+  const patch: Partial<ChatMessage> = {
+    text: event.type === "delta" ? found.text + row.text : row.text,
+    state: liveState(event.type),
+    ...(row.tools ? { tools: row.tools } : {}),
+    ...(row.error ? { error: row.error } : {}),
+  };
+  return updateMessage(messages, found.id, patch);
 }
 
 function unique(messages: ChatMessage[]): ChatMessage[] {
@@ -126,19 +194,25 @@ function unique(messages: ChatMessage[]): ChatMessage[] {
 // Puts the newest page on screen. The server list replaces the server rows.
 // Older rows that "Load earlier" added stay when the new page joins them
 // (an old row is at or after the oldest row of the new page); then the old
-// cursor stays too. The local messages that `keepLocal` names stay at the end.
+// cursor stays too. The live rows the page does not hold yet, and the local
+// messages that `keepLocal` names, stay at the end.
 export function reconcile(view: View, page: HistoryPage): View {
   const fresh = unique(listed(page.messages).map(fromServer));
+  const live = keepLive(view.messages, fresh);
   const local = keepLocal(view.messages);
   if (fresh.length === 0 || page.nextBefore === null) {
-    return { messages: [...fresh, ...local], nextBefore: page.nextBefore, pending: page.pending };
+    return {
+      messages: [...fresh, ...live, ...local],
+      nextBefore: page.nextBefore,
+      pending: page.pending,
+    };
   }
   const oldest = Math.min(...fresh.map((m) => m.serverId as number));
   const shown = view.messages.filter((m) => m.serverId !== undefined);
   const joins = shown.some((m) => (m.serverId as number) >= oldest);
   const older = joins ? shown.filter((m) => (m.serverId as number) < oldest) : [];
   return {
-    messages: [...older, ...fresh, ...local],
+    messages: [...older, ...fresh, ...live, ...local],
     nextBefore: older.length > 0 ? view.nextBefore : page.nextBefore,
     pending: page.pending,
   };
