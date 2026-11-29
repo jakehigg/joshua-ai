@@ -33,6 +33,7 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
+from joshua_gateway import tool_result_cap
 from joshua_gateway.catalog import ServerSpec, permits
 from joshua_gateway.observability import (
     group_ctx,
@@ -232,6 +233,42 @@ def refusal_reason(res: Any) -> str | None:
     return reason if isinstance(reason, str) and _REASON_RE.match(reason) else OTHER_REASON
 
 
+def cap_result(res: Any, limit: int) -> Any:
+    """``res`` with its text cut to ``limit`` characters in all, or ``res``.
+
+    The limit is over the text blocks of one result together: a block that
+    crosses it is cut with :data:`tool_result_cap.CUT_NOTE`, and a block after
+    it is dropped for one note that says how many there were. A block that is
+    not text, an image or a resource link, passes through whole. A result that
+    was cut keeps no structured copy of itself, because that copy is the same
+    text again. ``tool_result_cap`` says why a workspace turn has a limit.
+    """
+    blocks: list[Any] = []
+    budget, dropped, was_cut = limit, 0, False
+    for block in getattr(res, "content", None) or []:
+        text = getattr(block, "text", None)
+        if not isinstance(text, str):
+            blocks.append(block)
+            continue
+        if budget <= 0:
+            dropped += 1
+            continue
+        shorter = tool_result_cap.cut(text, budget)
+        if shorter is None:
+            budget -= len(text)
+            blocks.append(block)
+            continue
+        was_cut = True
+        budget = 0
+        blocks.append(types.TextContent(type="text", text=shorter))
+    if not was_cut and not dropped:
+        return res
+    if dropped:
+        note = tool_result_cap.dropped_note(dropped, limit)
+        blocks.append(types.TextContent(type="text", text=note))
+    return res.model_copy(update={"content": blocks, "structured_content": None})
+
+
 def build_upstream_server(
     name: str,
     link: UpstreamLink,
@@ -260,7 +297,9 @@ def build_upstream_server(
     ``_meta["joshua/workspace"]`` set to the workspace id (and, for a shared
     workspace, ``_meta["joshua/workspace_people"]`` set to its people), and a call that
     succeeds is handed to ``on_workspace_result``. A call from any other chat
-    carries no such key.
+    carries no such key. The result of a call from a workspace is cut to
+    ``workspaces.tool_result_max_chars`` characters by :func:`cap_result`,
+    after every hook has read it whole.
     """
 
     async def forward(fn: Callable[[ClientSession], Awaitable[Any]]) -> Any:
@@ -322,7 +361,22 @@ def build_upstream_server(
                 on_workspace_result(tool, params.arguments or {}, res, workspace)
             except Exception as exc:  # noqa: BLE001 — recording never fails a tool call
                 log.warning({"message": "workspace items hook failed", "error": type(exc).__name__})
-        return res
+        if not workspace:
+            return res
+        # The cut is the last step, so the call log, the refusal check, and the
+        # items of the workspace all read the whole result.
+        limit = tool_result_cap.workspace_limit()
+        capped = cap_result(res, limit)
+        if capped is not res:
+            log.info(
+                {
+                    "message": "tool result cut for a workspace turn",
+                    "server": link.label,
+                    "tool": tool,
+                    "limit": limit,
+                }
+            )
+        return capped
 
     async def on_list_resources(ctx, params):
         return await forward(lambda session: session.list_resources())

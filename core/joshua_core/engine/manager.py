@@ -1375,6 +1375,11 @@ class ConversationManager:
                     "lock_wait_ms": lock_wait_ms,
                     "call_count": len(result.tool_calls),
                     "tools": result.tools_used,
+                    # The input of the last model call of the turn: the size of
+                    # the context. The cap reads it, and the row keeps it, so
+                    # the turns between two resets of a thread are countable
+                    # afterwards (``scripts/measure_workspace_context.py``).
+                    "context_tokens": result.context_tokens,
                     # Paths the agent wrote this turn. The nightly reflection reads
                     # these to tell a skill file from a journal entry.
                     "written": written_paths(

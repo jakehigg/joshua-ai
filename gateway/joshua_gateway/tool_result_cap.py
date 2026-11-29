@@ -1,0 +1,71 @@
+"""The size of one MCP tool result that a workspace turn takes.
+
+A workspace thread runs a project, and a project is read through tools: a file
+of a repository, a pipeline log, the check runs of a pull request, a task. One
+such result can be most of the context of a session, and the session reads it
+again after every reset. ``workspaces.tool_result_max_chars`` is the size of
+one result for a turn that comes from a workspace thread
+(``X-Joshua-Workspace``); the gateway cuts a longer one in ``proxy.py``, where
+every tool call of every upstream and of the builtin servers passes.
+
+The cut is for the workspace thread alone. Every other chat gets the whole
+result, because a normal chat does not read a repository turn after turn.
+
+The agent has no file tool, so it cannot read on from a cut result: the note
+says what it can do instead. Ask the tool again for a smaller part, or send the
+whole reading job to a subagent, which reads it all in a session of its own and
+reports the conclusion (``docs/subagent.md``).
+"""
+
+from __future__ import annotations
+
+from joshua_shared import config
+from joshua_shared.log import get_logger
+
+logger = get_logger("gateway.tool_result_cap")
+
+# What the note says after a cut. It names no tool and no path: it is the same
+# line for every server.
+CUT_NOTE = (
+    "[Cut here: the result was {size} characters and a workspace turn takes {limit}. "
+    "You cannot read on from here. Call the tool again for a smaller part (one file, one "
+    "job, one page), or give the whole reading job to a subagent with this server in its "
+    "tools: it reads it all in a session of its own and reports back in a few hundred "
+    "words.]"
+)
+
+# What the note says for the text blocks a cut result has no room for.
+DROP_NOTE = (
+    "[{dropped} more part(s) of this result are not here: a workspace turn takes "
+    "{limit} characters of one result.]"
+)
+
+
+def workspace_limit() -> int:
+    """``workspaces.tool_result_max_chars`` of the current config, or 0.
+
+    Read on each call, so a reload of the config changes the next tool call. A
+    config that cannot be read does not cut a result.
+    """
+    try:
+        return config.load().workspaces.tool_result_max_chars
+    except Exception as exc:  # noqa: BLE001 — a tool call never fails on this
+        logger.warning({"message": "tool result cap unavailable", "error": type(exc).__name__})
+        return 0
+
+
+def cut(text: str, limit: int) -> str | None:
+    """``text`` cut to ``limit`` characters with :data:`CUT_NOTE`, or None.
+
+    None means that the text is within the limit, so the caller keeps the
+    result it has. A limit of 0 or less cuts nothing.
+    """
+    if limit <= 0 or len(text) <= limit:
+        return None
+    note = CUT_NOTE.format(size=len(text), limit=limit)
+    return f"{text[:limit]}\n{note}"
+
+
+def dropped_note(dropped: int, limit: int) -> str:
+    """The note for the text blocks a cut result has no room for."""
+    return DROP_NOTE.format(dropped=dropped, limit=limit)

@@ -842,6 +842,24 @@ class Subagent(_Model):
     max_concurrent: int = Field(default=1, gt=0)
 
 
+class Files(_Model):
+    """How much of a file one `read_file` of the files MCP server gives back.
+
+    `mcp.files` turns the server on; this section sizes its reads. A whole
+    long page in one tool result is most of a session's context, and a
+    session that read it once reads it again after a reset.
+
+    `read_default_lines` is the lines a `read_file` with no `limit` gives
+    back. A longer file comes back cut, and the header says which lines they
+    are, how many there are, and how to ask for the rest: `offset` for the
+    next window, `limit` for more lines at once, and `limit: 0` for the whole
+    file. `0` turns the default off, so a read with no `limit` gives the whole
+    file.
+    """
+
+    read_default_lines: int = Field(default=500, ge=0)
+
+
 class Wiki(_Model):
     """Whether Joshua keeps `/data/wiki` as a git repository.
 
@@ -1055,6 +1073,10 @@ class WorkspacesConfig(_Model):
     ``auto_continue_max`` is the number of turns in a row that core starts
     when a workspace turn used all of its tool calls and asked to go on; 0
     turns it off. A message of a person starts the count again.
+    ``tool_result_max_chars`` is the size of one MCP tool result that a
+    workspace turn takes: the gateway cuts a longer one and the note says how
+    to get the rest. It bounds the file, the pipeline log, and the task that
+    one call brings into the thread; 0 turns the cut off.
     """
 
     allowed_callers: list[str] = ["viewer", "gateway", "assignments"]
@@ -1067,6 +1089,7 @@ class WorkspacesConfig(_Model):
     tasks_url: str | None = None
     notes_max_chars: int = Field(default=16_000, ge=1_000, le=64_000)
     auto_continue_max: int = Field(default=3, ge=0, le=20)
+    tool_result_max_chars: int = Field(default=20_000, ge=0)
 
     @field_validator("tasks_url", mode="before")
     @classmethod
@@ -1598,6 +1621,7 @@ class JoshuaConfig(_Model):
     attachments: Attachments = Attachments()
     internet: Internet = Internet()
     subagent: Subagent = Subagent()
+    files: Files = Files()
     wiki: Wiki = Wiki()
     mcp: dict[str, McpServer] = {}
     modules: list[str] = []
