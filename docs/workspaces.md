@@ -23,7 +23,7 @@ reads them.
 | `owner` | The person who made it. |
 | `shared`, `members` | `shared` is true for a workspace that several people write in, and `members` names the other people. A person who is neither the owner nor a member sees the workspace as not found. |
 | `goal` | A short paragraph. |
-| `notes` | Standing facts and rules, in `## ` sections: the rules of the person in their words, the repositories and environments, and what Joshua checked that he may do. The agent keeps them with `update_workspace_notes_section`, one section at a time. At most `workspaces.notes_max_chars` (16000). |
+| `notes` | Standing facts and rules, in `## ` sections: the rules of the person in their words, the repositories and environments, and what Joshua checked that he may do. They live in a document, `documents/<owner or shared>/ws-<slug>-notes.md`, which is the first item of the workspace. The agent keeps them with `update_workspace_notes_section`, one section at a time, and may only add to the `## Rules` section. At most `workspaces.notes_max_chars` (16000). See [The notes](#the-notes). |
 | `servers` | The MCP servers that the workspace uses. Only servers that every person of it may use. |
 | `model` | The model of the workspace. Empty keeps the model of the chat job. |
 | `notify` | `none` (default), `questions`, or `questions+finishes`. |
@@ -33,8 +33,39 @@ reads them.
 An item is a link: a `kind` (`document`, `artifact`, `plan`, `wiki`,
 `tasks_project`, `task`, `assignment`, `developer_task`, `pr`, `link`, or
 `file`), a `ref`, a `title`, and an optional `url`. It also has `added_by`,
-`pinned`, and `seen`. Adding an item with the same kind and ref again updates
-the row.
+`pinned`, `seen`, and `role`. Adding an item with the same kind and ref again
+updates the row. `role` says what the item is to the workspace when it is not
+just a link: `notes` marks the notes document, and every other item has none.
+
+## The notes
+
+The notes of a workspace are one document on the data volume,
+`documents/<owner>/ws-<slug>-notes.md`, where `<owner>` is the owner of the
+workspace or `shared` for a shared one. The create writes it and adds it as an
+item of the workspace: kind `document`, pinned, `role` `notes`, so it stands
+first in the item panel and opens as a document. The file is the truth: core
+reads it into the workspace block on every turn, and an edit from either side
+is the notes of the next turn.
+
+- **The agent** writes it with `update_workspace_notes` and
+  `update_workspace_notes_section`, reads it with `read_document`, and
+  resolves a comment on it with `resolve_document_comment`.
+- **A person** writes it in the document viewer, or with the `notes` field of
+  `PATCH /v1/workspaces/{slug}`, and comments on a line of it with the `+` of
+  the document panel. An open comment stands in the next workspace block.
+- **`## Rules` is append-only for the agent.** The section holds the rules of
+  the person in their words, so a tool call may add a line to it and nothing
+  else. A call that drops or changes a line is refused and told to ask the
+  person for the change. A rule may carry its source, a transcript row id or a
+  date in brackets at the end of the line (`- no calls before nine (row
+  1420)`); the match ignores it, the bullet, the case, and extra spaces, so
+  adding a source to a rule is not a change. A person is not held to this:
+  they edit Rules as they like in the viewer, and through a comment.
+
+Each start of core writes the document of a workspace that has none, from the
+`notes` column of its row, and pins the item. A workspace whose document is
+there keeps it, so the copy runs once for each workspace and is safe to run
+again. It never stops the start.
 
 ## The thread
 
@@ -201,7 +232,14 @@ model and the servers, so a change rebuilds the session on the next turn.
 
 Each turn of a workspace starts with the workspace block. It holds:
 
-- the title, the goal, the `notify` setting, and the notes;
+- the title, the goal, the `notify` setting, and the notes, read whole from
+  the notes document on every turn;
+- "Comments on the notes", when the notes document carries comments that
+  nobody has resolved: one line for each, with its id, the line it sits on,
+  and who wrote it. The section tells Joshua to change the notes as each
+  comment says and to resolve it with `resolve_document_comment`, so a
+  comment reaches the next turn with no prompt from the person. At most 20
+  comments, the oldest first;
 - the "People:" line of a shared workspace, under the goal: the owner, marked
   `(owner)`, then the members. A personal workspace has no such line;
 - the "Notify each person:" line of a shared workspace, under `Notify`: the
@@ -306,8 +344,8 @@ The `workspace` builtin server has these tools.
 | Tool | Where | Use |
 |---|---|---|
 | `add_to_workspace(kind, ref, title, url?, workspace?)` | every chat | Add an item. In a workspace, `workspace` defaults to this one. In a normal chat it is required: a slug or a title of a workspace the person reaches. An item added from another chat shows as new in the block. |
-| `update_workspace_notes(notes)` | workspace | Replace all of the notes, at most `workspaces.notes_max_chars` (16000) characters. |
-| `update_workspace_notes_section(heading, text)` | workspace | Replace one `## <heading>` section of the notes and keep the rest. A section that is not there is added at the end, and an empty text removes it. |
+| `update_workspace_notes(notes)` | workspace | Replace all of the notes document, at most `workspaces.notes_max_chars` (16000) characters. A call that drops or changes a line of `## Rules` is refused. |
+| `update_workspace_notes_section(heading, text)` | workspace | Replace one `## <heading>` section of the notes document and keep the rest. A section that is not there is added at the end, and an empty text removes it. With the heading `Rules` the call may only add lines; anything else is refused. |
 | `send_to_normal_chat(text)` | workspace | Send `text` and a link to the workspace to the main chat of the person who wrote the turn. A turn with no person, a job event or a scheduled task, sends to the owner. One recipient, never the whole workspace. |
 | `notify_user(person, text, url?)` | shared workspace | Reach one person of this workspace: a notification on their devices, or a line and a link in their normal chat when they have none. `url` is the path the tap opens, this thread by default. A person who is not in the workspace is refused. See [Notifying one person](#notifying-one-person). |
 
@@ -430,8 +468,8 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | Route | Use |
 |---|---|
 | `GET /v1/workspaces?status=` | List the workspaces the person reaches, the newest activity in the thread first. |
-| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `style`, `members`. `members` makes it shared. A taken shared slug answers 409 with the slug. |
-| `GET`, `PATCH /v1/workspaces/{slug}` | Read or change: `title`, `goal`, `notes`, `servers`, `model`, `notify`, `style`, `status`. A `status` of `archived` closes it, which frees its name for a new workspace and keeps its own slug. No route changes the people, and no route changes a slug. |
+| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `style`, `members`. `members` makes it shared. A taken shared slug answers 409 with the slug. The create also writes the notes document and pins it as the first item. |
+| `GET`, `PATCH /v1/workspaces/{slug}` | Read or change: `title`, `goal`, `notes`, `servers`, `model`, `notify`, `style`, `status`. `notes` is the body of the notes document, which the answer also names as `notes_url`: a read gives the body, a write replaces it with every section, so the person changes a rule here. Notes longer than `workspaces.notes_max_chars` are 422. A `status` of `archived` closes it, which frees its name for a new workspace and keeps its own slug. No route changes the people, and no route changes a slug. |
 | `GET`, `POST /v1/workspaces/{slug}/items` | List or add items. The assignments container adds the outputs of a run that started in a workspace here, as the person of the run. |
 | `PATCH`, `DELETE /v1/workspaces/{slug}/items/{id}` | Change `pinned` or `seen`, or remove an item. |
 | `GET /v1/workspaces/{slug}/block` | The workspace block as text. |
@@ -655,16 +693,11 @@ server behind the gateway and reads the stamp the way step 1 does.
 The chat screen of the viewer is the workspace UI. It works the same on docker
 compose and on Kubernetes, and it adds no container.
 
-- The notes stand first in the item panel, under "Workspace notes", with
-  their size and first lines. A click opens them in the item sheet, where a
-  document opens too, with its full-screen toggle:
-  - each line has a `+` that puts a comment on that line. The comment goes
-    into the thread as a message ("Comment on the workspace notes, on the line
-    ...: ..."), so Joshua makes the change himself with his notes tools;
-  - "Ask Joshua" sends a change for the notes as a whole ("Update the
-    workspace notes: ...");
-  - "Edit notes" edits the whole text in a field the size of the sheet, and
-    "Save notes" writes it with the PATCH of the workspace.
+- The notes stand first in the item panel, as the pinned document "Workspace
+  notes". A click opens them in the item sheet, as any document opens, with
+  its full-screen toggle and the `+` of each line that puts a comment on that
+  line. An open comment stands in the next workspace block, and Joshua
+  resolves it after he changes the notes.
 - `/chat/<person>` is the normal chat. `/chat/w/<owner>/<slug>` is a
   workspace, and `shared` stands for the owner of a shared one, so everyone in
   it opens the same address. Every link the screen builds — the list of the
@@ -698,8 +731,9 @@ compose and on Kubernetes, and it adds no container.
   creates the workspace and opens it.
 - A workspace view has the chat in the centre, an item panel at the right, and
   a header with the title and the goal. The edit drawer changes the goal, the
-  notes, the servers, the model, `notify`, and the status (pause, resume,
-  archive). In a shared workspace it also holds "When Joshua may reach you
+  servers, the model, `notify`, and the status (pause, resume, archive), and
+  links to the notes document, which is edited as a document.
+  In a shared workspace it also holds "When Joshua may reach you
   here", the notify mode of the person who is signed in, which saves as it
   changes. The item panel groups items by kind, with one row for each thing
   the items point at: the same document recorded twice, as two kinds or by two

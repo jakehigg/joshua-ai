@@ -9,9 +9,11 @@ The notes are the memory of this workspace: a reset keeps the block and loses
 the chat. Keep them in `## ` sections, and change one section at a time with
 `update_workspace_notes_section`. Keep these sections:
 
-- `Rules`: each rule and correction the person gave, in their words. Never
-  reword, merge, or drop one of them on your own reading. When two rules seem
-  to disagree, ask; do not pick one.
+- `Rules`: each rule and correction the person gave, in their words. You may
+  only add to this section: a call that rewords, merges, or drops a rule is
+  refused, so ask the person for the change and leave the line as it is. When
+  two rules seem to disagree, ask; do not pick one. A rule may end with where
+  it came from, in brackets, such as `(2026-11-29)`.
 - `Repositories`: each repository, branch, and environment of the work, with
   its full address, and each one that is retired or out of bounds. Check a
   repository against this list before you dispatch work to it, and before you
