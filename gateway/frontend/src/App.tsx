@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { ApiError, getJson } from "./api/client";
@@ -23,7 +23,12 @@ import SignIn, { type AuthMethod } from "./pages/SignIn";
 import Usage from "./pages/Usage";
 import WikiFolder, { type WikiFolderData } from "./pages/WikiFolder";
 import WikiPage, { type WikiPageData } from "./pages/WikiPage";
-import Shell, { SessionContext, type Session } from "./shell/Shell";
+import Shell, {
+  SessionContext,
+  SessionWaitingContext,
+  useSession,
+  type Session,
+} from "./shell/Shell";
 import ErrorLine from "./ui/ErrorLine";
 import Spinner from "./ui/Spinner";
 
@@ -104,6 +109,13 @@ type Gate = { at: "waiting" } | { at: "app"; session: Session | null } | { at: "
  * as the anonymous identity, so a refusal there is other trouble and each
  * page shows its own error as before.
  *
+ * The page is rendered while that call is still out: the route alone says
+ * which screen it is, so the first paint waits for no answer. Until the
+ * answer is there the session of the context is null and `SessionWaiting` is
+ * true, so a screen that needs the person waits for it and the shell draws
+ * its navigation as soon as it arrives. A browser with no session is then
+ * sent to the sign-in page.
+ *
  * The sign-in page itself is not gated: it is what a person without a
  * session is sent to.
  */
@@ -143,13 +155,15 @@ function SignedIn({ children }: { children: ReactNode }) {
   if (atSignIn) {
     return <>{children}</>;
   }
-  if (gate.at === "waiting") {
-    return <Spinner label="Loading Joshua" />;
-  }
   if (gate.at === "sign-in") {
     return <Navigate to={SIGN_IN} replace />;
   }
-  return <SessionContext.Provider value={gate.session}>{children}</SessionContext.Provider>;
+  const waiting = gate.at === "waiting";
+  return (
+    <SessionContext.Provider value={waiting ? null : gate.session}>
+      <SessionWaitingContext.Provider value={waiting}>{children}</SessionWaitingContext.Provider>
+    </SessionContext.Provider>
+  );
 }
 
 /** The one role that may see the admin area. */
@@ -167,9 +181,20 @@ export const NOT_THE_OWNER = "Only the owner may read the admin pages.";
  * browser with no session has no role to read, so it goes to the sign-in
  * page, as it does at every other address. The routes behind the page refuse
  * anybody else as well, so this is the sight of it and not the guard of it.
+ *
+ * The role comes with the session, so until that answer is there the page is
+ * the shell and a spinner: a session on its way is not a person without a
+ * role.
  */
 function OwnerOnly({ children }: { children: ReactNode }) {
-  const session = useContext(SessionContext);
+  const { session, waiting } = useSession();
+  if (waiting) {
+    return (
+      <Shell section={ADMIN_SECTION}>
+        <Spinner label="Loading Joshua" />
+      </Shell>
+    );
+  }
   if (session === null) {
     return <Navigate to={SIGN_IN} replace />;
   }
@@ -181,6 +206,34 @@ function OwnerOnly({ children }: { children: ReactNode }) {
     );
   }
   return <>{children}</>;
+}
+
+/** The key of the chat in the sections of the session. */
+const CHAT_SECTION = "chat";
+
+/**
+ * `/`: the chat, the opening page of the viewer.
+ *
+ * The chat of a person is at `/chat/<their id>`, and the session names that
+ * address, so this waits for the session and then sends the browser there.
+ * The shell is already on the screen while it waits, so the wait is the
+ * navigation filling in and not an empty window.
+ *
+ * An instance where this person has no chat — the section is not in the
+ * session, as it is not for the anonymous identity of an open viewer — opens
+ * the wiki instead, so `/` is always a page of the app.
+ */
+function ChatRoot() {
+  const { session, waiting } = useSession();
+  if (waiting) {
+    return (
+      <Shell section={CHAT_SECTION}>
+        <Spinner label="Loading the chat" />
+      </Shell>
+    );
+  }
+  const chat = (session?.sections ?? []).find((item) => item.key === CHAT_SECTION);
+  return <Navigate to={chat?.path ?? "/wiki/"} replace />;
 }
 
 /** The message the service worker sends when a notification was tapped. */
@@ -238,7 +291,7 @@ export default function App() {
     <SignedIn>
       <Routes>
         <Route path={SIGN_IN} element={<SignIn />} />
-        <Route path="/" element={<Navigate to="/wiki/" replace />} />
+        <Route path="/" element={<ChatRoot />} />
         <Route path="/wiki/*" element={<Content root="wiki" />} />
         <Route path="/shared/*" element={<Content root="shared" />} />
         <Route path="/attachments/*" element={<Content root="attachments" />} />

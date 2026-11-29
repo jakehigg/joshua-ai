@@ -61,6 +61,19 @@ with the images and the packaged chart, are at
   socket, and one behind a proxy that drops it, reads the chat on a timer as
   before and loses no message. See
   [contracts.md](contracts.md#the-chat-socket).
+- **The viewer opens at the chat, and without waiting for Joshua.** `/` is the
+  chat of the person who is signed in, in the browser and in the app on a home
+  screen, which starts there too; the wiki is in the navigation, at `/wiki/`,
+  where it always was, and a person whose instance has no chat for them still
+  opens the wiki. The shell is drawn from the address alone: the navigation
+  and the page are on the screen before the first JSON answer, each panel
+  reads its own data and shows its own placeholder while it waits, and a call
+  that fails leaves its error in that one panel. The tree of the wiki is on
+  the wiki page now, not on the profile page, and it reads one folder at a
+  time as a person opens it instead of the whole wiki at once, so the opening
+  of the viewer no longer grows with the wiki. The tree carries an `ETag`, so
+  a reload asks and gets 304 with no body, and the page of a folder reads that
+  folder alone.
 - **A workspace keeps the conclusions of a heavy read, not the sources.** A
   busy workspace thread used to fill its context with tool results — one page
   of a repository, the files of a pull request, a job log, a task that came

@@ -113,8 +113,16 @@ def _child(node: dict[str, Any], title: str) -> dict[str, Any]:
     return found[0]
 
 
+def _tree_at(client: TestClient, path: str = "", **params: str) -> Any:
+    response = client.get(
+        "/api/v1/wiki/tree", params={**({"path": path} if path else {}), **params}, auth=ALEX
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 def test_the_tree_holds_the_front_page_the_folders_and_the_loose_pages(client) -> None:
-    root = client.get("/api/v1/wiki/tree", auth=ALEX).json()
+    root = _tree_at(client)
     assert root["rel"] == "" and root["url"] == "/wiki/"
     assert root["children"][0] == {
         "title": "Home",
@@ -125,30 +133,73 @@ def test_the_tree_holds_the_front_page_the_folders_and_the_loose_pages(client) -
     }
     recipes = _child(root, "Recipes")
     assert recipes["url"] == "/wiki/recipes/"
-    assert _child(recipes, "Ponzu Sauce")["url"] == "/wiki/recipes/ponzu-sauce.md"
-    assert _child(recipes, "sauces")["children"][0]["title"] == "Aji Amarillo"
     assert _child(root, "Loose")["url"] == "/wiki/loose-page.md"
 
 
+def test_one_answer_holds_one_level_and_the_next_one_holds_the_folder(client) -> None:
+    root = _tree_at(client)
+    # The root names the folder and counts it, and holds none of its pages.
+    assert _child(root, "Recipes")["children"] == []
+
+    recipes = _tree_at(client, "recipes")
+    assert recipes["rel"] == "recipes" and recipes["url"] == "/wiki/recipes/"
+    assert _child(recipes, "Ponzu Sauce")["url"] == "/wiki/recipes/ponzu-sauce.md"
+    # Its subfolder is named and counted here, and opens with another call.
+    assert _child(recipes, "sauces")["children"] == []
+    assert _child(_tree_at(client, "recipes/sauces"), "Aji Amarillo")
+
+
+def test_the_whole_tree_comes_in_one_answer_with_depth_all(client) -> None:
+    root = _tree_at(client, depth="all")
+    recipes = _child(root, "Recipes")
+    assert _child(recipes, "Ponzu Sauce")["url"] == "/wiki/recipes/ponzu-sauce.md"
+    assert _child(recipes, "sauces")["children"][0]["title"] == "Aji Amarillo"
+
+
 def test_the_journal_is_one_node_with_no_day(client) -> None:
-    root = client.get("/api/v1/wiki/tree", auth=ALEX).json()
-    journal = _child(root, "journal")
+    journal = _child(_tree_at(client), "journal")
     assert journal["url"] == "/journal"
     assert journal["children"] == []
     assert journal["count"] == 1
 
 
-def test_a_folder_counts_the_pages_under_it(client) -> None:
-    root = client.get("/api/v1/wiki/tree", auth=ALEX).json()
-    recipes = _child(root, "Recipes")
+def test_a_folder_counts_the_pages_under_it_whether_it_is_walked_or_not(client) -> None:
+    recipes = _child(_tree_at(client), "Recipes")
     assert recipes["count"] == 2
-    assert _child(recipes, "sauces")["count"] == 1
+    assert _child(_tree_at(client, "recipes"), "sauces")["count"] == 1
+    # The same count either way, so the two modes say the same thing.
+    assert _child(_tree_at(client, depth="all"), "Recipes")["count"] == 2
 
 
 def test_a_dot_entry_is_not_in_the_tree(client) -> None:
-    text = client.get("/api/v1/wiki/tree", auth=ALEX).text
+    text = client.get("/api/v1/wiki/tree", params={"depth": "all"}, auth=ALEX).text
     assert ".obsidian" not in text
     assert "workspace" not in text
+    assert (
+        client.get("/api/v1/wiki/tree", params={"path": ".obsidian"}, auth=ALEX).status_code == 404
+    )
+
+
+def test_a_path_that_is_no_folder_of_the_wiki_is_404(client) -> None:
+    assert client.get("/api/v1/wiki/tree", params={"path": "nothing"}, auth=ALEX).status_code == 404
+    assert client.get("/api/v1/wiki/tree", params={"path": "Home.md"}, auth=ALEX).status_code == 404
+    escape = client.get("/api/v1/wiki/tree", params={"path": "../documents"}, auth=ALEX)
+    assert escape.status_code == 404
+
+
+def test_a_reload_of_the_tree_gets_304_and_no_body(client, tmp_path) -> None:
+    first = client.get("/api/v1/wiki/tree", auth=ALEX)
+    etag = first.headers["etag"]
+    assert first.headers["cache-control"] == "no-cache, private"
+
+    again = client.get("/api/v1/wiki/tree", headers={"If-None-Match": etag}, auth=ALEX)
+    assert again.status_code == 304
+    assert again.content == b""
+    assert again.headers["etag"] == etag
+    # A page that changed its title changes the tag, so the browser reads it.
+    _write(tmp_path / "data" / "wiki" / "loose-page.md", "# Loose and renamed\n")
+    stale = client.get("/api/v1/wiki/tree", headers={"If-None-Match": etag}, auth=ALEX)
+    assert stale.status_code == 200
 
 
 def test_no_wiki_folder_gives_an_empty_tree(monkeypatch, tmp_path) -> None:
@@ -167,10 +218,34 @@ def test_the_json_comes_from_one_traversal(tmp_path) -> None:
     assert wiki_api.tree_json(folder)["children"][0]["rel"] == "Home.md"
 
 
+def test_one_level_reads_the_pages_of_that_folder_alone(monkeypatch, tmp_path) -> None:
+    """The point of the lazy tree: a title comes from a file, so an answer
+    that holds the whole wiki reads every page of it."""
+    _tree(tmp_path / "data")
+    wiki = tmp_path / "data" / "wiki"
+    read: list[str] = []
+    original = Path.read_text
+
+    def counted(self: Path, *args: Any, **kwargs: Any) -> str:
+        read.append(self.as_posix())
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    whole = viewer_wiki.build_tree(wiki)
+    deep = len(read)
+    read.clear()
+    level = viewer_wiki.build_tree(wiki, depth=1)
+
+    assert whole is not None and level is not None
+    assert len(read) < deep
+    # The journal is the folder that grows, and one level never opens it.
+    assert not any("journal" in path for path in read)
+    assert whole.count() == level.count()
+
+
 def test_the_tree_is_json_and_needs_a_sign_in(client) -> None:
     response = client.get("/api/v1/wiki/tree", auth=ALEX)
     assert response.headers["content-type"].startswith("application/json")
-    assert response.headers["cache-control"] == "no-store"
     assert client.get("/api/v1/wiki/tree").status_code == 401
 
 

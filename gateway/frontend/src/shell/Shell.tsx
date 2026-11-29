@@ -36,6 +36,25 @@ export interface Session {
 export const SessionContext = createContext<Session | null>(null);
 
 /**
+ * True while the app is still reading the session.
+ *
+ * The app renders the route before `GET /api/v1/session` answers, so the
+ * shell paints from the route alone and no screen waits for a boot call.
+ * While this is true the session of the context is not there yet, and a
+ * screen that needs the person waits instead of refusing; when it is false, a
+ * session of null means that nobody is signed in.
+ */
+export const SessionWaitingContext = createContext(false);
+
+/** The session of this browser, and whether the app is still reading it. */
+export function useSession(): { session: Session | null; waiting: boolean } {
+  return {
+    session: useContext(SessionContext),
+    waiting: useContext(SessionWaitingContext),
+  };
+}
+
+/**
  * How a screen opens the navigation drawer of the phone.
  *
  * The chat draws no app bar, so it has no hamburger of the shell: its own
@@ -123,6 +142,10 @@ function contentClass(section: string): string {
  * In a frame there is no navigation at all: no sidebar and no app bar, so the
  * page of the frame is the content and the person navigates in the app that
  * holds the frame.
+ *
+ * The items of the navigation come from the session. The shell draws itself
+ * before that answer is there, with no item and no section marked, so the
+ * first paint of a page waits for no call and the items appear in it.
  */
 export default function Shell({
   section = "",
@@ -131,7 +154,7 @@ export default function Shell({
   section?: string;
   children: ReactNode;
 }) {
-  const given = useContext(SessionContext);
+  const { session: given, waiting } = useSession();
   const [read, setRead] = useState<Session | null>(null);
   const session = given ?? read;
   const frame = embedded();
@@ -173,7 +196,9 @@ export default function Shell({
   }, [open]);
 
   useEffect(() => {
-    if (frame || given !== null) {
+    // The app is reading the session for every screen under it, so the shell
+    // waits for that answer instead of asking for a second one.
+    if (frame || given !== null || waiting) {
       return;
     }
     let live = true;
@@ -190,7 +215,7 @@ export default function Shell({
     return () => {
       live = false;
     };
-  }, [frame, given]);
+  }, [frame, given, waiting]);
 
   if (frame) {
     return (
