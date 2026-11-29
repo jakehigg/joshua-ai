@@ -78,6 +78,20 @@ async def test_run_turn_sdk_backend_persists_session(tmp_path, monkeypatch):
     assert [row["direction"] for row in repo.transcripts] == ["in", "out"]
 
 
+async def test_run_turn_binds_the_turn_id_to_the_in_process_tools(tmp_path, monkeypatch):
+    """A tool that writes a usage row names the turn it ran in."""
+    install_fake_sdk(monkeypatch)
+    repo = FakeRepo()
+    manager = make_manager(repo, tmp_path)
+    channel, conversation = make_channel(), make_conversation()
+
+    await manager.run_turn(channel, conversation, "hi")
+
+    turn_id = manager._pool["c1"].deps.turn_id
+    assert turn_id
+    assert repo.transcripts[0]["meta"]["turn_id"] == turn_id
+
+
 GROUP_MCP = """
 groups:
   - id: team

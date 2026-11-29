@@ -1281,6 +1281,7 @@ class ConversationManager:
                 if mc.deps is not None:
                     mc.deps.channel = channel
                     mc.deps.person_id = turn_person_id
+                    mc.deps.turn_id = turn_id
                 # The stub backend journals to this turn's speaker; the SDK backend
                 # ignores this call. The mode gates the canned ``[[journal]]`` write.
                 set_turn = getattr(mc.session, "set_turn_context", None)

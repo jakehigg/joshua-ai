@@ -315,6 +315,15 @@ code_execution:                 # code execution: Python for Joshua in a
   # url: http://code-execution:8888  # when this is true. Add `code-execution` under `mcp:`.
                                 # docs/code-execution.md
 
+subagent:                       # one short-lived session for one side job of a
+                                # turn: a brief, a few tools, one short report.
+                                # docs/subagent.md
+  model: claude-sonnet-5        # the model of a subagent; a call may name another
+  timeout_s: 120                # how long the tool call waits for it
+  max_turns: 30                 # the tool calls of one subagent
+  max_tokens: 400000            # the tokens of one subagent
+  max_concurrent: 1             # how many of one person run at the same time
+
 modules:                        # reserved; no code reads this list yet
   - scheduling
   - files

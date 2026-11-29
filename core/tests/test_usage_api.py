@@ -119,6 +119,7 @@ def test_the_answer_has_the_documented_shape(monkeypatch) -> None:
         "chat",
         "reflection",
         "internet",
+        "subagent",
         "describe",
         "assignment",
         "developer",

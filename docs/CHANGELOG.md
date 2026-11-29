@@ -6,6 +6,18 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua can hand a side job to a subagent.** A subagent is one
+  short-lived session for one errand of a turn: research a product, summarise
+  a long page, write one document. It holds the brief Joshua writes and
+  nothing else — no conversation, no profile, no memory — and only its report
+  of a few hundred words comes back, so the sources and the drafts of the
+  errand stay out of the conversation. It reaches the `files` server alone
+  unless the brief asks for `internet` or `documents`, it runs as the person
+  of the turn, it writes no wiki page and sends no message, and it cannot
+  start a subagent of its own. One runs at a time for a person, it stops at
+  its turn cap, its token cap, or after two minutes, and its tokens show on
+  the usage page under `subagent`. The `subagent:` section of `joshua.yaml`
+  holds the knobs. See [subagent.md](subagent.md).
 - **An assignment session reaches no git host.** The git proxy is a container
   of its own, `assignments-git-proxy` in compose and the `joshua-git-proxy`
   pod in the chart: it is the one container with a route to the git hosts, and
