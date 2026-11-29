@@ -60,7 +60,9 @@ _SCHEMA: dict[str, Any] = {
             "items": {"type": "string"},
             "description": (
                 "The servers the subagent gets besides files: 'internet' to look "
-                "things up, 'documents' to read and write documents. Name only what "
+                "things up, 'documents' to read and write documents. In a workspace "
+                "you may also name any server of that workspace, so a reading job "
+                "goes to the subagent with the same tools you have. Name only what "
                 "the job needs; another server is refused."
             ),
         },
@@ -84,7 +86,10 @@ _DESCRIPTION = (
     "Hand one self-contained side job to a fresh session and get back a short report. "
     "Use it when the job would otherwise fill this conversation with material that "
     "belongs to something else: researching a product, summarising a long page, "
-    "refining a document on another subject. The subagent holds your brief and "
+    "refining a document on another subject. In a workspace, use it for a reading job "
+    "too — read these twelve files, these job logs, this pull request, and tell me "
+    "what is wrong — with the servers of the workspace in tools: the sources stay in "
+    "its session and only the conclusion comes back here. The subagent holds your brief and "
     "nothing else, so write the brief so that somebody who knows nothing about this "
     "conversation can do the job. It takes seconds to minutes and the person is "
     "waiting, so tell them you are looking into it before you call it. It reaches "

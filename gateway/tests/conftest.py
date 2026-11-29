@@ -113,11 +113,12 @@ def echo_mcp(allow: str = "all", tools_allow: str = "echo") -> str:
         """)
 
 
-def joshua_yaml(mcp_block: str, *, wiki_git: bool | None = None) -> str:
+def joshua_yaml(mcp_block: str, *, wiki_git: bool | None = None, extra: str = "") -> str:
     """A minimal, valid joshua.yaml carrying ``mcp_block`` under ``mcp:``.
 
     ``wiki_git`` adds a ``wiki: {git: ...}`` section when set; omitted, the
-    config keeps its default (``true``).
+    config keeps its default (``true``). ``extra`` is another top-level block,
+    such as a ``workspaces:`` section, written as it is.
     """
     wiki_block = f"wiki:\n  git: {str(wiki_git).lower()}\n" if wiki_git is not None else ""
     return (
@@ -131,6 +132,7 @@ def joshua_yaml(mcp_block: str, *, wiki_git: bool | None = None) -> str:
                 name: Mia
             """)
         + wiki_block
+        + extra
         + "mcp:\n"
         + textwrap.indent(mcp_block, "  ")
     )
@@ -193,12 +195,13 @@ def gateway(monkeypatch, config_path):
     """Return a builder for a gateway app backed by a temp joshua.yaml.
 
     Call it with no arguments for the default single ``echo`` upstream, or pass a
-    custom ``mcp`` block (the YAML under ``mcp:``).
+    custom ``mcp`` block (the YAML under ``mcp:``). ``extra`` adds another
+    top-level block to the file.
     """
 
-    def _make(mcp: str | None = None, *, wiki_git: bool | None = None):
+    def _make(mcp: str | None = None, *, wiki_git: bool | None = None, extra: str = ""):
         block = mcp if mcp is not None else echo_mcp()
-        config_path.write_text(joshua_yaml(block, wiki_git=wiki_git))
+        config_path.write_text(joshua_yaml(block, wiki_git=wiki_git, extra=extra))
         monkeypatch.setattr(config, "_cache", None)
         for identity, token in TOKENS.items():
             monkeypatch.setenv(f"JOSHUA_TOKEN_{identity.upper()}", token)
