@@ -4,52 +4,167 @@
 > between commits. Read `docs/CHANGELOG.md` before you update.
 
 Joshua is a personal AI agent for one person or a small group of people who
-share it: a family, friends, a team. It ships as three containers from one
-repository and one `docker-compose.yml`. The three containers are
-`channels` (the inbound trust boundary), `core` (the agent, memory, and
-scheduling), and `gateway` (the outbound trust boundary that holds every
-upstream credential). A shared package, `joshua_shared`, holds the code the
-three containers use.
+share it: a family, friends, a team. One repository ships it. One
+`docker-compose.yml` runs it on a Docker host, and one Helm chart runs the
+same images on Kubernetes. One instance serves one group of people, and there
+is no multi-tenant mode.
 
-The same code runs on Kubernetes and on one Docker host with a Claude
-subscription. The model calls can also go to another server that speaks the
-Anthropic Messages API, such as LiteLLM in front of Bedrock: see
-[docs/operations.md](docs/operations.md#the-model-server). One instance serves
-one group of people. The design keeps
-the agent's power low: it has no file tools, no shell, and no web tools. It
-reaches the world only through `channels`, through `gateway`, and through the
-internet agent, a worker in `core` that searches the open web for one question
-and holds nothing else.
+The design keeps the agent's power low. The agent has no file tools, no shell,
+and no web tools. It reaches the world in three ways only: a reply through
+`channels`, a tool call through `gateway`, and a question to the internet
+agent, which searches the open web and holds nothing else. The model calls go
+to a Claude subscription, to the Claude API, or to another server that speaks
+the Anthropic Messages API, such as LiteLLM in front of Bedrock. See
+[docs/operations.md](docs/operations.md#the-model-server).
 
 ## Architecture
 
-![The three containers and what passes between them](docs/images/architecture.svg)
+![The containers of Joshua, the trust boundaries, and the routes between them](docs/images/architecture.svg)
 
-A message enters through `channels`, which authenticates the platform, applies
-the allowlist and the rate limits, and stores any attachment. `channels` sends a
-normalized turn to `core`. `core` runs the agent, keeps the session, and reaches
-every tool through `gateway`. The reply goes back out through `channels`.
+The source of the picture is
+[docs/images/architecture.dot](docs/images/architecture.dot). Edit that file
+and render it again with `dot -Tsvg`.
 
-`core` holds the database and the data volume. `gateway` holds every upstream
-credential, and applies the per-person tool policy. The agent has no file tools
-and no shell: each capability is an MCP server behind `gateway`.
+Three containers and one database always run:
 
-## Start here
+- **`channels`** is the inbound trust boundary. It takes a message from
+  Telegram, iMessage, the terminal, a voice front end, or a webhook. It checks
+  the sender, applies the rate limit, stores any attachment, and posts one
+  turn to `core`. It holds the platform credentials.
+- **`core`** is the agent, the memory, and the scheduler. It owns the Postgres
+  database and the `/data` volume, and it holds the model credential. Its own
+  MCP servers run in process: `recall`, `history`, `internet`, `scheduling`,
+  `registration`, `limits`, `subagent`, and `workspace`.
+- **`gateway`** is the outbound trust boundary. It is one MCP endpoint for
+  `core`, it applies the tool policy of each person, and it holds every
+  upstream credential. The builtins `files`, `documents`, `code-execution`,
+  and `internet` run inside it.
 
-[docs/quickstart.md](docs/quickstart.md) takes you from nothing to a
-conversation with Joshua in about fifteen minutes. You need Docker and a Claude
-subscription. You do not need Python, and you do not need a Telegram bot.
+A shared package, `joshua_shared`, holds the code the containers use together.
+[docs/architecture.md](docs/architecture.md) and
+[docs/security.md](docs/security.md) say why each boundary is where it is.
+
+## The optional parts
+
+Each part below is off until you turn it on.
+
+- **The viewer**: the web app of Joshua, a second entry point of the gateway
+  image, with the chat, the wiki, the journal, the documents, the workspaces,
+  the assignments, the usage, and the admin screens.
+  [docs/operations.md](docs/operations.md#the-viewer)
+- **Workspaces**: a place for one large piece of work, with its own chat
+  thread, its own servers, and its own notes.
+  [docs/workspaces.md](docs/workspaces.md)
+- **Documents**: the plans, reports, and artifacts that Joshua writes and that
+  you read and comment on. [docs/documents.md](docs/documents.md)
+- **Assignments**: a long job that runs in the background in a fourth
+  container, on a network with no route off the host.
+  [docs/assignments.md](docs/assignments.md)
+- **Code execution**: Python that the agent writes, run in a stock Jupyter
+  container with no network, no `/data`, and no secret of the instance.
+  [docs/code-execution.md](docs/code-execution.md)
+- **The internet agent**: an ephemeral worker in `core` that gets one question
+  and holds the web tools and nothing else. It is the one path to the web.
+  [docs/config.md](docs/config.md#internet)
+- **The addons**: a capability that runs in its own container outside this
+  repository, such as the tasks addon or the developer addon. The gateway
+  reaches it as an MCP server, and the viewer links to it.
+  [docs/mcp-servers.md](docs/mcp-servers.md)
+
+## Quickstart with compose
+
+You need Docker with the Compose plugin, and a Claude subscription.
+
+```
+git clone https://github.com/jakehigg/joshua-ai.git
+cd joshua-ai
+make init-env                        # write .env, mint the tokens, pin the release
+cp joshua.example.yaml joshua.yaml   # set the name, the timezone, the people
+make validate                        # check joshua.yaml
+make up                              # start postgres, gateway, core, channels
+make chat AS=<your id>               # talk to Joshua in the terminal
+```
+
+Put your Claude token on the `CLAUDE_CODE_OAUTH_TOKEN` line of `.env` before
+`make up`. The `claude setup-token` command prints one. With
+`AGENT_BACKEND=stub` in `.env` instead, Joshua answers with fixed text and
+everything else still works.
+
+[docs/quickstart.md](docs/quickstart.md) walks through each step, and through
+the viewer, in about fifteen minutes.
+
+## Quickstart with the chart
+
+The chart installs the same images on Kubernetes. It ships as a package on
+each release.
+
+```
+VERSION=<the newest release, without the v>
+curl -LO https://github.com/jakehigg/joshua-ai/releases/download/v$VERSION/joshua-$VERSION.tgz
+helm install joshua ./joshua-$VERSION.tgz \
+  --namespace joshua --create-namespace \
+  --values my-values.yaml
+```
+
+Two things go in your own values file. `config` is the whole `joshua.yaml`, as
+a string. `secrets` names the Secrets that you made first: the chart makes
+none, because a credential in a values file reaches every copy of that file.
+[charts/joshua/README.md](charts/joshua/README.md) has the values, the volume,
+and the network policies.
+
+## Run a release, or run your own build
+
+There are two ways to run Joshua, and they do not interfere. Use the first one
+unless you change the code.
+
+**Run a release.** `make up` starts the images that the release workflow
+publishes to the GitHub container registry. Nothing is built.
+
+```
+make up          # start
+make down        # stop
+make logs        # follow the logs
+make pull        # get newer images
+```
+
+`make init-env` writes `JOSHUA_VERSION` into your `.env`, so your installation
+stays on one release. A `git pull` does not move it. To update, put the
+version you want in `.env`, then `make pull && make up`. The releases are at
+<https://github.com/jakehigg/joshua-ai/releases>. To run the newest `main`
+instead of a release, see "Run the newest main" in
+[docs/operations.md](docs/operations.md).
+
+**Run your own build.** `make up-dev` builds the images from your checkout and
+starts those instead.
+
+```
+make up-dev      # build, then start
+```
+
+A build is tagged `joshua-ai-<component>:dev`, so it never replaces a release
+on your machine. Both ways use the same containers and the same volumes, so
+your data stays when you change from one to the other. A second checkout on
+the same host needs a project name of its own: see "Run a second checkout on
+the same host" in [docs/operations.md](docs/operations.md).
 
 ## Documentation
 
 - [docs/quickstart.md](docs/quickstart.md): from nothing to a conversation.
-- [docs/channels.md](docs/channels.md): the terminal, Telegram, iMessage, voice, webhooks.
+- [docs/channels.md](docs/channels.md): the terminal, Telegram, iMessage,
+  voice, webhooks.
 - [docs/config.md](docs/config.md): every setting in `joshua.yaml`.
-- [docs/memory.md](docs/memory.md): notes, journal, profiles, retrieval.
-- [docs/assignments.md](docs/assignments.md): long jobs that Joshua runs in
-  the background. The guide is at the top.
+- [docs/mcp-servers.md](docs/mcp-servers.md): how to add an MCP server, and
+  what the builtins do.
+- [docs/memory.md](docs/memory.md): the wiki, the journal, the profiles, and
+  retrieval.
+- [docs/workspaces.md](docs/workspaces.md): one large piece of work, with its
+  own thread.
 - [docs/documents.md](docs/documents.md): plans, reports, and artifacts that
   you read and comment on.
+- [docs/code-execution.md](docs/code-execution.md): Python in a container with
+  no network.
+- [docs/assignments.md](docs/assignments.md): long jobs that Joshua runs in
+  the background. The guide is at the top.
 - [docs/subagent.md](docs/subagent.md): the short-lived session Joshua starts
   for a side job of a turn.
 - [docs/developer.md](docs/developer.md): developer tasks, and the pull
@@ -60,13 +175,19 @@ subscription. You do not need Python, and you do not need a Telegram bot.
   Admin → Instance, and the key that encrypts a secret one.
 - [docs/notifications.md](docs/notifications.md): push notifications, and the
   VAPID keys the owner enters to turn them on.
-- [docs/operations.md](docs/operations.md): health, logs, updates, backup, the viewer.
-- [docs/architecture.md](docs/architecture.md): the three containers.
+- [docs/operations.md](docs/operations.md): health, logs, updates, backup, the
+  viewer.
+- [docs/architecture.md](docs/architecture.md): the containers and the
+  boundaries.
 - [docs/security.md](docs/security.md): what the agent can and cannot reach.
 - [docs/contracts.md](docs/contracts.md): every HTTP route.
-- [docs/data-layout.md](docs/data-layout.md) and [docs/events.md](docs/events.md).
+- [docs/data-layout.md](docs/data-layout.md): the tree under `/data`, and who
+  writes each part.
+- [docs/events.md](docs/events.md): how another system triggers Joshua through
+  a webhook.
 - [docs/enhancements.md](docs/enhancements.md): put your own frontend on the
   wiki, or run Otter Wiki.
+- [charts/joshua/README.md](charts/joshua/README.md): the Helm chart.
 - [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
 ## Layout
@@ -74,71 +195,22 @@ subscription. You do not need Python, and you do not need a Telegram bot.
 - `shared/`: package `joshua_shared`
 - `channels/`: package `joshua_channels`
 - `core/`: package `joshua_core`
-- `gateway/`: package `joshua_gateway`
+- `gateway/`: package `joshua_gateway`, and `gateway/frontend/` for the viewer
+- `assignments/`: package `joshua_assignments`
+- `charts/joshua/`: the Helm chart
 
-Each of the three ships an image, built from its own `Dockerfile` by the
-release workflow.
-
-Each member has its own `pyproject.toml`, `Dockerfile`, and `tests/`. The repo
-is a `uv` workspace. It uses Python 3.13, `ruff`, and `pytest`.
+Each member ships an image, built from its own `Dockerfile` by the release
+workflow. Each member has its own `pyproject.toml` and its own `tests/`. The
+repository is a `uv` workspace. It uses Python 3.13, `ruff`, and `pytest`.
 
 ## Develop
 
 ```
 make sync    # install the workspace with uv
-make lint    # ruff check + format --check
+make lint    # ruff check + format --check, and the repository checks
 make fmt     # ruff format + check --fix
 make test    # pytest for the root and each member
 ```
-
-## Run
-
-There are two ways to run Joshua. Use the first one unless you change the code.
-
-**Run a release.** `make up` starts the images that the release workflow
-publishes to the GitHub container registry. Nothing is built.
-
-```
-make init-env    # create .env and mint the container tokens
-make up          # start
-make down        # stop
-make logs        # follow the logs
-```
-
-`make init-env` writes `JOSHUA_VERSION` into your `.env`, so your installation
-stays on one release. A `git pull` does not move it. To update, put the version
-you want in `.env`, then `make pull && make up`. The releases are at
-<https://github.com/jakehigg/joshua-ai/releases>. To run the newest `main`
-instead of a release, see "Run the newest main" in
-[`docs/operations.md`](docs/operations.md).
-
-**Run your own build.** `make up-dev` builds the three images from your
-checkout and starts those instead. Use it when you change the code.
-
-```
-make up-dev      # build, then start
-```
-
-The two do not interfere. A build is tagged `joshua-ai-<component>:dev`, so it
-never replaces a release on your machine, and `make up` still starts the
-release. Both use the same containers and the same volumes, so your data stays
-when you change from one to the other. A second checkout on the same host
-needs a project name of its own: see "Run a second checkout on the same host"
-in [`docs/operations.md`](docs/operations.md).
-
-## Read your notes in a browser
-
-Joshua writes Markdown to a volume, so a text editor is enough to read it. The
-optional **viewer** is a web app for the same files: the wiki, which holds the
-journal and every profile, your attachments, your documents, your assignments,
-the usage, and a chat with Joshua. A person signs in on the viewer's own
-sign-in page and reads. A member also writes: they edit any wiki page, make a
-new one, correct a journal entry, and move a page to the trash, which is the
-only way to delete a page, because the agent has no delete tool.
-
-It is off by default, and it holds no credential of its own. Step 8 of
-[docs/quickstart.md](docs/quickstart.md) turns it on: set `viewer.enabled:
-true` in `joshua.yaml`, run `make up`, and open <http://127.0.0.1:8082/>.
 
 ## Enhancements
 
@@ -149,9 +221,18 @@ search and page history. `enhancements.yaml` turns it on. See
 
 ## Contribute
 
-[CONTRIBUTING.md](CONTRIBUTING.md) explains the fork and upstream setup, the
-checks to run, and the writing standard. [CLAUDE.md](CLAUDE.md) holds the
-conventions for people and agents who change the code.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the fork and upstream setup and
+the checks to run. [CLAUDE.md](CLAUDE.md) holds the conventions for people and
+agents who change the code.
+
+The documentation standard is Simplified Technical English (ASD-STE100): one
+idea in each sentence, the active voice, the short common word, and no
+marketing adjective. The rules and a linter are in
+`.claude/skills/ste-writing/`. Score a page before you send it:
+
+```
+python3 .claude/skills/ste-writing/scripts/ste-lint.py docs/quickstart.md
+```
 
 ## License
 

@@ -1,20 +1,34 @@
 # Architecture
 
 Joshua is three containers and one database. The three containers ship from one
-repository and one `docker-compose.yml`. A fourth container, `assignments`, is
-optional and off by default. The same code runs on one Docker host
-and on Kubernetes.
+repository and one `docker-compose.yml`. Four more containers are optional and
+off by default: the viewer, `assignments` with its git proxy, and code
+execution. The same code runs on one Docker host and on Kubernetes.
 
-![The three containers and what passes between them](images/architecture.svg)
+![The containers of Joshua, the trust boundaries, and the routes between them](images/architecture.svg)
 
 ```
-                inbound trust boundary                 outbound trust boundary
-Telegram ─┐                                                       ┌─ files MCP (wiki/journal/attachments)
-iMessage ─┤   ┌──────────┐   POST /v1/turns   ┌──────────┐  MCP   │  weather, user-added MCPs …
-Terminal ─┤──►│ channels │ ────────────────► │   core   │ ──────►│ gateway ├─ per-person upstreams
-Webhooks ─┘   └──────────┘ ◄──────────────── └────┬─────┘        └─────────┘
-                             POST /v1/deliver     │ Postgres + /data volume
+            inbound trust boundary                  outbound trust boundary
+
+Telegram ─┐   ┌──────────┐  POST /v1/turns   ┌──────┐       ┌─────────┐
+iMessage ─┤   │          │ ────────────────► │      │  MCP  │         │ ──► the MCP upstreams
+terminal ─┼──►│ channels │                   │ core │ ────► │ gateway │     and the addons
+voice    ─┤   │          │ ◄──────────────── │      │       │         │ ──► code execution
+webhooks ─┘   └──────────┘  POST /v1/deliver └──┬───┘       └────┬────┘     (optional, no egress)
+                                                │                │
+                  Postgres + the /data volume ──┘                └──► assignments (optional, the
+                                                                      closed network, with the
+                                                                      git proxy)
+
+the builtins run in the gateway: files, documents, code-execution, internet
+the internet agent runs in core, and it is the one path to the open web
 ```
+
+The viewer is optional too. It is the gateway image with a second entry point:
+the chat, the wiki, the journal, the documents, the workspaces, the
+assignments, the usage, and the settings. It calls core, channels, and the
+assignments container, and it holds one fleet token and no upstream
+credential.
 
 ## The three goals
 
@@ -80,9 +94,17 @@ applies the speaker's tool policy, and proxies the call to
 the upstream MCP server. It holds every upstream credential, so a compromised
 session in `core` cannot read one.
 
-The `files` MCP runs inside `gateway`. It is the only path that writes the
-wiki and a person's journal, and it confines every path to its root. There is
-one wiki. Everyone reads it, a member writes it, a guest reads it only.
+Four builtin MCP servers run inside `gateway` and need no package. `files` is
+the only path that writes the wiki and a person's journal, and it confines
+every path to its root. There is one wiki. Everyone reads it, a member writes
+it, a guest reads it only. `documents` holds the plans, the reports, and the
+other documents of the members ([documents.md](documents.md)).
+`code-execution` runs the Python that the agent writes, in the code execution
+container: a stock Jupyter server with no network, no `/data`, and no secret
+of the instance ([code-execution.md](code-execution.md)). `internet` takes one
+question to the internet agent in `core`, for a caller that holds no web tool.
+[mcp-servers.md](mcp-servers.md#the-builtin-servers) has the entries that turn
+each one on.
 
 The viewer runs from the same image, as its own service. It is one React
 single-page app (`gateway/frontend`), built by the node stage of
@@ -177,6 +199,7 @@ own part of it:
 | `wiki/` | gateway, for a member |
 | `wiki/journal/YYYY/MM/DD/<slug>.md` | gateway, for a member |
 | `wiki/joshua-docs/` | core, at each start |
+| `documents/<owner>/<slug>.md` and the comments beside it | gateway, for a member |
 
 `data-layout.md` describes the tree. `memory.md` describes what `core` does with
 it.
