@@ -37,6 +37,13 @@ CONFIG = textwrap.dedent("""\
         sam: ${VIEWER_PW_SAM:-}
     """)
 
+# The upload limit of the instance, which a test can make small.
+LIMITS = """\
+channels:
+  limits:
+    max_attachment_bytes: {}
+"""
+
 FRAMES = 'event: delta\ndata: {"text": "Hel"}\n\nevent: done\ndata: {"text": "Hello"}\n\n'
 TURNS = "/api/v1/chat/alex/turns"
 HISTORY = "/api/v1/chat/alex/history"
@@ -86,12 +93,18 @@ def channels() -> Channels:
 
 
 @pytest.fixture
-def client(monkeypatch, tmp_path, channels) -> TestClient:
+def client(monkeypatch, tmp_path, channels, request) -> TestClient:
+    # An indirect parameter is the upload limit of the instance, in bytes:
+    # ``channels.limits.max_attachment_bytes``. Without one the config sets no
+    # limit and the default of the key holds.
+    limit = getattr(request, "param", None)
     data = tmp_path / "data"
     (data / "wiki").mkdir(parents=True)
     cfg_path = tmp_path / "joshua.yaml"
-    cfg_path.write_text(CONFIG)
+    cfg_path.write_text(CONFIG if limit is None else CONFIG + LIMITS.format(limit))
     monkeypatch.setenv(config.CONFIG_ENV_VAR, str(cfg_path))
+    monkeypatch.setattr(config, "_cache", None)
+    monkeypatch.setattr(config, "_cache_path", None)
     monkeypatch.setenv("JOSHUA_DATA_DIR", str(data))
     monkeypatch.setenv("CHANNELS_URL", "http://channels.test")
     monkeypatch.setenv("JOSHUA_TOKEN_VIEWER", "viewer-token")
@@ -156,8 +169,10 @@ def test_a_turn_and_a_hold_carry_a_text_file(client, channels) -> None:
     assert b'filename="notes.md"' in channels.bodies[1]
 
 
-def test_a_body_over_the_limit_is_413_and_names_it(client, channels, monkeypatch) -> None:
-    monkeypatch.setenv("TURN_MAX_BYTES", "1024")
+@pytest.mark.parametrize("client", [1024], indirect=True)
+def test_a_body_over_the_limit_is_413_and_names_it(client, channels) -> None:
+    """The limit is one config key, ``channels.limits.max_attachment_bytes``,
+    and the app refuses the body itself: a proxy in front has to pass it."""
     response = client.post(TURNS, json={"text": "x" * 4000}, auth=ALEX)
     assert response.status_code == 413
     assert "the limit is 1 KB" in response.json()["error"]
@@ -723,10 +738,8 @@ def test_a_held_message_with_a_file_and_no_text_reaches_channels(client, channel
     assert channels.requests[0].headers["content-type"].startswith("multipart/form-data")
 
 
-def test_a_hold_over_the_limit_or_with_two_files_never_reaches_channels(
-    client, channels, monkeypatch
-) -> None:
-    monkeypatch.setenv("TURN_MAX_BYTES", "1024")
+@pytest.mark.parametrize("client", [1024], indirect=True)
+def test_a_hold_over_the_limit_or_with_two_files_never_reaches_channels(client, channels) -> None:
     big = client.post(
         HELD, data={"text": "a"}, files={"file": ("a.bin", b"z" * 5000, "x/y")}, auth=ALEX
     )

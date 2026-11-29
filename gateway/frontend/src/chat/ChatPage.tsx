@@ -92,12 +92,12 @@
 // `?new=1` on the address of the chat opens the dialog of a new workspace, so
 // the "New workspace" button of the sidebar reaches the form that lives here.
 
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type SetStateAction } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError, getJson } from "../api/client";
 import type { LiveEvent } from "../api/stream";
 import { getWorkspace, linkOf, markRead, type Workspace } from "../api/workspaces";
-import Shell, { useNavDrawer, type Session } from "../shell/Shell";
+import Shell, { SessionContext, useNavDrawer, type Session } from "../shell/Shell";
 import ErrorLine from "../ui/ErrorLine";
 import Spinner from "../ui/Spinner";
 import { Composer } from "./Composer";
@@ -284,6 +284,11 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
   // The unsent text of the composer, kept on the server for this thread and
   // this person, so it is there after a reload and on another device.
   const composerDraft = useComposerDraft(person, workspace);
+
+  // The largest file a message carries. The session names it, from
+  // `channels.limits.max_attachment_bytes`, so the page refuses a larger
+  // file with the limit the chat route holds.
+  const maxFileBytes = useContext(SessionContext)?.max_file_bytes ?? 0;
 
   // A send that did not arrive, kept by the last visit. It is offered again
   // until it is sent, or thrown away, or a new message is sent.
@@ -484,7 +489,12 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
               </button>
             </div>
           )}
-          <Composer onSend={send} draft={composerDraft.text} onDraft={composerDraft.save} />
+          <Composer
+            onSend={send}
+            maxFileBytes={maxFileBytes}
+            draft={composerDraft.text}
+            onDraft={composerDraft.save}
+          />
           {turn.upload && (
             <div className="toast toast-progress" role="status">
               {uploadText(turn.upload)}

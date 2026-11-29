@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 from joshua_gateway import viewer_channels as vc
+from joshua_shared import config
 
 TOKEN = "viewer-token-xyz"
 
@@ -137,30 +138,68 @@ async def test_healthz() -> None:
     assert await _client(lambda r: httpx.Response(500, text="x")).healthz() is False
 
 
-def test_from_env_needs_both_variables() -> None:
+# The config the settings read the upload limit from. Only the three timeouts
+# come from the environment.
+CONFIG = """\
+name: Test
+timezone: UTC
+people:
+  - id: alex
+    name: Alex
+"""
+LIMITS = """\
+channels:
+  limits:
+    max_attachment_bytes: 1024
+"""
+
+
+@pytest.fixture
+def written_config(monkeypatch, tmp_path):
+    """Write a joshua.yaml, point the loader at it, and clear its cache."""
+
+    def _write(text: str = CONFIG) -> None:
+        path = tmp_path / "joshua.yaml"
+        path.write_text(text)
+        monkeypatch.setenv(config.CONFIG_ENV_VAR, str(path))
+        monkeypatch.setattr(config, "_cache", None)
+        monkeypatch.setattr(config, "_cache_path", None)
+
+    _write()
+    return _write
+
+
+def test_from_env_needs_both_variables(written_config) -> None:
     assert vc.from_env({}) is None
     assert vc.from_env({"CHANNELS_URL": "http://c"}) is None
     assert vc.from_env({"JOSHUA_TOKEN_VIEWER": "t"}) is None
     assert vc.from_env({"CHANNELS_URL": "http://c", "JOSHUA_TOKEN_VIEWER": "t"}) is not None
 
 
-def test_settings_defaults_and_overrides() -> None:
+def test_settings_defaults_and_overrides(written_config) -> None:
     default = vc.ChatSettings.from_env({})
     assert (
         default.connect_timeout_s,
         default.outbox_timeout_s,
         default.sse_keepalive_s,
         default.turn_max_bytes,
-    ) == (10.0, 10.0, 20.0, 10485760)
+    ) == (10.0, 10.0, 20.0, 26214400)
     custom = vc.ChatSettings.from_env(
         {
             "SSE_KEEPALIVE_S": "2.5",
-            "TURN_MAX_BYTES": "1000",
             "OUTBOX_TIMEOUT_S": "bad",
             "CHANNELS_CONNECT_TIMEOUT_S": "-1",
         }
     )
     assert custom.sse_keepalive_s == 2.5
-    assert custom.turn_max_bytes == 1000
     assert custom.outbox_timeout_s == 10.0
     assert custom.connect_timeout_s == 10.0
+
+
+def test_the_upload_limit_is_the_config_key(written_config) -> None:
+    """``channels.limits.max_attachment_bytes`` is the one knob of the chat
+    upload: no environment variable raises or lowers it."""
+    assert vc.upload_limit() == 26214400
+    written_config(CONFIG + LIMITS)
+    assert vc.upload_limit() == 1024
+    assert vc.ChatSettings.from_env({"TURN_MAX_BYTES": "99999999"}).turn_max_bytes == 1024

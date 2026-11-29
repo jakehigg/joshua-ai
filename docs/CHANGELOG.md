@@ -61,6 +61,15 @@ with the images and the packaged chart, are at
   socket, and one behind a proxy that drops it, reads the chat on a timer as
   before and loses no message. See
   [contracts.md](contracts.md#the-chat-socket).
+- **One knob sets the upload limit of the web chat.**
+  `channels.limits.max_attachment_bytes` (default 25 MiB) is the limit of the
+  composer, of the viewer's chat route, and of the `proxy-body-size` the chart
+  renders on the viewer ingress, which gets a small margin for the text and
+  the multipart headers. The session tells the page the limit, so the composer
+  names the size it refuses, and a larger body is refused by the application
+  with a `413` and not by the proxy. An operator who sets the annotation
+  themselves keeps their own value. See
+  [config.md](config.md#limits).
 
 ## 0.4.3 - 2026-11-27
 

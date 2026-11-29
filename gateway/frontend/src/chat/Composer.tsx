@@ -15,8 +15,10 @@
 // .tsv, .md, .markdown, .json). A photo shows above the box at once, from the
 // bytes the browser already holds, so the person sees it with no call to the
 // server; every other file shows as a chip with its name and its size. Both
-// carry a button to take the file off. A file over MAX_FILE_BYTES
-// is not attached and says so; the backend holds the same limit. With a
+// carry a button to take the file off. A file over maxFileBytes
+// is not attached and says so, with that size in the message. The limit comes
+// from the server (GET /api/v1/session, `channels.limits.max_attachment_bytes`),
+// so the page, the route and the ingress hold one limit. With a
 // file attached, a message with no text can be sent.
 //
 // Cmd/Ctrl+V with a file on the clipboard attaches it, and so does a file
@@ -54,8 +56,6 @@ import { useMedia } from "./viewport";
 
 export const MAX_CHARS = 8000;
 export const COUNTER_FROM = 7000;
-// One file per message, as the backend's TURN_MAX_BYTES allows.
-export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // The box stops growing at this many lines and scrolls (index.css, max-height).
 export const MAX_ROWS = 5;
 // The extensions of a text file. A browser gives a CSV or a Markdown file an
@@ -163,6 +163,10 @@ function Preview({ file, onRemove }: { file: File; onRemove: () => void }) {
 interface Props {
   // Returns true when the message was sent; the box is then emptied.
   onSend: (text: string, file?: File | null) => boolean;
+  // The largest file one message carries, from the session. 0 means the page
+  // has no session to read it from, and then the 413 of the route is the
+  // refusal.
+  maxFileBytes: number;
   // The draft of this thread, from the server, or null while it loads. The
   // box takes it once, with the caret after the text.
   draft?: string | null;
@@ -170,7 +174,7 @@ interface Props {
   onDraft?: (text: string) => void;
 }
 
-export function Composer({ onSend, draft = null, onDraft }: Props) {
+export function Composer({ onSend, maxFileBytes, draft = null, onDraft }: Props) {
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -227,9 +231,9 @@ export function Composer({ onSend, draft = null, onDraft }: Props) {
   // Attaches the file under name, or says why it is not attached. A paste
   // gives a name to a file that has none.
   const attach = (picked: File, name = picked.name) => {
-    if (picked.size > MAX_FILE_BYTES) {
+    if (maxFileBytes > 0 && picked.size > maxFileBytes) {
       setFile(null);
-      setFileError(`${name} is too large; the limit is ${MAX_FILE_BYTES / 1024 / 1024} MB`);
+      setFileError(`${name} is too large; the limit is ${fileSize(maxFileBytes)}`);
       return;
     }
     setFileError(null);

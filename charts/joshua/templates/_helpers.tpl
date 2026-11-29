@@ -64,3 +64,25 @@ capabilities:
       optional: {{ if hasKey $from "optional" }}{{ $from.optional }}{{ else }}true{{ end }}
 {{- end }}
 {{- end -}}
+
+{{/* The largest body the viewer ingress accepts, as nginx reads a size.
+
+     One value sets the upload limit of the chat:
+     `channels.limits.max_attachment_bytes` of the joshua.yaml this chart
+     renders. The body carries the text of the message and the multipart
+     headers beside the file, so the ingress allows whole mebibytes of that
+     limit plus a margin of 2, and the application, not the proxy, is what
+     answers a file over the limit (413). An instance that passes its config
+     in `existingConfigMap` keeps the default of the key here, so set
+     `viewer.ingress.annotations` by hand when that config changes it. */}}
+{{- define "joshua.proxyBodySize" -}}
+{{- $bytes := 26214400 -}}
+{{- $channels := index (fromYaml (.Values.config | default "{}")) "channels" -}}
+{{- if kindIs "map" $channels -}}
+{{- $limits := index $channels "limits" -}}
+{{- if and (kindIs "map" $limits) (index $limits "max_attachment_bytes") -}}
+{{- $bytes = int64 (index $limits "max_attachment_bytes") -}}
+{{- end -}}
+{{- end -}}
+{{- printf "%dm" (add (div $bytes 1048576) 2) -}}
+{{- end -}}

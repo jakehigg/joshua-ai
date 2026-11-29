@@ -11,6 +11,7 @@ const SESSION: Session = {
   sections: [{ key: "documents", label: "Documents", path: "/documents" }],
   chat_url: "/chat/alex",
   timezone: "UTC",
+  max_file_bytes: 26214400,
 };
 
 const ANSWER: DocumentList = {

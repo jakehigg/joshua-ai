@@ -23,6 +23,8 @@ export interface Session {
   sections: SessionSection[];
   chat_url: string;
   timezone: string;
+  /** The largest file the chat takes, in bytes, for the composer. */
+  max_file_bytes: number;
 }
 
 /**

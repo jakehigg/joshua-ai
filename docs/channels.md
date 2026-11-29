@@ -564,7 +564,7 @@ stores the untouched original next to the stored file. Retention never reaches
 | Setting | Default | What it does |
 |---|---|---|
 | `max_text_chars` | `8000` | A longer message is cut to this length. |
-| `max_attachment_bytes` | `26214400` | A larger file is skipped. |
+| `max_attachment_bytes` | `26214400` | A larger file is skipped. It is also the upload limit of the web chat, in the page, in the viewer's chat route, and in the ingress the chart renders. |
 | `per_handle_per_minute` | `20` | Messages one handle may send per minute. |
 | `attachment_retention_days` | `365` | Age at which a stored file is deleted. |
 | `keep_originals` | `false` | Also keep the original bytes of an image. |

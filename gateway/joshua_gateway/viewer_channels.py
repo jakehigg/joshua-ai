@@ -2,9 +2,11 @@
 
 The base URL is ``CHANNELS_URL`` and the bearer is ``JOSHUA_TOKEN_VIEWER``;
 ``from_env`` gives None when either is missing, so the chat routes answer 503
-and the rest of the viewer is not affected. Four settings have defaults and
+and the rest of the viewer is not affected. Three settings have defaults and
 can be set in the environment: ``CHANNELS_CONNECT_TIMEOUT_S``,
-``OUTBOX_TIMEOUT_S``, ``SSE_KEEPALIVE_S`` and ``TURN_MAX_BYTES``.
+``OUTBOX_TIMEOUT_S`` and ``SSE_KEEPALIVE_S``. The cap of one upload comes
+from the config, ``channels.limits.max_attachment_bytes``, and from nowhere
+else.
 
 One ``httpx.AsyncClient`` holds the base URL and the bearer token. A turn is
 ``POST /v1/cli/turns/stream``; the answer is ``text/event-stream``. The
@@ -32,6 +34,8 @@ from dataclasses import dataclass
 from typing import IO, Any
 
 import httpx
+from joshua_shared import config
+from joshua_shared.config import Limits
 
 CHANNELS_URL_ENV = "CHANNELS_URL"
 VIEWER_TOKEN_ENV = "JOSHUA_TOKEN_VIEWER"
@@ -54,13 +58,14 @@ def _number(env: Mapping[str, str], name: str, default: float) -> float:
 
 @dataclass(frozen=True)
 class ChatSettings:
-    """The numbers of the chat that the environment can change."""
+    """The numbers of the chat: three from the environment, one from the config."""
 
     connect_timeout_s: float = 10.0
     outbox_timeout_s: float = 10.0
     sse_keepalive_s: float = 20.0
-    # One turn body, the text and one file together. Channels allows more.
-    turn_max_bytes: int = 10 * 1024 * 1024
+    # One turn body, the text and one file together. The default is the
+    # default of the config key the limit comes from.
+    turn_max_bytes: int = Limits().max_attachment_bytes
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> ChatSettings:
@@ -68,8 +73,17 @@ class ChatSettings:
             connect_timeout_s=_number(env, "CHANNELS_CONNECT_TIMEOUT_S", 10.0),
             outbox_timeout_s=_number(env, "OUTBOX_TIMEOUT_S", 10.0),
             sse_keepalive_s=_number(env, "SSE_KEEPALIVE_S", 20.0),
-            turn_max_bytes=int(_number(env, "TURN_MAX_BYTES", 10 * 1024 * 1024)),
+            turn_max_bytes=upload_limit(),
         )
+
+
+def upload_limit() -> int:
+    """The largest upload of the chat, ``channels.limits.max_attachment_bytes``.
+
+    One config key caps the chat page, this route, and the body the viewer
+    ingress accepts (the chart renders the annotation from the same key).
+    """
+    return config.load().channels.limits.max_attachment_bytes
 
 
 # A file to send beside the text: its name, its bytes as a stream, its type.
