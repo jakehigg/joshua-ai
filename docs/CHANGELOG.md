@@ -22,6 +22,16 @@ with the images and the packaged chart, are at
   `kind: builtin` in the `mcp:` section of `joshua.yaml`, and keep the name in
   the `tools` of a spec that needs research. See
   [mcp-servers.md](mcp-servers.md#the-builtin-servers).
+- **The web chat shows an attached photo at once, and never a broken image.**
+  The composer shows a photo from the bytes the browser already holds, with no
+  call to the server, and a PDF or a text file shows a chip with its name and
+  its size. The message keeps those bytes on screen until the stored file
+  answers and then swaps to it, so the picture never blinks out and a message
+  that waits for its photo shows a box of the right size instead of a broken
+  image. The viewer serves every image the pipeline stores with its own
+  content type, so a BMP renders in the chat instead of arriving as a
+  download, and it builds the address of an attachment for each of the three
+  paths a stored file can have.
 - **The web chat takes a text file.** The composer attaches a `.txt`, `.csv`,
   `.tsv`, `.md`, `.markdown`, or `.json` export beside a photo and a PDF,
   through the paperclip, a paste, or a drop on the composer, and it reads the
