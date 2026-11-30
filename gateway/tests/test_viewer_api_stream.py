@@ -53,6 +53,15 @@ FRAMES = (
     'event: delta\ndata: {"text": "Hel"}\n\n'
     'event: done\ndata: {"turn_id": "t-1", "text": "Hello", "tools": ["recall"]}\n\n'
 )
+# A turn whose message carries one file: core says that the file is filed and
+# ready to serve, with the row it belongs to and the path it is filed under.
+FILE_FRAMES = (
+    'event: accepted\ndata: {"turn_id": "t-1"}\n\n'
+    'event: attachment\ndata: {"message_id": 42, "attachment_id": 0,'
+    ' "path": "wiki/attachments/2026/11/plant-d7e122.jpg", "name": "IMG_1.jpg",'
+    ' "mime": "image/jpeg", "size": 51234}\n\n'
+    'event: done\ndata: {"turn_id": "t-1", "text": "A nice plant"}\n\n'
+)
 TURNS = "/api/v1/chat/alex/turns"
 SOCKET = "/api/v1/chat/alex/stream"
 
@@ -66,17 +75,18 @@ def cookie(session) -> dict[str, str]:
 
 
 class Channels:
-    """The fake channels: it streams one finished turn."""
+    """The fake channels: it streams one finished turn, ``frames``."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
+        self.frames = FRAMES
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         request.read()
         self.requests.append(request)
         if request.url.path == viewer_channels.TRANSCRIPT_PATH:
             return httpx.Response(200, json={"messages": []})
-        return httpx.Response(200, text=FRAMES)
+        return httpx.Response(200, text=self.frames)
 
 
 class Core:
@@ -266,6 +276,51 @@ def test_a_turn_pushes_its_rows_to_another_screen_of_the_thread(client) -> None:
     # A row carries no id: the transcript gives it, and the screen reconciles
     # the live row with the page it reads next.
     assert "id" not in done["row"]
+
+
+def test_a_file_that_is_ready_reaches_the_screens_of_the_thread(client, channels) -> None:
+    """The file of the message is filed and can be served, so every screen of
+    the thread hears of it and shows the picture in place of its placeholder,
+    with no reload. The event carries an address of the viewer: the frame of
+    core names a stored path, and no answer of the viewer does."""
+    channels.frames = FILE_FRAMES
+    with client.websocket_connect(SOCKET, headers=cookie(ALEX)) as socket:
+        answer = client.post(
+            TURNS, json={"text": "look"}, auth=ALEX, headers={"X-Joshua-Client": "screen-one"}
+        )
+        assert answer.status_code == 200
+        message, ready, done = events_of(socket, 3)
+    assert message["type"] == "message"
+    assert ready["type"] == "attachment"
+    assert ready["chat"] == "alex"
+    assert ready["turnId"] == "t-1"
+    assert ready["client"] == "screen-one"
+    assert ready["row"] is None
+    assert ready["file"] == {
+        "messageId": 42,
+        "attachmentId": 0,
+        "name": "IMG_1.jpg",
+        "mime": "image/jpeg",
+        "size": 51234,
+        "url": "/api/v1/files/wiki/attachments/2026/11/plant-d7e122.jpg",
+    }
+    assert done["type"] == "done"
+    # The stream of the turn leaves the frame out, so the browser reads no path.
+    assert "event: attachment" not in answer.text
+    assert "wiki/attachments" not in answer.text
+
+
+def test_the_file_of_another_person_reaches_no_screen(client, channels) -> None:
+    """The viewer serves the files of the person who signed in, so a path it
+    cannot serve publishes nothing: the screen keeps its placeholder."""
+    channels.frames = FILE_FRAMES.replace(
+        "wiki/attachments/2026/11/plant-d7e122.jpg",
+        "people/sam/attachments/2026/11/plant.jpg",
+    )
+    with client.websocket_connect(SOCKET, headers=cookie(ALEX)) as socket:
+        client.post(TURNS, json={"text": "look"}, auth=ALEX)
+        message, done = events_of(socket, 2)
+    assert [message["type"], done["type"]] == ["message", "done"]
 
 
 def test_a_turn_of_a_workspace_reaches_the_screens_of_that_workspace(client) -> None:

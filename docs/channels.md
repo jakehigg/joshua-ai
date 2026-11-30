@@ -550,6 +550,15 @@ Core then describes the file and names it after what it holds. See
 `attachments` in [docs/config.md](config.md) and
 [docs/data-layout.md](data-layout.md).
 
+A file is served only once core has filed it under its final name, so the
+message of the web chat shows a placeholder of the size of a thumbnail until
+then, and never a broken image. The chat socket says when the file is ready,
+and the placeholder becomes the picture with no reload
+([contracts.md](contracts.md#the-chat-socket)). A reload before that shows the
+placeholder again, because the state of the file is on the server. A PDF and a
+text file show a chip with the name of the file, in the composer and in the
+message.
+
 The agent reads a stored file with the `files` tool. A file whose text was
 already read gives that text back, so the picture is read one time. The agent
 cites a file in a journal post by its full path.

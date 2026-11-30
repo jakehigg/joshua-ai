@@ -309,5 +309,101 @@ async def test_the_inbound_row_records_the_attachment(
 
     meta = rig.repo.transcripts[0]["meta"]
     assert meta["attachments"] == [
-        {"path": rel, "mime": "image/jpeg", "name": "IMG_1.jpg", "size": 103}
+        {"path": rel, "mime": "image/jpeg", "name": "IMG_1.jpg", "size": 103, "ready": True}
     ]
+
+
+async def test_a_file_is_pending_with_no_path_until_the_turn_says_it_is_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the file is in the pipeline, a client knows its name, its type and
+    its size, so it shows a placeholder of the right size, and no path, because
+    the describer renames the file. The turn then says that the file is ready
+    to serve, with the row it belongs to and the path it is filed under."""
+    describing = asyncio.Event()
+    go = asyncio.Event()
+
+    async def slow_describer(*args: Any, **kwargs: Any) -> None:
+        describing.set()
+        await go.wait()
+        raise RuntimeError("no model in this test")
+
+    monkeypatch.setattr("joshua_core.engine.manager.describe_attachment", slow_describer)
+    rig = Rig(tmp_path)
+    rel = "people/alex/attachments/2026/11/photo.jpg"
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\xff\xd8\xff" + b"0" * 100)
+    attachment = Attachment(
+        path=rel, mime="image/jpeg", name="photo.jpg", original_name="IMG_1.jpg"
+    )
+    ready: list[dict[str, Any]] = []
+
+    async def on_attachment(file: dict[str, Any]) -> None:
+        ready.append(file)
+
+    task = asyncio.create_task(
+        rig.manager.run_turn(
+            rig.channel,
+            rig.conversation,
+            "look",
+            attachments=[attachment],
+            person_id="alex",
+            on_attachment=on_attachment,
+        )
+    )
+    await asyncio.wait_for(describing.wait(), 3)
+    assert rig.manager.pending_for("c1")["attachments"] == [
+        {"name": "IMG_1.jpg", "mime": "image/jpeg", "size": 103, "ready": False}
+    ]
+    assert ready == []
+
+    go.set()
+    await _until(lambda: rig.held.started)
+    rig.held.release[0].set()
+    await task
+
+    # The fake repo numbers the rows from one, so the person's row is row one.
+    assert ready == [
+        {
+            "message_id": 1,
+            "attachment_id": 0,
+            "path": rel,
+            "name": "IMG_1.jpg",
+            "mime": "image/jpeg",
+            "size": 103,
+        }
+    ]
+
+
+async def test_a_hook_that_fails_never_fails_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def no_describer(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("no model in this test")
+
+    async def broken(file: dict[str, Any]) -> None:
+        raise RuntimeError("the client is gone")
+
+    monkeypatch.setattr("joshua_core.engine.manager.describe_attachment", no_describer)
+    rig = Rig(tmp_path)
+    rel = "people/alex/attachments/2026/11/photo.jpg"
+    path = tmp_path / rel
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"\xff\xd8\xff" + b"0" * 100)
+    task = asyncio.create_task(
+        rig.manager.run_turn(
+            rig.channel,
+            rig.conversation,
+            "look",
+            attachments=[Attachment(path=rel, mime="image/jpeg", name="photo.jpg")],
+            person_id="alex",
+            on_attachment=broken,
+        )
+    )
+    await _until(lambda: rig.held.started)
+    rig.held.release[0].set()
+    result = await task
+
+    assert result.is_error is False
+    assert [r["direction"] for r in rig.repo.transcripts] == ["in", "out"]

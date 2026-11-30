@@ -206,6 +206,23 @@ describe("MessageList", () => {
     vi.unstubAllGlobals();
   });
 
+  it("shows the files of a turn in flight as placeholders", () => {
+    // The file of this turn is still in the pipeline, and the message of the
+    // turn carries no caption of its own.
+    const pending = {
+      turnId: "t-1",
+      state: "running" as const,
+      since: "2026-01-01T10:00:00Z",
+      text: "",
+      attachments: [{ name: "IMG_1.jpg", mime: "image/jpeg", ready: false }],
+    };
+    const { container } = render(
+      <MessageList messages={[]} canRetry onRetry={() => undefined} pending={pending} />,
+    );
+    expect(container.querySelector(".msg-person .thumb-box.waiting")).not.toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("shows the loading state and the load error with Retry", () => {
     const onReload = vi.fn();
     const { rerender } = render(<MessageList messages={[]} canRetry onRetry={() => undefined} status="loading" />);

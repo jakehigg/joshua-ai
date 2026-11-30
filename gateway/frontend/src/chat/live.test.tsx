@@ -12,7 +12,15 @@ import { LIVE_MS } from "./useHistory";
 
 const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
-type Row = { id: number; role: "person" | "joshua"; text: string; who?: string; turnId?: string };
+type File = { name: string; mime: string; url?: string; ready?: boolean };
+type Row = {
+  id: number;
+  role: "person" | "joshua";
+  text: string;
+  who?: string;
+  turnId?: string;
+  attachments?: File[];
+};
 
 const SHARED: Workspace = {
   id: "w1",
@@ -36,8 +44,9 @@ function json(body: unknown, status = 200) {
 }
 
 // The viewer's routes for this screen. `list` is the transcript as it stands
-// at the time of the call, so a test can add a row to it.
-function backend(list: () => Row[]) {
+// at the time of the call, so a test can add a row to it, and `pending` the
+// turn Joshua has not finished.
+function backend(list: () => Row[], pending: () => unknown = () => null) {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://test");
     if (url.pathname === "/api/v1/session")
@@ -49,6 +58,7 @@ function backend(list: () => Row[]) {
       return json({
         messages: list().map((r) => ({ status: "ok", at: "2026-01-01T10:00:00Z", ...r })),
         nextBefore: null,
+        pending: pending(),
       });
     return json({ error: "not found" }, 404);
   });
@@ -140,6 +150,50 @@ describe("a shared workspace thread on the chat socket", () => {
     await advance(10);
     expect(historyCalls()).toBe(calls + 1);
     expect(screen.getAllByText("Eleven plates.")).toHaveLength(1);
+  });
+
+  it("swaps the placeholder of a file for the picture when the pipeline is done", async () => {
+    const url = "/api/v1/files/wiki/attachments/2026/11/plant-b1c2.jpg";
+    const list: Row[] = [];
+    // The turn is in flight: its file is still in the pipeline, so it has no
+    // address and the message shows a placeholder for it.
+    let pending: unknown = {
+      turnId: "t-2",
+      state: "running",
+      since: "2026-01-01T10:00:00Z",
+      text: "look",
+      attachments: [{ name: "IMG_1.jpg", mime: "image/jpeg", ready: false }],
+    };
+    backend(
+      () => list,
+      () => pending,
+    );
+    await open();
+    await act(async () => FakeSocket.last().open());
+    expect(document.querySelector(".thumb-box.waiting")).not.toBeNull();
+    expect(document.querySelector(".msg-media img")).toBeNull();
+
+    // The file is filed and can be served: the row of the transcript names it.
+    list.push({
+      id: 1,
+      role: "person",
+      text: "look",
+      who: "Mia",
+      turnId: "t-2",
+      attachments: [{ name: "IMG_1.jpg", mime: "image/jpeg", url, ready: true }],
+    });
+    pending = null;
+    await act(async () =>
+      FakeSocket.last().send(
+        event({
+          type: "attachment",
+          row: null,
+          file: { messageId: 1, attachmentId: 0, name: "IMG_1.jpg", mime: "image/jpeg", url },
+        }),
+      ),
+    );
+    await advance(10);
+    expect(screen.getByAltText("IMG_1.jpg").getAttribute("src")).toBe(url);
   });
 
   it("reads the history on a timer when the socket is refused", async () => {

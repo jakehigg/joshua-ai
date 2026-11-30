@@ -133,6 +133,10 @@ ContextProvider = Callable[[TurnCtx], Awaitable[str | None]]
 # the conversation lock, "running" once it holds the lock.
 StateHook = Callable[[str], Awaitable[None]]
 
+# What a turn tells its caller about one file of the message: the file is
+# described, filed, and ready to serve, so a client may show it.
+AttachmentHook = Callable[[dict[str, Any]], Awaitable[None]]
+
 
 @dataclass
 class PendingTurn:
@@ -142,6 +146,11 @@ class PendingTurn:
     stream (a second device, or the same one after a reload) can still see that
     Joshua is working. ``text`` is the person's message and is empty for a turn
     that is not from a person (a task or an event).
+
+    ``files`` are the attachments of the message, while they are still in the
+    pipeline: a client shows a placeholder for each of them and no address,
+    because the describer has not named the file yet and the path it will be
+    filed under is not the path it has now.
     """
 
     turn_id: str
@@ -149,6 +158,7 @@ class PendingTurn:
     text: str
     since: datetime
     state: str = "running"
+    files: list[Attachment] = field(default_factory=list)
 
 
 @dataclass
@@ -358,6 +368,35 @@ async def _tell(hook: StateHook | None, state: str) -> None:
         await hook(state)
     except Exception as exc:  # noqa: BLE001 — a status line is not worth a turn
         logger.warning({"message": "turn state hook failed", "error": str(exc)})
+
+
+async def _tell_ready(
+    hook: AttachmentHook | None, message_id: int | None, files: list[dict[str, Any]]
+) -> None:
+    """Say that each file of the message is ready to serve.
+
+    One call per file, with the id of the transcript row, the place of the file
+    in that row, and the path it is filed under. A client that holds a
+    placeholder for the file swaps it for the picture here, with no reload and
+    no poll. A hook that fails never fails the turn.
+    """
+    if hook is None or message_id is None:
+        return
+    for index, file in enumerate(files):
+        try:
+            await hook(
+                {
+                    "message_id": message_id,
+                    "attachment_id": index,
+                    "path": file["path"],
+                    "name": file["name"],
+                    "mime": file["mime"],
+                    "size": file["size"],
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 — a ready line is not worth a turn
+            logger.warning({"message": "attachment ready hook failed", "error": str(exc)})
+            return
 
 
 class _Unset:
@@ -927,8 +966,13 @@ class ConversationManager:
 
     def _attachment_meta(self, attachments: list[Attachment]) -> list[dict[str, Any]]:
         """What the inbound row keeps of each file: where it is filed, its type,
-        the name the sender gave it, and its size. A history client shows the
-        file from this."""
+        the name the sender gave it, its size, and whether it is ready to
+        serve. A history client shows the file from this.
+
+        ``ready`` is true here: the row is written after the describer has
+        named each file and ``file_attachment`` has put it where it belongs, so
+        the path of the row is the path the file keeps.
+        """
         kept: list[dict[str, Any]] = []
         for a in attachments:
             try:
@@ -941,9 +985,33 @@ class ConversationManager:
                     "mime": a.mime,
                     "name": a.original_name or Path(a.path).name,
                     "size": size,
+                    "ready": True,
                 }
             )
         return kept
+
+    def _pending_files(self, attachments: list[Attachment]) -> list[dict[str, Any]]:
+        """What a client may know of a file that is still in the pipeline: its
+        name, its type, its size, and that it is not ready to serve.
+
+        No path: the describer renames the file and may move it into the wiki,
+        so the path it has now is not the path it will be served at.
+        """
+        waiting: list[dict[str, Any]] = []
+        for a in attachments:
+            try:
+                size: int | None = (self._data_dir / a.path).stat().st_size
+            except OSError:
+                size = None
+            waiting.append(
+                {
+                    "name": a.original_name or Path(a.path).name,
+                    "mime": a.mime,
+                    "size": size,
+                    "ready": False,
+                }
+            )
+        return waiting
 
     async def _record_workspace_files(
         self,
@@ -1069,12 +1137,15 @@ class ConversationManager:
             return None
         from_people = [t for t in turns if t.direction == "in"]
         turn = from_people[-1] if from_people else turns[0]
-        return {
+        answer: dict[str, Any] = {
             "turn_id": turn.turn_id,
             "state": turn.state,
             "since": turn.since.isoformat(),
             "text": turn.text if turn.direction == "in" else "",
         }
+        if turn.files and turn.direction == "in":
+            answer["attachments"] = self._pending_files(turn.files)
+        return answer
 
     async def run_turn(
         self,
@@ -1090,16 +1161,19 @@ class ConversationManager:
 
         ``turn_id`` names the turn when the caller already told someone its id.
         ``on_state`` hears ``"queued"`` when the turn has to wait for another
-        turn of the conversation, then ``"running"``. Neither ``on_state`` nor
-        ``on_delta`` can fail the turn: a hook that raises, because the client
-        that read it is gone, is logged and dropped for the rest of the turn.
-        The other arguments are those of ``_run_turn``.
+        turn of the conversation, then ``"running"``. ``on_attachment`` hears
+        one call per file of the message, once the file is described, filed,
+        and ready to serve. None of the hooks can fail the turn: a hook that
+        raises, because the client that read it is gone, is logged and dropped
+        for the rest of the turn. The other arguments are those of
+        ``_run_turn``.
         """
         pending = PendingTurn(
             turn_id=turn_id or _new_turn_id(),
             direction=kwargs.get("direction", "in"),
             text=text,
             since=datetime.now(UTC),
+            files=list(kwargs.get("attachments") or []),
         )
         self._pending.setdefault(conversation.id, []).append(pending)
         try:
@@ -1122,6 +1196,7 @@ class ConversationManager:
         pending: PendingTurn,
         on_state: StateHook | None = None,
         on_delta: OnDelta | None = None,
+        on_attachment: AttachmentHook | None = None,
         framing: str | None = None,
         direction: str = "in",
         speaker: str | None = None,
@@ -1294,7 +1369,12 @@ class ConversationManager:
                     in_meta["attachments"] = self._attachment_meta(attachments)
                     if direction == "in":
                         await self._record_workspace_files(channel, attachments, described)
-                await self._repo.add_transcript(conversation.id, direction, text, meta=in_meta)
+                in_id = await self._repo.add_transcript(
+                    conversation.id, direction, text, meta=in_meta
+                )
+                if attachments:
+                    pending.files = []
+                    await _tell_ready(on_attachment, in_id, in_meta["attachments"])
                 try:
                     result = await self._run_with_resume_retry(
                         mc, channel, conversation, prompt, _timed_delta
@@ -1457,6 +1537,7 @@ class ConversationManager:
                 pending=pending,
                 on_state=on_state,
                 on_delta=on_delta,
+                on_attachment=on_attachment,
                 framing=framing,
                 direction=direction,
                 speaker=speaker,

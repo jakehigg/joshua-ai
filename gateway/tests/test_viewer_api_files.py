@@ -106,6 +106,15 @@ def test_a_pdf_opens_in_the_browser_viewer(client) -> None:
     assert response.content == PDF
 
 
+def test_a_jpeg_answers_as_a_jpeg(client) -> None:
+    """The picture of a message is a JPEG more often than not, and a JPEG
+    served as ``application/octet-stream`` renders in no ``img`` tag."""
+    response = client.get("/api/v1/files/wiki/attachments/2026/09/plant-d7e122.jpg", auth=ALEX)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert response.headers["content-disposition"] == 'inline; filename="plant-d7e122.jpg"'
+
+
 def test_every_image_the_pipeline_stores_has_its_own_type(client) -> None:
     """An image that answers ``application/octet-stream`` renders in no ``img``
     tag, so every type ``channels`` stores answers with its own, BMP too."""

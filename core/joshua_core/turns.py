@@ -16,7 +16,15 @@ else: the turn goes on, and its reply lands in the transcript like the reply of
 any other turn. The turn is cancelled only when the process shuts down. The
 stream tells the client what happens, in these events: ``accepted`` (core has
 the turn and it will finish), ``status`` (``queued`` while another turn of the
-conversation runs, then ``running``), ``delta``, ``done``, and ``error``.
+conversation runs, then ``running``), ``attachment`` (one file of the message
+is described, filed, and ready to serve), ``delta``, ``done``, and ``error``.
+
+An ``attachment`` event carries ``message_id`` (the transcript row of the
+message), ``attachment_id`` (the place of the file in that row, counted from
+``0``), and the ``path``, ``name``, ``mime``, and ``size`` of the file. A
+client that holds a placeholder for the file shows the picture when it
+arrives. Until then the file is in the pipeline: ``pending`` names it with no
+path, because the describer renames it and may move it into the wiki.
 
 Nothing on the client's side of the queue can fail the turn: ``put`` swallows
 what it cannot deliver, and the engine does the same with the hooks it is
@@ -934,10 +942,18 @@ class TurnService:
         async def on_state(state: str) -> None:
             put("status", {"state": state})
 
+        async def on_attachment(file: dict[str, Any]) -> None:
+            put("attachment", file)
+
         async def run() -> None:
             try:
                 result = await self._run(
-                    resolution, event, on_delta=on_delta, turn_id=turn_id, on_state=on_state
+                    resolution,
+                    event,
+                    on_delta=on_delta,
+                    turn_id=turn_id,
+                    on_state=on_state,
+                    on_attachment=on_attachment,
                 )
                 put(
                     "done",

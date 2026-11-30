@@ -72,10 +72,56 @@ describe("one event of the chat socket", () => {
     expect(parseLive(frame({ type: "ping", row: null }))?.row).toBeNull();
   });
 
+  it("carries the file of a message that is ready to serve", () => {
+    const ready = parseLive(
+      frame({
+        type: "attachment",
+        row: null,
+        file: {
+          messageId: 12,
+          attachmentId: 0,
+          name: "IMG_1.jpg",
+          mime: "image/jpeg",
+          size: 2048,
+          url: "/api/v1/files/wiki/attachments/2026/11/a-b1c2.jpg",
+        },
+      }),
+    );
+    expect(ready).toMatchObject({
+      type: "attachment",
+      row: null,
+      file: {
+        messageId: 12,
+        attachmentId: 0,
+        name: "IMG_1.jpg",
+        mime: "image/jpeg",
+        size: 2048,
+        url: "/api/v1/files/wiki/attachments/2026/11/a-b1c2.jpg",
+      },
+    });
+  });
+
+  it("is ignored when it names no file the viewer can serve", () => {
+    // No file at all, no place in the message, and an address of another host.
+    expect(parseLive(frame({ type: "attachment", row: null }))).toBeNull();
+    expect(
+      parseLive(frame({ type: "attachment", row: null, file: { messageId: 12, url: "/f.jpg" } })),
+    ).toBeNull();
+    expect(
+      parseLive(
+        frame({
+          type: "attachment",
+          row: null,
+          file: { messageId: 12, attachmentId: 0, url: "https://example.test/f.jpg" },
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("is ignored when the screen does not know it", () => {
     // Not JSON, another version of the shape, and a type of a later release.
     expect(parseLive("ping")).toBeNull();
     expect(parseLive(frame({ v: EVENT_VERSION + 1 }))).toBeNull();
-    expect(parseLive(frame({ type: "attachment" }))).toBeNull();
+    expect(parseLive(frame({ type: "reaction" }))).toBeNull();
   });
 });

@@ -162,10 +162,20 @@ export function MessageList({
   // at the top does not change it.
   const last = messages[messages.length - 1];
   const signature = `${last?.id ?? ""}:${last?.text.length ?? 0}:${last?.state ?? ""}:${pending?.turnId ?? ""}:${held.length}`;
-  // The message of a queued turn is not in the transcript yet.
+  // The message of a queued turn is not in the transcript yet. Its files are
+  // still in the pipeline, so each one shows as a placeholder (Message.tsx).
   const ghost: ChatMessage | null =
-    pending && pending.text && !messages.some((m) => m.turnId === pending.turnId)
-      ? { id: `pending-${pending.turnId}`, role: "person", text: pending.text, ts: pending.since, state: "ok" }
+    pending &&
+    (pending.text || pending.attachments?.length) &&
+    !messages.some((m) => m.turnId === pending.turnId)
+      ? {
+          id: `pending-${pending.turnId}`,
+          role: "person",
+          text: pending.text,
+          ts: pending.since,
+          state: "ok",
+          ...(pending.attachments?.length ? { attachments: pending.attachments } : {}),
+        }
       : null;
 
   const loadEarlier = () => {

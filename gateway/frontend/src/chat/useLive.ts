@@ -3,7 +3,10 @@
 // The hook opens the socket of the thread (api/stream.ts) and hands each event
 // of it to `onEvent`, which puts the row on screen (store.ts `applyLive`). The
 // rows of a turn this screen sent are already on it (useTurn.ts), so an event
-// that names this screen is dropped here.
+// that names this screen is dropped here. An `attachment` event is not a row
+// and is never dropped: it says that one file of a message can be served, and
+// every screen of the thread, the one that sent the turn too, swaps the
+// placeholder of that file for the picture (store.ts `applyReady`).
 //
 // A socket that drops is opened again, after BACKOFF_MS[tries]: the browser
 // may have been asleep, or the network away. Every reconnect calls `onMissed`,
@@ -85,9 +88,18 @@ export function useLive(person: string, { workspace, onEvent, onMissed }: Option
       next.onmessage = (frame: MessageEvent) => {
         if (stopped || typeof frame.data !== "string") return;
         const event = parseLive(frame.data);
+        if (!event) return;
+        // A file that is ready to serve goes to every screen of the thread,
+        // this one too: the screen that sent the turn holds a placeholder for
+        // that file as well, once the row of the transcript replaced its own
+        // message.
+        if (event.type === "attachment") {
+          onEventRef.current(event);
+          return;
+        }
         // `open` and `ping` carry no row, and the rows of this screen's own
         // turn are on it already.
-        if (!event || event.row === null) return;
+        if (event.row === null) return;
         if (event.client !== "" && event.client === clientId()) return;
         onEventRef.current(event);
       };

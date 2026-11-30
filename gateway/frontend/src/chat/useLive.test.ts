@@ -64,6 +64,21 @@ describe("the chat socket of a screen", () => {
     expect(onEvent).toHaveBeenCalledTimes(1);
   });
 
+  it("hands on a file that is ready, to the screen that sent the turn too", async () => {
+    const { onEvent } = mount();
+    await act(async () => last().open());
+    const file = {
+      messageId: 12,
+      attachmentId: 0,
+      name: "IMG_1.jpg",
+      mime: "image/jpeg",
+      url: "/api/v1/files/wiki/attachments/2026/11/a-b1c2.jpg",
+    };
+    act(() => last().send(event({ type: "attachment", client: clientId(), row: null, file })));
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent.mock.calls[0]?.[0]).toMatchObject({ type: "attachment", file });
+  });
+
   it("opens the socket again, and loads the rows it missed", async () => {
     const { hook, onMissed } = mount();
     await act(async () => last().open());
