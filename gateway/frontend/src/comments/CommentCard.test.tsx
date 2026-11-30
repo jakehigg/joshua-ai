@@ -15,14 +15,19 @@ const COMMENT: DocComment = {
   body: "Ask the baker first.",
   author: "alex",
   created_at: "2026-11-09T12:00:00+00:00",
+  edited_at: null,
   resolved_at: null,
   resolution: null,
 };
 
 /** What the page gives a card beside the comment itself. */
 interface CardProps {
+  canEdit?: boolean;
   canDelete?: boolean;
   quote?: boolean;
+  busy?: boolean;
+  error?: string;
+  onEdit?: (id: string, body: string) => Promise<boolean>;
   onDelete?: (id: string) => void;
 }
 
@@ -84,17 +89,23 @@ describe("a comment card", () => {
     expect(document.querySelector(".a-was code")?.textContent).toEqual("- Order the food");
   });
 
-  it("gives the resolution of Joshua on a resolved comment, and no Delete", () => {
+  it("gives the resolution of Joshua on a resolved comment, with Delete and no Edit", () => {
     card(
       { resolved_at: "2026-11-09T14:00:00+00:00", resolution: "The baker is booked." },
-      { canDelete: true, onDelete: () => undefined },
+      {
+        canEdit: true,
+        canDelete: true,
+        onEdit: () => Promise.resolve(true),
+        onDelete: () => undefined,
+      },
     );
 
     expect(document.querySelector(".a-comment.resolved")).not.toBeNull();
     expect(screen.getByText("Joshua")).toBeDefined();
     expect(screen.getByText("The baker is booked.")).toBeDefined();
     expect(screen.getByText("Line 5:")).toBeDefined();
-    expect(screen.queryByText("Delete")).toBeNull();
+    expect(screen.getByText("Delete")).toBeDefined();
+    expect(screen.queryByText("Edit")).toBeNull();
   });
 
   it("gives Delete on an open comment, and sends its id", () => {
@@ -118,6 +129,72 @@ describe("a comment card", () => {
     card({}, { canDelete: false, onDelete: () => undefined });
 
     expect(screen.queryByText("Delete")).toBeNull();
+  });
+
+  it("says that the author wrote the body again", () => {
+    card({ edited_at: "2026-11-09T14:00:00+00:00" });
+
+    expect(screen.getByText("edited")).toBeDefined();
+    expect(document.querySelectorAll("time")).toHaveLength(2);
+  });
+
+  it("opens the edit form with the body, and sends the new one", async () => {
+    const written: [string, string][] = [];
+
+    card(
+      {},
+      {
+        canEdit: true,
+        onEdit: (id: string, body: string) => {
+          written.push([id, body]);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    fireEvent.click(screen.getByText("Edit"));
+    const box = document.querySelector("textarea") as HTMLTextAreaElement;
+    expect(box.value).toEqual("Ask the baker first.");
+    fireEvent.change(box, { target: { value: "Ask the baker today." } });
+    fireEvent.submit(document.querySelector(".a-comment-form") as HTMLFormElement);
+    await screen.findByText("Edit");
+
+    expect(written).toEqual([["3", "Ask the baker today."]]);
+    expect(document.querySelector("textarea")).toBeNull();
+  });
+
+  it("keeps the form open with the error when the viewer refused the edit", async () => {
+    card(
+      {},
+      {
+        canEdit: true,
+        error: "the comment was not changed",
+        onEdit: () => Promise.resolve(false),
+      },
+    );
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.submit(document.querySelector(".a-comment-form") as HTMLFormElement);
+    await screen.findByText("the comment was not changed");
+
+    expect(document.querySelector("textarea")).not.toBeNull();
+  });
+
+  it("gives back the body of the comment on Cancel", () => {
+    card({}, { canEdit: true, onEdit: () => Promise.resolve(true) });
+    fireEvent.click(screen.getByText("Edit"));
+    const box = document.querySelector("textarea") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Something else." } });
+    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByText("Edit"));
+
+    expect((document.querySelector("textarea") as HTMLTextAreaElement).value).toEqual(
+      "Ask the baker first.",
+    );
+  });
+
+  it("gives no Edit on a comment of somebody else", () => {
+    card({}, { canEdit: false, onEdit: () => Promise.resolve(true) });
+
+    expect(screen.queryByText("Edit")).toBeNull();
   });
 
   it("gives no time when there is none", () => {

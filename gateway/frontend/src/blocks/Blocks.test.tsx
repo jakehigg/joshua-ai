@@ -36,6 +36,7 @@ const COMMENT: DocComment = {
   body: "Say how much food.",
   author: "alex",
   created_at: null,
+  edited_at: null,
   resolved_at: null,
   resolution: null,
 };
@@ -57,6 +58,7 @@ function gutter(fields: Partial<Gutter> = {}): Gutter {
     error: "",
     busy: false,
     add: () => Promise.resolve(),
+    edit: () => Promise.resolve(true),
     remove: () => Promise.resolve(),
     ...fields,
   };

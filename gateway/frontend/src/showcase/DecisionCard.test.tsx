@@ -30,6 +30,7 @@ const ANSWER: DocComment = {
   body: "Yes, buy it.",
   author: "alex",
   created_at: "2026-11-09T12:00:00+00:00",
+  edited_at: null,
   resolved_at: null,
   resolution: null,
 };
@@ -58,6 +59,7 @@ function gutter(fields: Partial<Gutter> = {}): Gutter {
     error: "",
     busy: false,
     add: () => Promise.resolve(),
+    edit: () => Promise.resolve(true),
     remove: () => Promise.resolve(),
     ...fields,
   };
