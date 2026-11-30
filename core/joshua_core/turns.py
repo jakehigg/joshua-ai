@@ -1087,9 +1087,12 @@ class TurnService:
         """Await every in-flight background turn. Called on shutdown.
 
         A turn that ends sends what its conversation folded as one more turn,
-        so this waits until no task is left.
+        and starts the age limit of the hold of its thread, so this waits
+        until no task is left. A task that has finished needs no await: it
+        leaves its set on the next turn of the event loop, and waiting on it
+        again would never yield.
         """
-        while tasks := [*self._background, *self._streamed]:
+        while tasks := [t for t in (*self._background, *self._streamed) if not t.done()]:
             await asyncio.gather(*tasks, return_exceptions=True)
         if self._events is not None:
             await self._events.drain()

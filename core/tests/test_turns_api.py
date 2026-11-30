@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -22,7 +23,6 @@ from joshua_core.engine.types import TurnResult
 from joshua_core.main import build_app
 from joshua_core.store.models import Channel, Conversation, Person
 from joshua_core.turns import (
-    HOLD_DROPPED,
     HOLD_MAX,
     TURN_FAILED,
     DraftStore,
@@ -30,6 +30,7 @@ from joshua_core.turns import (
     RepoMessageClaims,
     TicketStore,
     TurnService,
+    dropped_notice,
     message_key,
 )
 from joshua_shared import config as config_module
@@ -76,6 +77,89 @@ class TurnsFakeRepo:
         self.sdk_sessions: dict[str, str] = {}
         self.touched: list[str] = []
         self._next = 0
+        # The hold, as the ``held_message`` table keeps it: one row per
+        # waiting or dropped message.
+        self.held: list[dict[str, Any]] = []
+
+    def age_held(self, *, hold_id: str | None = None, **delta: float) -> None:
+        """Let the hold age: every message waiting now, or the one named,
+        looks this much older, so a test never waits for an age limit."""
+        for row in self.held:
+            if row["state"] != "waiting" or (hold_id is not None and row["id"] != hold_id):
+                continue
+            row["held_at"] -= timedelta(**delta)
+            row["waiting_since"] -= timedelta(**delta)
+
+    def _thread_held(self, channel: str, person_id: str, state: str) -> list[dict[str, Any]]:
+        rows = [
+            row
+            for row in self.held
+            if row["channel"] == channel and row["person_id"] == person_id and row["state"] == state
+        ]
+        return sorted(rows, key=lambda row: (row["held_at"], row["id"]))
+
+    async def hold_message(
+        self,
+        *,
+        hold_id: str,
+        channel: str,
+        person_id: str,
+        text: str,
+        attachments: list[dict[str, Any]] | None = None,
+        max_held: int,
+    ) -> dict[str, Any] | None:
+        if len(self._thread_held(channel, person_id, "waiting")) >= max_held:
+            return None
+        now = datetime.now(UTC)
+        row = {
+            "id": hold_id,
+            "channel": channel,
+            "person_id": person_id,
+            "text": text,
+            "attachments": list(attachments or []),
+            "state": "waiting",
+            "held_at": now,
+            "waiting_since": now,
+        }
+        self.held.append(row)
+        return dict(row)
+
+    async def held_messages(self, channel: str, person_id: str) -> list[dict[str, Any]]:
+        return [dict(row) for row in self._thread_held(channel, person_id, "waiting")]
+
+    async def delete_held_message(self, channel: str, person_id: str, hold_id: str) -> bool:
+        for row in self._thread_held(channel, person_id, "waiting"):
+            if row["id"] == hold_id:
+                self.held.remove(row)
+                return True
+        return False
+
+    async def take_held_messages(self, channel: str, person_id: str) -> list[dict[str, Any]]:
+        rows = self._thread_held(channel, person_id, "waiting")
+        for row in rows:
+            self.held.remove(row)
+        return [dict(row) for row in rows]
+
+    async def drop_aged_held_messages(self, channel: str, person_id: str, max_age_s: float) -> int:
+        cutoff = datetime.now(UTC) - timedelta(seconds=max_age_s)
+        waiting = self._thread_held(channel, person_id, "waiting")
+        old = [row for row in waiting if row["waiting_since"] < cutoff]
+        for row in old:
+            row["state"] = "dropped"
+        return len(old)
+
+    async def take_dropped_held_messages(
+        self, channel: str, person_id: str
+    ) -> list[dict[str, Any]]:
+        rows = self._thread_held(channel, person_id, "dropped")
+        for row in rows:
+            self.held.remove(row)
+        return [dict(row) for row in rows]
+
+    async def wake_held_messages(self, channel: str, person_id: str) -> None:
+        now = datetime.now(UTC)
+        for row in self._thread_held(channel, person_id, "waiting"):
+            row["waiting_since"] = now
 
     async def get_person(self, person_id: str) -> Person | None:
         return self.people.get(person_id)
@@ -602,9 +686,11 @@ async def test_a_folded_message_that_waited_too_long_is_dropped(tmp_path) -> Non
         manager.gate.set()
         await turns.drain()
 
-    # The message never runs hours later: it is dropped, and the person is told.
+    # The message never runs hours later: it is dropped, and the channel gets
+    # its words back, so the person sends them again.
     assert manager.texts == ["hello there"]
-    assert [r["text"] for r in received] == ["reply 1", HOLD_DROPPED]
+    assert [r["text"] for r in received] == ["reply 1", dropped_notice(["and one more"])]
+    assert "and one more" in received[1]["text"]
 
 
 # --- the hold ---------------------------------------------------------------
@@ -743,38 +829,126 @@ async def test_a_full_hold_refuses_the_next_message(tmp_path) -> None:
     assert full.json() == {"reason": "hold_full"}
 
 
-def test_a_held_message_past_the_age_limit_is_dropped() -> None:
-    now = [1_000.0]
-    holds = HoldStore(max_age_s=60.0, clock=lambda: now[0])
-    holds.add("thread", "sent last night")
-    now[0] += 3_600.0
-    holds.add("thread", "sent now")
+async def test_a_held_message_past_the_age_limit_is_dropped_with_its_text() -> None:
+    repo = TurnsFakeRepo()
+    holds = HoldStore(repo, max_age_s=60.0)
+    await holds.add("cli:alex", "alex", "sent last night")
+    repo.age_held(hours=1)
+    await holds.add("cli:alex", "alex", "sent now")
 
-    assert [m.text for m in holds.list("thread")] == ["sent now"]
-    assert [m.text for m in holds.dropped("thread")] == ["sent last night"]
+    assert [m.text for m in await holds.list("cli:alex", "alex")] == ["sent now"]
+    # The dropped message comes back with its words, so the person keeps them.
+    assert [m.text for m in await holds.dropped("cli:alex", "alex")] == ["sent last night"]
     # The person is told once; the next read has nothing to say.
-    assert holds.dropped("thread") == []
-    assert [m.text for m in holds.take("thread")] == ["sent now"]
+    assert await holds.dropped("cli:alex", "alex") == []
+    assert [m.text for m in await holds.take("cli:alex", "alex")] == ["sent now"]
 
 
-async def test_the_hold_routes_report_what_the_age_limit_dropped(tmp_path) -> None:
+async def test_a_held_message_waits_while_the_turn_of_its_thread_runs(tmp_path) -> None:
+    repo = TurnsFakeRepo()
+    manager = BlockingManager()
     settings = make_settings()
-    settings.core.hold_max_age_s = 0.01
-    turns = build_turns(TurnsFakeRepo(), settings, [], tmp_path)
+    settings.core.hold_max_age_s = 900
+    turns = build_turns(repo, settings, [], tmp_path, manager=manager)
+    thread = thread_body(channel="telegram:998877")
+
+    async with core_client(turns) as client:
+        await client.post("/v1/turns", json=dm_event(), headers=bearer(CHANNELS_TOKEN))
+        await manager.started.wait()
+        await client.post(
+            "/v1/holds", json={**thread, "text": "one more thing"}, headers=bearer(CHANNELS_TOKEN)
+        )
+        # The turn runs for an hour, four times the old limit.
+        repo.age_held(hours=1)
+        waiting = await client.get(
+            "/v1/holds",
+            params={"channel": "telegram:998877", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+        manager.gate.set()
+        await turns.drain()
+        taken = await client.post("/v1/holds/take", json=thread, headers=bearer(CHANNELS_TOKEN))
+
+    # The message waited for its turn, however long that turn took, and the
+    # next turn sends it.
+    assert [m["text"] for m in waiting.json()["held"]] == ["one more thing"]
+    assert waiting.json()["dropped"] == []
+    assert taken.json()["text"] == "one more thing"
+    assert taken.json()["dropped"] == []
+
+
+async def test_a_restart_of_core_keeps_a_held_message(tmp_path) -> None:
+    repo = TurnsFakeRepo()
+    turns = build_turns(repo, make_settings(), [], tmp_path)
 
     async with core_client(turns) as client:
         await client.post(
-            "/v1/holds", json=thread_body(text="all night"), headers=bearer(CHANNELS_TOKEN)
+            "/v1/holds",
+            json=thread_body(text="the important thing"),
+            headers=bearer(CHANNELS_TOKEN),
         )
-        await asyncio.sleep(0.05)
+
+    # Core restarts: another service over the same database.
+    again = build_turns(repo, make_settings(), [], tmp_path)
+    async with core_client(again) as client:
+        listed = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
         taken = await client.post(
             "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
         )
 
-    # The message waited too long: it is not in the text of the next turn, and
-    # the answer says that it was dropped.
+    # The viewer finds the message again, and the next turn sends it.
+    assert [m["text"] for m in listed.json()["held"]] == ["the important thing"]
+    assert taken.json()["text"] == "the important thing"
+
+
+async def test_every_hold_route_gives_a_dropped_message_back_with_its_text(tmp_path) -> None:
+    repo = TurnsFakeRepo()
+    settings = make_settings()
+    settings.core.hold_max_age_s = 60
+    turns = build_turns(repo, settings, [], tmp_path)
+    params = {"channel": "cli:alex", "person": "alex"}
+
+    async with core_client(turns) as client:
+
+        async def hold(text: str) -> str:
+            """Hold one message and answer its id."""
+            answer = await client.post(
+                "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
+            )
+            return str(answer.json()["message"]["id"])
+
+        async def aged(text: str) -> None:
+            """Hold one message and let its age limit run out."""
+            await hold(text)
+            repo.age_held(minutes=5)
+
+        await aged("the get one")
+        listed = await client.get("/v1/holds", params=params, headers=bearer(CHANNELS_TOKEN))
+        await aged("the post one")
+        added = await client.post(
+            "/v1/holds", json=thread_body(text="a new one"), headers=bearer(CHANNELS_TOKEN)
+        )
+        fresh = added.json()["message"]["id"]
+        repo.age_held(hold_id=await hold("the delete one"), minutes=5)
+        removed = await client.delete(
+            f"/v1/holds/{fresh}", params=params, headers=bearer(CHANNELS_TOKEN)
+        )
+        await aged("the take one")
+        taken = await client.post(
+            "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
+        )
+
+    # Every route gives the words of the dropped message back, never a count.
+    assert [m["text"] for m in listed.json()["dropped"]] == ["the get one"]
+    assert [m["text"] for m in added.json()["dropped"]] == ["the post one"]
+    assert [m["text"] for m in removed.json()["dropped"]] == ["the delete one"]
+    assert removed.json()["held"] == []
+    assert [m["text"] for m in taken.json()["dropped"]] == ["the take one"]
     assert taken.json()["text"] == ""
-    assert [m["text"] for m in taken.json()["dropped"]] == ["all night"]
 
 
 class AttachmentManager:
