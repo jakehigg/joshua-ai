@@ -14,6 +14,7 @@ const SESSION: Session = {
   sections: [{ key: "assignments", label: "Assignments", path: "/assignments" }],
   chat_url: "/chat/alex",
   timezone: "UTC",
+  max_file_bytes: 26214400,
 };
 
 const DEFINITION_LINES = ["title: Clean up the docs", "goal: |", "  Read every page."];

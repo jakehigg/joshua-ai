@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Composer, COUNTER_FROM, MAX_CHARS, MAX_FILE_BYTES, MAX_ROWS } from "./Composer";
+import { Composer, COUNTER_FROM, MAX_CHARS, MAX_ROWS } from "./Composer";
+
+// The upload limit the session named, which the composer holds and names in
+// its refusal. The server sends it from `channels.limits.max_attachment_bytes`.
+const LIMIT = 2 * 1024 * 1024;
 
 // `keys(true)` is a device with a keyboard of its own, `keys(false)` a touch
 // screen alone. `primary` is the pointer of the device: a tablet in a keyboard
@@ -17,7 +21,7 @@ function keys(present: boolean, primary = present) {
 
 function setup() {
   const onSend = vi.fn().mockReturnValue(true);
-  render(<Composer onSend={onSend} />);
+  render(<Composer onSend={onSend} maxFileBytes={LIMIT} />);
   const box = screen.getByLabelText("Message to Joshua") as HTMLTextAreaElement;
   const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
   return { onSend, box, send };
@@ -190,7 +194,7 @@ describe("Composer attachment", () => {
   it("refuses a file over the limit and says so, with nothing attached", () => {
     const { onSend, box, send } = setup();
     const big = new File(["x"], "huge.png", { type: "image/png" });
-    Object.defineProperty(big, "size", { value: MAX_FILE_BYTES + 1 });
+    Object.defineProperty(big, "size", { value: LIMIT + 1 });
     pick(big);
     expect(screen.getByRole("alert").textContent).toContain("huge.png is too large");
     expect(screen.queryByText("huge.png")).toBeNull();
@@ -198,6 +202,24 @@ describe("Composer attachment", () => {
     fireEvent.change(box, { target: { value: "hello" } });
     fireEvent.keyDown(box, { key: "Enter" });
     expect(onSend).toHaveBeenCalledWith("hello", null);
+  });
+
+  it("names the limit it was given, and holds no limit of its own", () => {
+    render(<Composer onSend={vi.fn()} maxFileBytes={9 * 1024 * 1024} />);
+    const big = new File(["x"], "huge.png", { type: "image/png" });
+    Object.defineProperty(big, "size", { value: 9 * 1024 * 1024 + 1 });
+    pick(big);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "huge.png is too large; the limit is 9.0 MB",
+    );
+  });
+
+  it("attaches a file of any size when the page has no limit, so the route refuses it", () => {
+    render(<Composer onSend={vi.fn()} maxFileBytes={0} />);
+    const big = new File(["x"], "huge.png", { type: "image/png" });
+    Object.defineProperty(big, "size", { value: 99 * 1024 * 1024 });
+    pick(big);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the paperclip live, so a message that waits for a turn carries a file", () => {
@@ -259,7 +281,7 @@ describe("the file preview", () => {
 
   it("shows a photo as a thumbnail with the remove button on its corner", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:p", revokeObjectURL: vi.fn() }));
-    render(<Composer onSend={vi.fn()} />);
+    render(<Composer onSend={vi.fn()} maxFileBytes={LIMIT} />);
     pick(new File(["x"], "photo.png", { type: "image/png" }));
     const thumb = document.querySelector(".preview-thumb") as HTMLElement;
     expect(thumb.querySelector("img")?.getAttribute("src")).toBe("blob:p");
@@ -269,7 +291,7 @@ describe("the file preview", () => {
   });
 
   it("shows a PDF as a chip with the same button", () => {
-    render(<Composer onSend={vi.fn()} />);
+    render(<Composer onSend={vi.fn()} maxFileBytes={LIMIT} />);
     pick(new File(["%PDF"], "bill.pdf", { type: "application/pdf" }));
     expect(screen.getByText("bill.pdf")).toBeTruthy();
     expect(document.querySelector(".preview-thumb")).toBeNull();
@@ -278,7 +300,7 @@ describe("the file preview", () => {
   });
 
   it("names the size of a file that is not a photo, and renders no image for it", () => {
-    render(<Composer onSend={vi.fn()} />);
+    render(<Composer onSend={vi.fn()} maxFileBytes={LIMIT} />);
     pick(new File([new Uint8Array(2048)], "bill.pdf", { type: "application/pdf" }));
     expect(document.querySelector(".file-chip")?.textContent).toContain("2 KB");
     expect(document.querySelector("img")).toBeNull();
@@ -297,7 +319,7 @@ describe("the file preview", () => {
         }
       },
     );
-    render(<Composer onSend={vi.fn()} />);
+    render(<Composer onSend={vi.fn()} maxFileBytes={LIMIT} />);
     pick(new File(["pixels"], "photo.png", { type: "image/png" }));
     expect(document.querySelector(".preview-thumb img")?.getAttribute("src")).toBe("blob:p");
     expect(create).toHaveBeenCalledTimes(1);
@@ -350,7 +372,7 @@ describe("Composer paste", () => {
   it("refuses a pasted file over the limit and attaches nothing", () => {
     const { box } = setup();
     const big = new File(["x"], "", { type: "image/png" });
-    Object.defineProperty(big, "size", { value: MAX_FILE_BYTES + 1 });
+    Object.defineProperty(big, "size", { value: LIMIT + 1 });
     paste(box, clipboard(big));
     expect(screen.getByRole("alert").textContent).toMatch(/^pasted-\d{8}-\d{6}\.png is too large/);
     expect(document.querySelector(".preview-thumb")).toBeNull();
@@ -380,12 +402,14 @@ describe("Composer paste", () => {
     const onSend = vi.fn().mockReturnValue(true);
     const onDraft = vi.fn();
     const { rerender } = render(
-      <Composer onSend={onSend} draft={null} onDraft={onDraft} />,
+      <Composer onSend={onSend} maxFileBytes={LIMIT} draft={null} onDraft={onDraft} />,
     );
     const box = screen.getByLabelText("Message to Joshua") as HTMLTextAreaElement;
     expect(box.value).toBe("");
 
-    rerender(<Composer onSend={onSend} draft="half a message" onDraft={onDraft} />);
+    rerender(
+      <Composer onSend={onSend} maxFileBytes={LIMIT} draft="half a message" onDraft={onDraft} />,
+    );
     expect(box.value).toBe("half a message");
     expect(box.selectionStart).toBe("half a message".length);
     expect(document.activeElement).toBe(box);
@@ -393,7 +417,9 @@ describe("Composer paste", () => {
     // The box is the person's now: a second draft of the server never
     // overwrites what they are typing.
     fireEvent.change(box, { target: { value: "half a message, and more" } });
-    rerender(<Composer onSend={onSend} draft="something else" onDraft={onDraft} />);
+    rerender(
+      <Composer onSend={onSend} maxFileBytes={LIMIT} draft="something else" onDraft={onDraft} />,
+    );
     expect(box.value).toBe("half a message, and more");
     expect(onDraft).toHaveBeenLastCalledWith("half a message, and more");
   });
@@ -401,7 +427,7 @@ describe("Composer paste", () => {
   it("clears the draft on a send", () => {
     const onSend = vi.fn().mockReturnValue(true);
     const onDraft = vi.fn();
-    render(<Composer onSend={onSend} draft="" onDraft={onDraft} />);
+    render(<Composer onSend={onSend} maxFileBytes={LIMIT} draft="" onDraft={onDraft} />);
     const box = screen.getByLabelText("Message to Joshua") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "hello" } });
     fireEvent.keyDown(box, { key: "Enter" });

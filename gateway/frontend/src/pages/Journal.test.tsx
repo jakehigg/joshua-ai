@@ -12,6 +12,7 @@ const SESSION: Session = {
   sections: [{ key: "journal", label: "Journal", path: "/journal" }],
   chat_url: "/chat/alex",
   timezone: "America/New_York",
+  max_file_bytes: 26214400,
 };
 
 const DAY_PAGE: JournalEntry = {

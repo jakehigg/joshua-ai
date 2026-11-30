@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SessionContext, type Session } from "../shell/Shell";
 import { ChatPage } from "./ChatPage";
 import * as draft from "./draft";
 import { repliesWith, stubXhr } from "./fakeXhr";
@@ -102,14 +103,30 @@ function backend(
   return { fetch, historyCalls, hold, turnBodies, release: () => release() };
 }
 
-function open(person = "alex") {
+function open(person = "alex", session: Session | null = null) {
   return render(
-    <MemoryRouter initialEntries={[`/chat/${person}`]} future={ROUTER_FUTURE}>
-      <Routes>
-        <Route path="/chat/:person" element={<ChatPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <SessionContext.Provider value={session}>
+      <MemoryRouter initialEntries={[`/chat/${person}`]} future={ROUTER_FUTURE}>
+        <Routes>
+          <Route path="/chat/:person" element={<ChatPage />} />
+        </Routes>
+      </MemoryRouter>
+    </SessionContext.Provider>,
   );
+}
+
+// The session the app read, as the shell holds it for the screens under it.
+// `max_file_bytes` is the upload limit of the instance, which the gateway
+// sends from `channels.limits.max_attachment_bytes`.
+function session(maxFileBytes: number): Session {
+  return {
+    person: { id: "alex", name: "Alex", role: "member" },
+    anonymous: false,
+    sections: [],
+    chat_url: "/chat/alex",
+    timezone: "America/New_York",
+    max_file_bytes: maxFileBytes,
+  };
 }
 
 function frame() {
@@ -449,6 +466,29 @@ describe("ChatPage person id", () => {
     open("Not-Valid");
     expect(screen.getByText(/not a valid person id/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Choose another" }).getAttribute("href")).toBe("/chat");
+  });
+});
+
+describe("ChatPage upload limit", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("refuses a file over the limit of the session, and names that limit", async () => {
+    const { fetch } = backend(() => json({ messages: [], nextBefore: null }));
+    open("alex", session(2 * 1024 * 1024));
+    const input = (await screen.findByLabelText(
+      "Attach a photo, a PDF, or a text file",
+    )) as HTMLInputElement;
+    const big = new File(["x"], "huge.png", { type: "image/png" });
+    Object.defineProperty(big, "size", { value: 3 * 1024 * 1024 });
+    Object.defineProperty(input, "files", { value: [big], configurable: true });
+    fireEvent.change(input);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "huge.png is too large; the limit is 2.0 MB",
+    );
+    // Nothing was attached, so no turn went out with it.
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/turns"))).toEqual([]);
   });
 });
 

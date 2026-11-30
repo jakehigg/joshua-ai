@@ -11,6 +11,7 @@ const SESSION: Session = {
   sections: [{ key: "wiki", label: "Wiki", path: "/wiki/" }],
   chat_url: "/chat/alex",
   timezone: "America/New_York",
+  max_file_bytes: 26214400,
 };
 
 const NEW: NewData = {

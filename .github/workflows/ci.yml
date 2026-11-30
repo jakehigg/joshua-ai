@@ -172,6 +172,10 @@ jobs:
       # Only the gateway reaches the code execution pod, and the pod reaches nothing.
       - name: The code execution policy allows no egress
         run: uv run --with pyyaml pytest tests/test_code_execution_isolation.py
+      # The viewer ingress passes a chat upload of the configured size, so the
+      # application answers a larger one and not the proxy.
+      - name: The viewer ingress follows the upload limit of the config
+        run: uv run --with pyyaml pytest tests/test_upload_limit.py
       # viewer.developerUrl gives the viewer DEVELOPER_URL with no other chart
       # change. Empty, the default, must leave the variable off the pod.
       - name: The viewer gets DEVELOPER_URL only when viewer.developerUrl is set

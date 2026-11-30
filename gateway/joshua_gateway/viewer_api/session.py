@@ -1,7 +1,10 @@
 """``GET /api/v1/session``: who signed in, and the navigation of that person.
 
 The answer holds the person, the sections of the navigation, the chat
-address of the person, and the timezone of the instance. The table below is
+address of the person, the timezone of the instance, and
+``max_file_bytes``: the largest file the chat takes, from
+``channels.limits.max_attachment_bytes``, so the composer refuses a larger
+one in the page and names the same limit the chat route does. The table below is
 the one source of the sections on the server, and the app holds the same
 table with the icons (``src/shell/sections.ts``), so the member rule and the
 person rule stay in one place.
@@ -55,7 +58,7 @@ from joshua_shared.log import get_logger
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from joshua_gateway import viewer_assignments, viewer_session
+from joshua_gateway import viewer_assignments, viewer_channels, viewer_session
 from joshua_gateway.viewer_api.edit import (
     _field,  # the one reader of a JSON write body, and of the origin of a write
     _fields,
@@ -182,6 +185,7 @@ async def session(request: Request, person: Person) -> JSONResponse:
             "sections": sections(person),
             "chat_url": f"/chat/{person.id}",
             "timezone": config.load().timezone,
+            "max_file_bytes": viewer_channels.upload_limit(),
         },
         headers=viewer._NO_STORE,
     )

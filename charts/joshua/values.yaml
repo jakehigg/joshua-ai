@@ -357,6 +357,13 @@ viewer:
   ingress:
     enabled: false
     className: ""
+    # The chart adds `nginx.ingress.kubernetes.io/proxy-body-size` from
+    # `channels.limits.max_attachment_bytes` of your config, plus a margin for
+    # the text of the message and the multipart headers, so the chat upload of
+    # that size reaches the viewer and the application is what refuses a larger
+    # one with 413. An annotation set here wins. The chart cannot read a config
+    # passed as `existingConfigMap`, so set the size here when such a config
+    # raises the limit.
     annotations: {}
     host: ""
     tls:

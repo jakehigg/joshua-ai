@@ -1,6 +1,6 @@
 """Offline tests for ``GET /api/v1/session``: the person who signed in, the
-sections of their navigation, the chat address and the timezone. Same fixture
-shape as ``test_viewer.py``."""
+sections of their navigation, the chat address, the timezone and the upload
+limit of the chat. Same fixture shape as ``test_viewer.py``."""
 
 from __future__ import annotations
 
@@ -91,6 +91,20 @@ def test_the_chat_section_names_the_person(client) -> None:
     body = client.get("/api/v1/session", auth=ALEX).json()
     assert body["chat_url"] == "/chat/alex"
     assert {"key": "chat", "label": "Chat", "path": "/chat/alex"} in body["sections"]
+
+
+def test_the_session_names_the_upload_limit_of_the_chat(monkeypatch, tmp_path, client) -> None:
+    """The composer refuses a file over the limit in the page, so the session
+    carries ``channels.limits.max_attachment_bytes``, the one key the chat
+    route and the viewer ingress hold too."""
+    assert client.get("/api/v1/session", auth=ALEX).json()["max_file_bytes"] == 26214400
+
+    small = tmp_path / "small.yaml"
+    small.write_text(CONFIG + "channels:\n  limits:\n    max_attachment_bytes: 1024\n")
+    monkeypatch.setenv(config.CONFIG_ENV_VAR, str(small))
+    monkeypatch.setattr(config, "_cache", None)
+    monkeypatch.setattr(config, "_cache_path", None)
+    assert client.get("/api/v1/session", auth=ALEX).json()["max_file_bytes"] == 1024
 
 
 def test_a_guest_has_no_documents_section(client) -> None:

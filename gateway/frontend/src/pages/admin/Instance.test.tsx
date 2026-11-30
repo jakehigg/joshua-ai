@@ -21,6 +21,7 @@ function session(role: string): Session {
     sections: [{ key: "wiki", label: "Wiki", path: "/wiki/" }],
     chat_url: "/chat/mira",
     timezone: "America/New_York",
+    max_file_bytes: 26214400,
   };
 }
 
