@@ -18,6 +18,12 @@ The role comes from the request (``role_ctx``), never from a tool argument.
 ``paths.resolve`` confines every path to the root set of the request. A path violation
 returns a tool error with a plain message; it never echoes the absolute path.
 
+``read_file`` gives back a window of lines: ``files.read_default_lines`` when
+the call names no ``limit``. The header names the lines it gives and how to ask
+for the rest, because the agent has no file tool to read on with. One whole
+long file is most of the context of a session, and a session that was reset
+reads it again.
+
 There is no ``delete_file``. Deletion is a human action through the viewer or a
 shell. ``rename_file`` renames or moves a file inside ``wiki/``, and never
 touches ``wiki/journal/``, ``wiki/people/``, or ``wiki/joshua-docs/``: other
@@ -35,6 +41,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -90,6 +97,11 @@ MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 # ``MAX_BYTES`` of text. A longer PDF is capped and the header says so.
 PDF_MAX_PAGES = 20
 
+# The lines one ``read_file`` gives back when the call names no ``limit``.
+# ``files.read_default_lines`` is the real value; this is what a caller that
+# names none gets, so a direct call in a test reads a whole short file.
+DEFAULT_READ_LINES = 500
+
 # Characters allowed in a stored filename stem (the same rule as channels'
 # ``safe_filename``). Everything else becomes ``_``.
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
@@ -131,7 +143,12 @@ def build_builtin_server(name: str, options: dict[str, Any]) -> Server:
     if name == "files":
         from joshua_shared import config
 
-        return build_files_server(data_root(), timezone=config.load().timezone)
+        cfg = config.load()
+        return build_files_server(
+            data_root(),
+            timezone=cfg.timezone,
+            read_lines=cfg.files.read_default_lines,
+        )
     if name == "documents":
         from joshua_gateway.documents_mcp.server import build_documents_server
 
@@ -187,7 +204,9 @@ TOOLS = [
         name="read_file",
         description=(
             "Read one file by its root-relative path, such as wiki/recipes/pizza.md "
-            "or people/alex/attachments/2026/08/a.jpg. An attachment whose text was "
+            "or people/alex/attachments/2026/08/a.jpg. A long file comes back a window "
+            "of lines at a time: the header names the lines and the length, and offset "
+            "and limit ask for more. An attachment whose text was "
             "already read returns that text, so a receipt or a bill costs nothing to "
             "read again; pass view=image to see the picture itself instead. An "
             "attachment with no text returns an image block or its extracted text. "
@@ -199,6 +218,21 @@ TOOLS = [
             "properties": {
                 "path": {"type": "string"},
                 "view": {"type": "string", "enum": ["auto", "image"], "default": "auto"},
+                "offset": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The first line to read, counting from 1. The default is 1.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": (
+                        "How many lines to read. The default is the configured window; "
+                        "0 is the whole file. Ask for the whole file only when you need "
+                        "it: in a workspace, a whole long file is most of the context of "
+                        "the thread, and a subagent can read it for you instead."
+                    ),
+                },
             },
             "required": ["path"],
         },
@@ -324,15 +358,19 @@ def build_files_server(
     *,
     timezone: str = "UTC",
     role_for: Callable[[str], str | None] | None = None,
+    read_lines: int = DEFAULT_READ_LINES,
 ) -> Server:
     """Build the files ``Server`` for a data volume at ``root_dir``.
 
     ``timezone`` is the configured timezone; the server stamps a journal entry
     name in it. ``role_for`` returns a person's role, and it is the fallback for
-    a request that carries a person but no role header.
+    a request that carries a person but no role header. ``read_lines`` is
+    ``files.read_default_lines``: the lines a ``read_file`` with no ``limit``
+    gives back, and 0 is the whole file.
     """
     tz = ZoneInfo(timezone)
     roles = role_for or _role_from_config
+    handlers = {**_HANDLERS, "read_file": partial(_read_file, default_lines=read_lines)}
 
     def roots_for_request() -> dict[str, Root]:
         """The root set of this request, from its role alone.
@@ -355,7 +393,7 @@ def build_files_server(
     async def on_call_tool(ctx, params):
         args = params.arguments or {}
         try:
-            handler = _HANDLERS.get(params.name)
+            handler = handlers.get(params.name)
             if handler is None:
                 raise FilesError(f"unknown tool: {params.name}")
             return handler(roots_for_request(), args, tz, root_dir)
@@ -401,7 +439,11 @@ def _list_files(
 
 
 def _read_file(
-    roots: dict[str, Root], args: dict[str, Any], tz: ZoneInfo, root_dir: Path
+    roots: dict[str, Root],
+    args: dict[str, Any],
+    tz: ZoneInfo,
+    root_dir: Path,
+    default_lines: int = DEFAULT_READ_LINES,
 ) -> types.CallToolResult:
     path = args.get("path", "")
     want_image = args.get("view") == "image"
@@ -428,16 +470,61 @@ def _read_file(
     if abs_path.suffix.lower() == ".pdf":
         return _read_pdf(abs_path, _rel_path(root, abs_path))
 
+    offset, limit = _window_args(args, default_lines)
     if is_attachment:
         text = _read_utf8(abs_path) if stat.st_size <= MAX_BYTES else None
         if text is None:
             return _json(_metadata(root, abs_path, stat))
-        return _text(_wrap_untrusted(_rel_path(root, abs_path), text))
+        rel = _rel_path(root, abs_path)
+        window, note = _window(text, rel, offset, limit)
+        return _text(f"{note}{_wrap_untrusted(rel, window)}")
 
     text = _read_utf8(abs_path)
     if text is None:
         return _json(_metadata(root, abs_path, stat))
-    return _text(text)
+    window, note = _window(text, _rel_path(root, abs_path), offset, limit)
+    return _text(f"{note}{window}")
+
+
+def _window_args(args: dict[str, Any], default_lines: int) -> tuple[int, int]:
+    """``(offset, limit)`` of one read: the first line, and how many lines.
+
+    ``offset`` is 1 by default and counts from 1. ``limit`` is
+    ``files.read_default_lines`` when the call names none, and 0, from the
+    caller or from the config, is the whole file.
+    """
+    offset = max(1, _as_int(args.get("offset"), 1))
+    asked = args.get("limit")
+    limit = max(0, _as_int(asked, default_lines) if asked is not None else default_lines)
+    return offset, limit
+
+
+def _as_int(value: Any, fallback: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _window(text: str, rel: str, offset: int, limit: int) -> tuple[str, str]:
+    """``limit`` lines of ``text`` from line ``offset``, and the header of the read.
+
+    The header is empty when the whole file comes back. Otherwise it names the
+    lines, the number of lines in the file, and how to ask for the rest, because
+    the agent has no file tool to read on with.
+    """
+    lines = text.splitlines()
+    total = len(lines)
+    first = min(offset, total + 1)
+    last = total if limit <= 0 else min(total, first - 1 + limit)
+    if first == 1 and last == total:
+        return text, ""
+    window = "\n".join(lines[first - 1 : last])
+    header = f"{rel}: lines {first}-{last} of {total}."
+    if last < total:
+        header += f" Ask for the rest with offset {last + 1}, for a longer window with limit, "
+        header += "or for the whole file with limit 0."
+    return window, f"{header}\n"
 
 
 def _stored_text(abs_path: Path) -> str | None:

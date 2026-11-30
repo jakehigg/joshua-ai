@@ -1383,3 +1383,106 @@ async def test_a_guest_cannot_move_a_page(gateway, data_root):
     assert res.is_error is True and "read-only" in res.content[0].text
     assert (data_root / "wiki" / "note.md").exists()
     assert not (data_root / "wiki" / "x").exists()
+
+
+# ── the window of read_file ──────────────────────────────────────────────────
+
+
+LONG_FILE = "".join(f"line {n}\n" for n in range(1, 701))
+
+
+def long_page(data_root) -> None:
+    (data_root / "wiki" / "long.md").write_text(LONG_FILE)
+
+
+async def _read(gateway, data_root, args: dict, *, extra: str = "") -> str:
+    long_page(data_root)
+    app = gateway(files_yaml(), extra=extra)
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            res = await session.call_tool("read_file", {"path": "wiki/long.md", **args})
+    assert res.is_error is False
+    return res.content[0].text
+
+
+async def test_a_long_file_comes_back_a_window_at_a_time(gateway, data_root):
+    text = await _read(gateway, data_root, {})
+
+    assert text.startswith("wiki/long.md: lines 1-500 of 700.")
+    assert "Ask for the rest with offset 501" in text
+    assert text.endswith("line 500")
+
+
+async def test_an_offset_reads_on_from_a_line(gateway, data_root):
+    text = await _read(gateway, data_root, {"offset": 501})
+
+    assert text.startswith("wiki/long.md: lines 501-700 of 700.")
+    # The end of the file: there is no rest to ask for.
+    assert "Ask for the rest" not in text
+    assert text.endswith("line 700") and "line 500" not in text
+
+
+async def test_a_limit_names_the_lines_of_one_read(gateway, data_root):
+    text = await _read(gateway, data_root, {"offset": 2, "limit": 2})
+
+    assert text.startswith("wiki/long.md: lines 2-3 of 700.")
+    assert text.endswith("line 2\nline 3")
+
+
+async def test_a_limit_of_zero_gives_the_whole_file(gateway, data_root):
+    text = await _read(gateway, data_root, {"limit": 0})
+
+    assert text == LONG_FILE
+
+
+async def test_a_file_within_the_window_has_no_header(gateway, data_root):
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        async with gateway_session(app, "/files", "core", {"X-Joshua-Person": "alex"}) as session:
+            res = await session.call_tool("read_file", {"path": "wiki/note.md"})
+
+    assert res.content[0].text == "hello wiki\ntodo item\n"
+
+
+async def test_the_window_is_the_one_of_the_config(gateway, data_root):
+    text = await _read(gateway, data_root, {}, extra="files:\n  read_default_lines: 3\n")
+
+    assert text.startswith("wiki/long.md: lines 1-3 of 700.")
+    assert "line 4" not in text
+
+
+async def test_a_window_of_zero_lines_in_the_config_turns_it_off(gateway, data_root):
+    text = await _read(gateway, data_root, {}, extra="files:\n  read_default_lines: 0\n")
+
+    assert text == LONG_FILE
+
+
+async def test_an_offset_past_the_end_names_the_length(gateway, data_root):
+    text = await _read(gateway, data_root, {"offset": 800})
+
+    assert text.startswith("wiki/long.md: lines 701-700 of 700.")
+
+
+async def test_a_window_argument_that_is_not_a_number_falls_back(gateway, data_root):
+    text = await _read(gateway, data_root, {"offset": "x", "limit": "y"})
+
+    assert text.startswith("wiki/long.md: lines 1-500 of 700.")
+
+
+async def test_the_text_of_an_attachment_is_wrapped_inside_the_window(gateway, data_root):
+    """A long attachment that is text keeps the untrusted wrapper."""
+    path = data_root / "people" / "alex" / "attachments" / "2026" / "08" / "notes.txt"
+    path.write_text(LONG_FILE)
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            res = await session.call_tool(
+                "read_file", {"path": "people/alex/attachments/2026/08/notes.txt"}
+            )
+
+    text = res.content[0].text
+    assert text.startswith("people/alex/attachments/2026/08/notes.txt: lines 1-500 of 700.")
+    assert "<file_text>" in text
+    assert "line 501" not in text

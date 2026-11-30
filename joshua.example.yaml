@@ -271,6 +271,11 @@ wiki:
   git: true   # keep /data/wiki as a git repository Joshua commits; false leaves
               # git to a frontend or a sync tool
 
+files:                          # how much of a file one read_file gives back
+  read_default_lines: 500       # lines of a read with no limit; 0 gives the whole
+                                # file. A longer file comes back a window at a
+                                # time, with a header that says how to ask for more.
+
 mcp:
   files:                          # builtin, always available in the image
     kind: builtin
@@ -396,6 +401,7 @@ usage:
 #   notes_max_chars: 16000         # the size limit of the notes of a workspace
 #   auto_continue_max: 3           # turns in a row core starts when a wrap-up asks to go on
 #   tool_search_max_servers: 3     # servers up to which a workspace runs with tool search off
+#   tool_result_max_chars: 20000   # characters of one MCP tool result that a workspace turn takes
 #   # The public address of the viewer, for the link that send_to_normal_chat adds.
 #   # viewer_url: https://joshua.example.org
 

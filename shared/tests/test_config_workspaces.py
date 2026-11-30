@@ -62,6 +62,18 @@ def test_an_empty_viewer_url_means_none() -> None:
     assert load('workspaces:\n  viewer_url: ""\n').workspaces.viewer_url is None
 
 
+def test_the_size_of_one_tool_result() -> None:
+    def size(section: str = "") -> int:
+        return load(section).workspaces.tool_result_max_chars
+
+    assert size() == 20_000
+    assert size("workspaces:\n  tool_result_max_chars: 4000\n") == 4000
+    # 0 turns the cut off, so a workspace turn takes a whole result.
+    assert size("workspaces:\n  tool_result_max_chars: 0\n") == 0
+    with pytest.raises(ConfigError):
+        load("workspaces:\n  tool_result_max_chars: -1\n")
+
+
 def test_hint_sim_and_tasks_url() -> None:
     ws = load().workspaces
     assert ws.hint_sim == 0.70 and ws.tasks_url is None

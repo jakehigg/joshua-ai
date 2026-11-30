@@ -74,6 +74,21 @@ with the images and the packaged chart, are at
   of the viewer no longer grows with the wiki. The tree carries an `ETag`, so
   a reload asks and gets 304 with no body, and the page of a folder reads that
   folder alone.
+- **A workspace keeps the conclusions of a heavy read, not the sources.** A
+  busy workspace thread used to fill its context with tool results — one page
+  of a repository, the files of a pull request, a job log, a task that came
+  back whole — and started over about every five turns. Three things change
+  that. A subagent of a workspace thread may now hold the servers of that
+  workspace, so "read these files and these logs and tell me why the build
+  fails" runs in a session of its own and comes back in a few hundred words;
+  the servers of the workspace are a ceiling on it and never a grant. The
+  gateway cuts one tool result of a workspace turn to
+  `workspaces.tool_result_max_chars` (20000) characters and says what to do
+  instead. And one `read_file` of the files server gives
+  `files.read_default_lines` (500) lines, with a header that says how to ask
+  for the rest. A thread that sends its reading to a subagent now runs about
+  sixty turns before it starts over. Every other chat is unchanged. See
+  [workspaces.md](workspaces.md) and [subagent.md](subagent.md).
 - **The README and the architecture diagram show the product as it is.** The
   picture names the three containers, the trust boundaries, the database and
   the volume, the optional parts (the viewer, assignments with its git proxy,

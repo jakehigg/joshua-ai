@@ -69,8 +69,11 @@ worker gets one question and none of the conversation, and it holds the web
 tools and nothing else. The `subagent` tool starts a session of the same kind
 for a larger errand: it gets a brief, a few MCP servers through `gateway`, and
 nothing of the conversation, and only its short report comes back
-([subagent.md](subagent.md)). On the Anthropic server, a search runs on Anthropic's
-side as `WebSearch`. On another server, a search goes through the gateway
+([subagent.md](subagent.md)). In a workspace thread, the brief may name the
+servers of that workspace, so a heavy read runs in that session and the thread
+keeps the conclusion and not the sources. On the Anthropic server, a search
+runs on Anthropic's side as `WebSearch`. On another server, a search goes
+through the gateway
 route `POST /v1/search` to the SearXNG instance of `internet.search`, and with
 no `internet.search` the worker has no search. Reading a page runs in `core`, only when
 `internet.fetch.enabled` is on, and only for a page the worker was given.
@@ -105,6 +108,14 @@ of the instance ([code-execution.md](code-execution.md)). `internet` takes one
 question to the internet agent in `core`, for a caller that holds no web tool.
 [mcp-servers.md](mcp-servers.md#the-builtin-servers) has the entries that turn
 each one on.
+
+The gateway bounds what one read brings into a workspace thread. It cuts one
+tool result of a workspace turn to `workspaces.tool_result_max_chars`
+characters, and the note tells the agent to ask the tool again for a smaller
+part or to give the reading to a subagent; a turn of any other chat gets the
+whole result. One `read_file` of `files` gives `files.read_default_lines`
+lines, in a workspace and everywhere else, with a header that says how to ask
+for the rest ([workspaces.md](workspaces.md)).
 
 The viewer runs from the same image, as its own service. It is one React
 single-page app (`gateway/frontend`), built by the node stage of

@@ -200,3 +200,10 @@ def test_a_document_report_names_the_path() -> None:
 def test_the_description_tells_the_agent_what_the_subagent_does_not_see() -> None:
     assert "holds your brief and nothing else" in subagent_tool._DESCRIPTION
     assert "reaches nobody and schedules nothing" in subagent_tool._DESCRIPTION
+
+
+def test_the_description_sends_a_reading_job_of_a_workspace_to_a_subagent() -> None:
+    assert "In a workspace, use it for a reading job" in subagent_tool._DESCRIPTION
+    assert "with the servers of the workspace in tools" in subagent_tool._DESCRIPTION
+    tools = subagent_tool._SCHEMA["properties"]["tools"]["description"]
+    assert "In a workspace you may also name any server of that workspace" in tools
