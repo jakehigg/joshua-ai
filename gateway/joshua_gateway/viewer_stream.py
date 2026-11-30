@@ -21,6 +21,20 @@ id, and this socket never waits for it. ``message`` carries the person's row,
 the transcript, and ``error`` the row that failed. ``open`` and ``ping`` carry
 no row.
 
+``attachment`` carries no row either. It says that one file of a message is
+ready to serve, and it has ``file`` instead:
+
+    {"v": 1, "type": "attachment", "chat": "alex", "workspace": null,
+     "turnId": "t-0a1b2c", "client": "c-7f3",
+     "row": null,
+     "file": {"messageId": 42, "attachmentId": 0, "name": "IMG_1.jpg",
+              "mime": "image/jpeg", "size": 51234,
+              "url": "/api/v1/files/wiki/attachments/2026/11/plant-d7e122.jpg"}}
+
+A screen that shows a placeholder for that file swaps it for the picture. The
+event reaches the screen that wrote the turn too: the placeholder of a sent
+file is on that screen as well, after a reload.
+
 The hub is in this process and holds no history: it forgets an event as soon
 as it has offered it. A client that was away reads what it missed from the
 history route, so no message is lost, and a client whose queue is full loses
@@ -75,9 +89,14 @@ def event(
     turn_id: str = "",
     client: str = "",
     row: dict[str, Any] | None = None,
+    file: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """One event of the chat socket, in the shape of ``docs/contracts.md``."""
-    return {
+    """One event of the chat socket, in the shape of ``docs/contracts.md``.
+
+    ``file`` is on an ``attachment`` event alone, and no other event carries
+    the key.
+    """
+    payload: dict[str, Any] = {
         "v": EVENT_VERSION,
         "type": kind,
         "chat": person,
@@ -86,6 +105,9 @@ def event(
         "client": client,
         "row": row,
     }
+    if file is not None:
+        payload["file"] = file
+    return payload
 
 
 class Subscriber:
@@ -167,6 +189,7 @@ class ThreadFeed:
     The turn route builds one for every turn it runs and hands each frame of
     channels to :meth:`frame`. The person's row goes out with ``accepted``,
     when the turn has an id, and Joshua's row follows it chunk by chunk.
+    :meth:`ready` carries the file of the message, once it is ready to serve.
     """
 
     def __init__(self, person: str, who: str, text: str, workspace: str, client: str = "") -> None:
@@ -190,6 +213,25 @@ class ThreadFeed:
 
     def _send(self, kind: str, row: dict[str, Any] | None) -> None:
         hub().publish(self.key, self._event(kind, row))
+
+    def ready(self, file: dict[str, Any]) -> None:
+        """Publish that one file of this turn's message is ready to serve.
+
+        The turn route maps the frame of channels to the address of the file
+        before it calls this, so the event carries an address of the viewer and
+        never a stored path.
+        """
+        hub().publish(
+            self.key,
+            event(
+                "attachment",
+                person=self._person,
+                workspace=self._workspace,
+                turn_id=self._turn_id,
+                client=self._client,
+                file=file,
+            ),
+        )
 
     def frame(self, name: str, data: Any) -> None:
         """Publish what one frame of the turn says. An unknown frame is ignored."""

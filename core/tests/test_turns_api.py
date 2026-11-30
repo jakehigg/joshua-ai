@@ -8,6 +8,7 @@ the whole path offline — no DB, no SDK, no network.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -121,7 +122,7 @@ class TurnsFakeRepo:
         content: str,
         status: str = "ok",
         meta: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> int:
         self.transcripts.append(
             {
                 "conversation_id": conversation_id,
@@ -131,6 +132,8 @@ class TurnsFakeRepo:
                 "meta": meta or {},
             }
         )
+        # The id of the row, as the store gives it: the rows are numbered from one.
+        return len(self.transcripts)
 
     async def set_sdk_session(
         self,
@@ -446,6 +449,64 @@ async def test_stream_yields_delta_then_done(tmp_path) -> None:
     assert "event: done" in body
     assert body.index("event: delta") < body.index("event: done")
     assert received == []
+
+
+async def test_the_stream_says_when_a_file_of_the_message_is_ready(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A client reads that the file is ready on the stream it already holds, so
+    it swaps the placeholder for the picture with no poll. The frame names the
+    row of the message, the place of the file in it, and the path the file is
+    filed under."""
+
+    async def no_describer(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("no model in this test")
+
+    monkeypatch.setattr("joshua_core.engine.manager.describe_attachment", no_describer)
+    repo = TurnsFakeRepo()
+    turns = build_turns(repo, make_settings(), [], tmp_path)
+    rel = "people/alex/attachments/2026/11/photo.jpg"
+    stored = tmp_path / rel
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"\xff\xd8\xff" + b"0" * 100)
+    event = dm_event(
+        channel="cli:alex",
+        chat={"kind": "dm", "id": "alex"},
+        handle={"type": "cli", "id": "alex"},
+        message_id=None,
+        attachments=[
+            {
+                "path": rel,
+                "mime": "image/jpeg",
+                "name": "photo.jpg",
+                "original_name": "IMG_1.jpg",
+            }
+        ],
+    )
+
+    async with core_client(turns) as client:
+        async with client.stream(
+            "POST", "/v1/turns/stream", json=event, headers=bearer(CHANNELS_TOKEN)
+        ) as resp:
+            assert resp.status_code == 200
+            body = ""
+            async for chunk in resp.aiter_text():
+                body += chunk
+
+    assert "event: attachment" in body
+    frame = next(
+        line for line in body.splitlines() if line.startswith("data: ") and '"message_id"' in line
+    )
+    assert json.loads(frame.removeprefix("data: ")) == {
+        "message_id": 1,
+        "attachment_id": 0,
+        "path": rel,
+        "name": "IMG_1.jpg",
+        "mime": "image/jpeg",
+        "size": 103,
+    }
+    # The row of the message says the same, for a client that reloads.
+    assert repo.transcripts[0]["meta"]["attachments"][0]["ready"] is True
 
 
 async def test_missing_bearer_is_401(tmp_path) -> None:

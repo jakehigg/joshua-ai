@@ -557,11 +557,82 @@ def test_history_gives_the_files_of_a_message(client, channels) -> None:
         "name": "IMG_1.jpg",
         "mime": "image/jpeg",
         "size": 9,
+        "ready": True,
         "url": "/api/v1/files/wiki/attachments/2026/11/a%20b.jpg",
     }
     assert got[1]["url"] == "/api/v1/files/attachments/2026/11/s.pdf"
     # Another person's file and a path that climbs get no address.
     assert "url" not in got[2] and "url" not in got[3]
+
+
+def test_a_file_that_is_still_in_the_pipeline_is_not_ready(client, channels) -> None:
+    """The files of the turn in flight carry the name, the type and the size of
+    each file, and no address, and a row core marks as not ready says so: the
+    screen shows a placeholder of that size until the file can be served."""
+    row = {
+        "id": 3,
+        "direction": "in",
+        "text": "look",
+        "status": "ok",
+        "at": "t",
+        "meta": {
+            "attachments": [
+                {
+                    "path": "people/alex/attachments/2026/11/photo.jpg",
+                    "mime": "image/jpeg",
+                    "name": "IMG_1.jpg",
+                    "size": 9,
+                    "ready": False,
+                }
+            ]
+        },
+    }
+    channels.transcript = httpx.Response(
+        200,
+        json={
+            "messages": [row],
+            "pending": {
+                "turn_id": "t-1",
+                "state": "running",
+                "since": "t",
+                "text": "look",
+                "attachments": [
+                    {"name": "IMG_2.jpg", "mime": "image/jpeg", "size": 51234, "ready": False}
+                ],
+            },
+        },
+    )
+    answer = client.get(HISTORY, auth=ALEX).json()
+    assert answer["messages"][0]["attachments"][0]["ready"] is False
+    assert answer["pending"]["attachments"] == [
+        {"name": "IMG_2.jpg", "mime": "image/jpeg", "size": 51234, "ready": False}
+    ]
+
+
+def test_a_ready_file_is_mapped_to_an_address_of_the_viewer() -> None:
+    """The frame of core names the row, the file of it, and the stored path.
+    The event of the chat socket names the address the ``img`` tag reads."""
+    frame = {
+        "message_id": 42,
+        "attachment_id": 0,
+        "path": "wiki/attachments/2026/11/plant-d7e122.jpg",
+        "name": "IMG_1.jpg",
+        "mime": "image/jpeg",
+        "size": 51234,
+    }
+    assert chat.map_ready(frame, "alex") == {
+        "messageId": 42,
+        "attachmentId": 0,
+        "name": "IMG_1.jpg",
+        "mime": "image/jpeg",
+        "size": 51234,
+        "url": "/api/v1/files/wiki/attachments/2026/11/plant-d7e122.jpg",
+    }
+    # A file this person may not read, a frame that names no row, and a frame
+    # with no path reach no screen.
+    assert chat.map_ready({**frame, "path": "people/sam/attachments/a.jpg"}, "alex") is None
+    assert chat.map_ready({**frame, "message_id": None}, "alex") is None
+    assert chat.map_ready({"message_id": 42, "attachment_id": 0}, "alex") is None
 
 
 class _FakeStream:

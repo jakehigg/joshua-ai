@@ -13,7 +13,12 @@ header, as every write route does.
 
 The frames from channels pass through unchanged: ``accepted`` (core has the
 turn, and it will finish), ``status`` (``queued`` or ``running``), ``delta``,
-``done``, and ``error``. A browser that leaves does not stop the turn: a task
+``done``, and ``error``. The one frame that does not pass through is
+``attachment``, which says that one file of the message is filed and ready to
+serve: it names a stored path, and this route turns the path into an address
+of the viewer and publishes it on the chat socket of the thread, so every
+screen of the thread swaps the placeholder of that file for the picture.
+A browser that leaves does not stop the turn: a task
 reads the stream from channels to its end whether or not anyone reads the
 response (see ``Relay``), and the log line of the turn says ``client_gone``.
 A refusal before the stream starts is a JSON answer with a mapped
@@ -37,8 +42,12 @@ the main thread of the person.
 person (or of the workspace), from the channels transcript, and ``pending``:
 the turn in flight (``{turnId, state, since, text}``, ``state`` is ``queued`` or
 ``running``), or ``null``. A message with files has ``attachments``, each
-``{name, mime, size, url}``; ``url`` is a ``/api/v1/files`` address of the file,
-and it is missing when the person may not read the file through the viewer. ``in`` is the
+``{name, mime, size, ready, url}``; ``url`` is a ``/api/v1/files`` address of
+the file, and it is missing when the person may not read the file through the
+viewer. ``ready`` says that the file is filed and can be served: a turn still
+in the pipeline carries its files on ``pending.attachments``, each with
+``"ready": false`` and no address, and a screen shows a placeholder for each
+one until the ``attachment`` event of the chat socket names it. ``in`` is the
 person, ``out`` is Joshua, and any other direction is ``system``. A person row
 that starts with the speech marker loses the marker and gets
 ``"spoken": true``. A person row of a shared workspace carries ``who``, the
@@ -447,7 +456,9 @@ class Relay:
     Each frame also goes to ``feed``, the chat socket of the thread
     (``viewer_stream``), so every other screen of that thread sees the message
     and the answer with no poll. A browser that leaves does not stop that
-    either: the task reads the stream to its end.
+    either: the task reads the stream to its end. An ``attachment`` frame goes
+    to the socket alone, as the address of the file: it names a stored path,
+    which the browser never reads.
     """
 
     def __init__(
@@ -475,6 +486,14 @@ class Relay:
     async def _pump(self) -> None:
         try:
             async for event, data in self._stream.events():
+                if event == "attachment":
+                    # The file of the message is ready to serve. The frame
+                    # names a stored path, so the socket carries the address
+                    # of the file and the browser gets no path.
+                    file = map_ready(data, self._person)
+                    if file is not None and self._feed is not None:
+                        self._feed.ready(file)
+                    continue
                 if event == "done":
                     self.status = "ok"
                 elif event == "error":
@@ -875,7 +894,11 @@ def attachment_url(path: str, person: str) -> str | None:
 
 
 def map_attachments(value: Any, person: str) -> list[dict[str, Any]]:
-    """The files of a person's message, as ``{name, mime, size, url}``."""
+    """The files of a person's message, as ``{name, mime, size, ready, url}``.
+
+    A row of the transcript is written once the file is filed, so ``ready`` is
+    true unless core says otherwise.
+    """
     files: list[dict[str, Any]] = []
     for item in value if isinstance(value, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
@@ -884,6 +907,7 @@ def map_attachments(value: Any, person: str) -> list[dict[str, Any]]:
         entry: dict[str, Any] = {
             "name": item["name"] if isinstance(item.get("name"), str) else path.rsplit("/", 1)[-1],
             "mime": item["mime"] if isinstance(item.get("mime"), str) else DEFAULT_FILE_TYPE,
+            "ready": item.get("ready") is not False,
         }
         if isinstance(item.get("size"), int):
             entry["size"] = item["size"]
@@ -894,16 +918,77 @@ def map_attachments(value: Any, person: str) -> list[dict[str, Any]]:
     return files
 
 
+def map_waiting(value: Any) -> list[dict[str, Any]]:
+    """The files of a turn that is still in the pipeline, each ``{name, mime,
+    size, ready: false}``.
+
+    A file gets its name while it is described and filed, so it has no address
+    yet and core sends no path. A screen shows a placeholder of the size of the
+    file until the ``attachment`` event names it.
+    """
+    files: list[dict[str, Any]] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        entry: dict[str, Any] = {
+            "name": item["name"] if isinstance(item.get("name"), str) else "",
+            "mime": item["mime"] if isinstance(item.get("mime"), str) else DEFAULT_FILE_TYPE,
+            "ready": False,
+        }
+        if isinstance(item.get("size"), int):
+            entry["size"] = item["size"]
+        files.append(entry)
+    return files
+
+
+def map_ready(value: Any, person: str) -> dict[str, Any] | None:
+    """One file of a message that is now ready to serve, as the chat socket
+    carries it: ``{messageId, attachmentId, name, mime, size, url}``.
+
+    None when the frame names no message, no file of it, or a file this person
+    may not read through the viewer.
+    """
+    if not isinstance(value, dict):
+        return None
+    message_id = value.get("message_id")
+    index = value.get("attachment_id")
+    path = value.get("path")
+    if not isinstance(message_id, int) or not isinstance(index, int):
+        return None
+    if not isinstance(path, str):
+        return None
+    url = attachment_url(path, person)
+    if url is None:
+        return None
+    file: dict[str, Any] = {
+        "messageId": message_id,
+        "attachmentId": index,
+        "name": value["name"] if isinstance(value.get("name"), str) else path.rsplit("/", 1)[-1],
+        "mime": value["mime"] if isinstance(value.get("mime"), str) else DEFAULT_FILE_TYPE,
+        "url": url,
+    }
+    if isinstance(value.get("size"), int):
+        file["size"] = value["size"]
+    return file
+
+
 def map_pending(value: Any) -> dict[str, Any] | None:
-    """The turn in flight, or None. The text is the person's message, or ``""``."""
+    """The turn in flight, or None. The text is the person's message, or ``""``.
+
+    A turn whose files are still in the pipeline also carries ``attachments``.
+    """
     if not isinstance(value, dict) or not isinstance(value.get("turn_id"), str):
         return None
-    return {
+    turn: dict[str, Any] = {
         "turnId": value["turn_id"],
         "state": "queued" if value.get("state") == "queued" else "running",
         "since": value.get("since") if isinstance(value.get("since"), str) else "",
         "text": value.get("text") if isinstance(value.get("text"), str) else "",
     }
+    waiting = map_waiting(value.get("attachments"))
+    if waiting:
+        turn["attachments"] = waiting
+    return turn
 
 
 def map_message(row: Any, person: str = "") -> dict[str, Any] | None:

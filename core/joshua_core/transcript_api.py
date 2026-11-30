@@ -17,7 +17,8 @@ Each message carries only the ``meta`` keys in ``SAFE_META_KEYS``:
 - ``first_output_ms``: the time to the first streamed text.
 - ``attachments``: the files of a person's message, each with ``path`` (where
   the file is filed, relative to the data volume), ``mime``, ``name`` (the name
-  the sender gave it), and ``size`` in bytes.
+  the sender gave it), ``size`` in bytes, and ``ready``, which says that the
+  file is filed and can be served.
 - ``speaker``: who wrote the message, on a row of a thread that several people
   write in: a group chat or a shared workspace. It is the display name the
   people of the thread already see on the message itself.
@@ -29,9 +30,12 @@ The answer also has ``pending``: ``null`` when no turn of the conversation is
 in flight, or ``{turn_id, state, since, text}``. ``state`` is ``queued`` while
 the turn waits for another turn of the conversation, and ``running`` after
 that. ``text`` is the message of the person, and it is empty for a turn that is
-not from a person. A client that sees ``pending`` knows that a reply is coming,
-whatever device sent the message. The turns in flight live in memory, so a
-restart of core clears them.
+not from a person. A turn whose files are still in the pipeline also carries
+``attachments``, each ``{name, mime, size, ready: false}`` and no path: a
+client shows a placeholder for each file until the ``attachment`` event of the
+turn stream names it. A client that sees ``pending`` knows that a reply is
+coming, whatever device sent the message. The turns in flight live in memory,
+so a restart of core clears them.
 """
 
 from __future__ import annotations
