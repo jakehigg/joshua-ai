@@ -120,6 +120,15 @@ with the images and the packaged chart, are at
   drops or changes one is refused and told to ask the person. The limit stays
   `workspaces.notes_max_chars`. See
   [workspaces.md](workspaces.md#the-notes).
+- **An attached photo appears in the chat the moment it can be served.** A
+  file is stored, described, and filed before Joshua answers, and the message
+  holds a placeholder of the size of a thumbnail while that runs, so no
+  message shows a broken image. The chat socket says when the file is ready
+  and the placeholder becomes the picture, with no reload; a reload before
+  that shows the placeholder again, because the transcript row and the turn in
+  flight both carry the state of the file. A PDF and a text file show their
+  chip, in the composer and in the message. See
+  [channels.md](channels.md#attachments).
 
 ## 0.4.3 - 2026-11-27
 

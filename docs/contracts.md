@@ -554,6 +554,7 @@ the tool and the rules it keeps on its own.
 |---|---|
 | `accepted` | `{"turn_id"}`, sent first: core has the turn and will finish it |
 | `status` | `{"state": "queued"}` while another turn of the conversation runs, then `{"state": "running"}` |
+| `attachment` | `{"message_id", "attachment_id", "path", "name", "mime", "size"}`: one file of the message is filed and can be served. `message_id` is the transcript row, `attachment_id` the place of the file in that row, counted from 0, and `path` the filed path under the data volume. One frame per file. |
 | `delta` | `{"text": "<chunk>"}` |
 | `done` | `{"turn_id", "text", "tools"}`, the full text and the tools used |
 | `error` | `{"message": "<what failed>"}` |
@@ -570,6 +571,13 @@ The `delta` frames carry only the answer, and together they are the text of
 `done`. The text that the model writes before it calls a tool, such as "Not
 on the list, adding it", is not sent. Core holds the text of each model
 message until the message ends, so the answer arrives one message at a time.
+
+A file of the turn goes through the attachment pipeline first: it is
+described, filed under its final name, and with `attachments.auto_save` moved
+into `wiki/attachments/`. Core writes the row of the person when that is done,
+so the path of the row is the path the file really has, and sends one
+`attachment` frame for each file of the row. A client shows a placeholder for
+a file until the frame names it.
 
 ### The transcript route
 
@@ -601,6 +609,12 @@ a turn that is not from a person). A client that sees it knows that a reply is
 coming, whichever device sent the message. Core keeps the list in memory, so
 a restart clears it.
 
+A pending turn whose files are still in the pipeline also carries
+`attachments`, a list of `{"name", "mime", "size", "ready": false}` with no
+path: the file cannot be served yet, so a client shows a placeholder for it
+and asks for no address. The files leave `pending` when the row of the message
+reaches the transcript.
+
 The messages are oldest first. `direction` is the stored value: `in` for a
 person's message, `out` for Joshua's reply, `task` for a scheduled task, and
 `inject` for an event. `status` is `ok` or `failed`. `at` is the row time in
@@ -614,8 +628,9 @@ this one.
 `meta` holds only these keys: `turn_id`, `tools` (the tool names the turn
 used), `call_count`, `duration_ms`, `first_output_ms`, `attachments` (on
 the row of a message that came with files: a list of `{path, mime, name,
-size}`, where `path` is the filed path under the data volume and `name` is
-the name the sender gave), and `speaker` (on the row of a thread several
+size, ready}`, where `path` is the filed path under the data volume, `name` is
+the name the sender gave, and `ready` says that the file is filed and can be
+served), and `speaker` (on the row of a thread several
 people write in, a group chat or a shared workspace: the name of the person
 who wrote it). Core drops every
 other key, for example the token usage, the cost, and the paths
@@ -989,12 +1004,13 @@ Every event is one JSON object of this shape:
 | Field | Meaning |
 |---|---|
 | `v` | the version of the shape, `1`. A client that does not know a version ignores the event. |
-| `type` | `open`, `ping`, `message`, `delta`, `done`, or `error`. A client ignores a type it does not know, so a later release can send another one here. |
+| `type` | `open`, `ping`, `message`, `delta`, `done`, `error`, or `attachment`. A client ignores a type it does not know, so a later release can send another one here. |
 | `chat` | the person whose thread it is, as the path names them |
 | `workspace` | the id of the workspace thread, or `null` for the main chat |
 | `turnId` | the turn the row belongs to. It is empty on `open` and `ping`. |
 | `client` | the id of the screen that sent the turn, from the `X-Joshua-Client` header of the turn route, or empty. That screen shows the rows of its own turn already and drops the events it reads back. |
-| `row` | the row, or `null` on `open` and `ping` |
+| `row` | the row, or `null` on `open`, `ping`, and `attachment` |
+| `file` | on `attachment` only: `{"messageId", "attachmentId", "name", "mime", "size", "url"}`, the file that is ready to serve |
 
 A row is a history row without its `id`: `{"role", "text", "status", "at", "turnId"}`,
 with `who` on the message of a person of a shared workspace, `tools` on a
@@ -1004,7 +1020,14 @@ its id.
 
 `message` carries the person's row, when core has accepted the turn. `delta` is
 one chunk of Joshua's answer, `done` is the answer in full, and `error` is a
-turn that failed (`status` is `failed`). `open` is the first event of an
+turn that failed (`status` is `failed`). `attachment` says that one file of a
+message is filed and can be served: `messageId` is the transcript row,
+`attachmentId` the place of the file in that row, counted from 0, and `url`
+the address of the viewer's files route. The screen swaps the placeholder of
+that file for the picture. It reaches every screen of the thread, the screen
+that sent the turn too, and it carries no path of the data volume: the gateway
+maps the path of core's `attachment` frame to the address and sends nothing
+else. `open` is the first event of an
 accepted socket, and `ping` goes out after 25 s with nothing to send, so a
 proxy with a read timeout keeps the socket open. The server reads nothing from
 the client: a frame from the browser is ignored, and a close ends the socket.
