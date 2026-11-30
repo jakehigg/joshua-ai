@@ -312,6 +312,45 @@ The carried turns are answered already. Core builds the block before it
 writes the new message, so the heading of the carried turns says that the
 message to answer comes after the block.
 
+## What a heavy read costs
+
+What a workspace thread reads is what fills it, and what it read once it reads
+again after each reset: one `read_file` of a long page, the files of a pull
+request, the log of a job, a task that comes back whole. Three things keep the
+sources out of the thread and the conclusions in it.
+
+**A reading job goes to a subagent.** In a workspace thread the `subagent`
+tool may name any server of that workspace in `tools`, so "read these twelve
+files and these job logs and tell me why the build fails" runs in a session of
+its own and comes back as a report of a few hundred words
+([subagent.md](subagent.md)). The servers of the workspace are a ceiling on
+such a subagent and never a grant: the create route stored only servers that
+every person of the workspace may use, and the call is checked again against
+what the person of the turn may use. `workspace.md` tells Joshua to send a
+reading job there and to keep the conclusion, not the source.
+
+**One tool result has a size.** The gateway cuts a result of a workspace turn
+to `workspaces.tool_result_max_chars` (20000) characters, counted over the
+text blocks of one result together, and adds a note. The agent has no file
+tool, so it cannot read on from a cut: the note tells it to call the tool again
+for a smaller part, or to give the whole reading to a subagent. The cut is the
+last step of the call, so the call log, the refusal check, and the items of the
+workspace all read the whole result; a cut result keeps no structured copy of
+itself, because that copy is the same text again, so the tool list of a
+workspace session declares no output schema either. A turn of any other chat
+gets the whole result.
+
+**`read_file` reads a window.** One `read_file` of the files server gives
+`files.read_default_lines` (500) lines, with a header that names the lines, the
+length of the file, and how to ask for the rest: `offset` for the next window,
+a larger `limit`, or `limit: 0` for the whole file
+([config.md](config.md#the-files-mcp)).
+
+`meta.context_tokens` of each `out` row of the transcript is the size of the
+context after that turn. `scripts/measure_workspace_context.py` reads an export
+of those rows and reports the median number of turns between two resets, and
+the share of the context that each tool brought in.
+
 ## Long work
 
 A workspace can hold work that runs for days. When its notes tell Joshua to
@@ -876,6 +915,8 @@ session.
 | `workspaces.notes_max_chars` | `16000` | The size limit of the notes of a workspace, for the tools and the routes. Between 1000 and 64000. |
 | `workspaces.auto_continue_max` | `3` | The turns in a row that core starts after a wrap-up that asked to go on. `0` turns it off. |
 | `workspaces.tool_search_max_servers` | `3` | Servers up to which a workspace runs with tool search off. |
+| `workspaces.tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead. `0` turns the cut off. |
+| `files.read_default_lines` | `500` | The lines one `read_file` with no `limit` gives back, in a workspace and everywhere else. `0` turns the window off. |
 | `workspaces.viewer_url` | none | The public address of the viewer, for the link in `send_to_normal_chat`. |
 | `workspaces.hint_sim` | `0.70` | The similarity over which normal chat gets the line "May relate to workspace X". |
 | `workspaces.tasks_url` | none | The address of the tasks addon, for "Next steps" in the block. Without it, the section is off. Kubernetes: `http://tasks:8000`. The docker compose file has no tasks service, so it sets nothing. |

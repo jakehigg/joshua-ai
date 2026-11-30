@@ -220,6 +220,22 @@ def test_a_shared_workspace_prompt_holds_the_group_and_both_workspace_pages() ->
     assert "Several people share this workspace." not in personal
 
 
+def test_the_workspace_page_sends_a_heavy_read_to_a_subagent() -> None:
+    """What a workspace thread reads is what fills it, and what it reads it
+    reads again after a reset. So the page says where a reading job goes, how
+    to read one window of a file, and what a cut result means."""
+    page = (
+        Path(__file__).parents[1] / "joshua_core" / "prompts" / "builtin" / "workspace.md"
+    ).read_text()
+    for words in (
+        "Send a reading job to `subagent` with the servers of this workspace",
+        "`read_file` for the lines you want with `offset` and `limit`",
+        "cut note is not readable on from there",
+        "Keep the conclusion, not the source",
+    ):
+        assert words in page, words
+
+
 def test_the_shared_workspace_page_says_who_reads_it_and_where_a_document_goes() -> None:
     page = (
         Path(__file__).parents[1] / "joshua_core" / "prompts" / "builtin" / "workspace_shared.md"

@@ -61,6 +61,34 @@ with the images and the packaged chart, are at
   socket, and one behind a proxy that drops it, reads the chat on a timer as
   before and loses no message. See
   [contracts.md](contracts.md#the-chat-socket).
+- **The viewer opens at the chat, and without waiting for Joshua.** `/` is the
+  chat of the person who is signed in, in the browser and in the app on a home
+  screen, which starts there too; the wiki is in the navigation, at `/wiki/`,
+  where it always was, and a person whose instance has no chat for them still
+  opens the wiki. The shell is drawn from the address alone: the navigation
+  and the page are on the screen before the first JSON answer, each panel
+  reads its own data and shows its own placeholder while it waits, and a call
+  that fails leaves its error in that one panel. The tree of the wiki is on
+  the wiki page now, not on the profile page, and it reads one folder at a
+  time as a person opens it instead of the whole wiki at once, so the opening
+  of the viewer no longer grows with the wiki. The tree carries an `ETag`, so
+  a reload asks and gets 304 with no body, and the page of a folder reads that
+  folder alone.
+- **A workspace keeps the conclusions of a heavy read, not the sources.** A
+  busy workspace thread used to fill its context with tool results — one page
+  of a repository, the files of a pull request, a job log, a task that came
+  back whole — and started over about every five turns. Three things change
+  that. A subagent of a workspace thread may now hold the servers of that
+  workspace, so "read these files and these logs and tell me why the build
+  fails" runs in a session of its own and comes back in a few hundred words;
+  the servers of the workspace are a ceiling on it and never a grant. The
+  gateway cuts one tool result of a workspace turn to
+  `workspaces.tool_result_max_chars` (20000) characters and says what to do
+  instead. And one `read_file` of the files server gives
+  `files.read_default_lines` (500) lines, with a header that says how to ask
+  for the rest. A thread that sends its reading to a subagent now runs about
+  sixty turns before it starts over. Every other chat is unchanged. See
+  [workspaces.md](workspaces.md) and [subagent.md](subagent.md).
 - **The notes of a workspace are a document.** They live in
   `documents/<owner or shared>/ws-<slug>-notes.md`, the first item of the
   workspace, pinned at the top of the item panel. A click opens them as a

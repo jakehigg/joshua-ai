@@ -1,18 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { ApiError, getJson } from "../api/client";
+import { ApiError } from "../api/client";
 import Empty from "../ui/Empty";
 import ErrorLine from "../ui/ErrorLine";
 import Spinner from "../ui/Spinner";
-
-/** One node of `GET /api/v1/wiki/tree`: a folder, or a page with no child. */
-export interface TreeNode {
-  title: string;
-  rel: string;
-  url: string;
-  count: number;
-  children: TreeNode[];
-}
+import { heldChildren, readNode, type TreeNode } from "./treeSource";
 
 /** The shipped docs are closed, because a person did not write them. */
 export const CLOSED_DIRS = new Set(["joshua-docs"]);
@@ -42,7 +34,47 @@ function PageItem({ node }: { node: TreeNode }) {
   );
 }
 
+/**
+ * The children of one folder, read when it first opens.
+ *
+ * A folder that the tree draws open reads its children at once; every other
+ * one reads them the moment a person opens it, and keeps them for the rest of
+ * the visit. A folder that already carries its children (the whole-tree mode)
+ * reads nothing. The error of one folder stays in that folder: the rest of
+ * the tree is drawn and still opens.
+ */
+function useChildren(node: TreeNode, open: boolean): { children: TreeNode[] | null; error: string } {
+  const [children, setChildren] = useState<TreeNode[] | null>(() => heldChildren(node));
+  const [error, setError] = useState<string>("");
+
+  useEffect(() => {
+    if (!open || children !== null || error !== "") {
+      return undefined;
+    }
+    let live = true;
+    readNode(node.rel)
+      .then((answer) => {
+        if (live) {
+          setChildren(answer.children);
+        }
+      })
+      .catch((exc: unknown) => {
+        if (live) {
+          setError(exc instanceof ApiError ? exc.message : "that folder did not load");
+        }
+      });
+    return () => {
+      live = false;
+    };
+  }, [open, children, error, node.rel]);
+
+  return { children, error };
+}
+
 function FolderItem({ node, depth }: { node: TreeNode; depth: number }) {
+  const [open, setOpen] = useState(() => isOpen(node, depth));
+  const { children, error } = useChildren(node, open);
+
   if (node.url === JOURNAL_URL) {
     return (
       <li>
@@ -52,19 +84,23 @@ function FolderItem({ node, depth }: { node: TreeNode; depth: number }) {
   }
   return (
     <li>
-      <details open={isOpen(node, depth)}>
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>
           <a href={node.url}>{node.title}</a> <span className="count">{node.count}</span>
         </summary>
-        <ul>
-          {node.children.map((child) =>
-            isPage(child) ? (
-              <PageItem key={child.rel} node={child} />
-            ) : (
-              <FolderItem key={child.rel} node={child} depth={depth + 1} />
-            ),
-          )}
-        </ul>
+        {error !== "" && <ErrorLine text={error} />}
+        {error === "" && children === null && <Spinner label={`Loading ${node.title}`} />}
+        {children !== null && (
+          <ul>
+            {children.map((child) =>
+              isPage(child) ? (
+                <PageItem key={child.rel} node={child} />
+              ) : (
+                <FolderItem key={child.rel} node={child} depth={depth + 1} />
+              ),
+            )}
+          </ul>
+        )}
       </details>
     </li>
   );
@@ -112,14 +148,14 @@ export function Tree({ root }: { root: TreeNode }) {
   );
 }
 
-/** The tree of the wiki, read from the viewer. */
+/** The tree of the wiki, read from the viewer: the root of it, to start. */
 export default function WikiTree() {
   const [root, setRoot] = useState<TreeNode | null>(null);
   const [error, setError] = useState<string>("");
 
   useEffect(() => {
     let live = true;
-    getJson<TreeNode>("/wiki/tree")
+    readNode("")
       .then((answer) => {
         if (live) {
           setRoot(answer);

@@ -16,10 +16,13 @@ What keeps it small is what it does **not** have:
   cannot reach the conversation through it either: only the short result goes
   back.
 - **A narrow tool map.** ``files`` alone by default; the caller names
-  ``internet`` and ``documents`` as well, and nothing else. Every entry points
+  ``internet`` and ``documents`` as well, and, in a workspace thread, the
+  servers of that workspace, and nothing else. Every entry points
   at the gateway with the identity of the person who owns the calling turn, so
   the policy of that person applies, as it does for a conversation. A server
-  that the person may not use is refused, and no session starts.
+  that the person may not use is refused, and no session starts: the servers of
+  a workspace are a ceiling on what a subagent of that thread may hold, never a
+  grant.
 - **No subagent of its own.** The map holds no in-process server, so the
   ``subagent`` tool is not in it, and :func:`Subagents.run` refuses a call
   that comes from inside a subagent.
@@ -59,14 +62,18 @@ from joshua_core.engine.mcp import allowed_gateway_servers, gateway_servers
 from joshua_core.engine.tools import ToolDeps
 from joshua_core.engine.types import SubagentRun
 from joshua_core.engine.usage import Usage
+from joshua_core.engine.workspace import workspace_id_of
 from joshua_core.limits import LimitsTracker
+from joshua_core.store.repo import WORKSPACE_CHANNEL_TYPE
 from joshua_core.store.usage_events import record_usage
 
 logger = get_logger("engine.subagent")
 
-# The gateway servers a subagent may hold in this phase. ``files`` is in every
+# The gateway servers a subagent of any chat may hold. ``files`` is in every
 # subagent; the caller names the others. A git host, a cluster, a home, a
-# reminder list, and a scheduler are not here and are refused.
+# reminder list, and a scheduler are not here and are refused — unless the
+# calling turn is a workspace thread that picked them, see
+# :func:`workspace_servers`.
 FILES_SERVER = "files"
 INTERNET_SERVER = "internet"
 DOCUMENTS_SERVER = "documents"
@@ -235,22 +242,29 @@ def plan_servers(
     person_id: str,
     tools: Iterable[str],
     deliverable: Deliverable,
+    from_workspace: Iterable[str] = (),
 ) -> tuple[list[str], str]:
     """The gateway servers of one subagent. Returns the names, or the error.
 
     ``files`` is first, and the caller's ``tools`` add to it. A name that is
-    not in ``ALLOWED_SERVERS``, and a name that this person may not use, are
-    refused, so no session starts. ``files`` itself is left out when the
-    person does not have it, because the caller did not ask for it.
+    not in ``ALLOWED_SERVERS`` and not in ``from_workspace`` (the servers of
+    the workspace of the calling turn), and a name that this person may not
+    use, are refused, so no session starts. ``files`` itself is left out when
+    the person does not have it, because the caller did not ask for it.
+
+    Two ceilings apply, and neither is a grant: a workspace may name only
+    servers that every person of it may use, and every name here is checked
+    against what this person may use.
     """
     permitted = set(allowed_gateway_servers(settings, person_id))
+    allowed = (*ALLOWED_SERVERS, *(n for n in from_workspace if n not in ALLOWED_SERVERS))
     names: list[str] = [FILES_SERVER] if FILES_SERVER in permitted else []
     for raw in tools:
         name = str(raw).strip().lower()
         if not name:
             continue
-        if name not in ALLOWED_SERVERS:
-            return [], NOT_ALLOWED.format(server=name, allowed=", ".join(ALLOWED_SERVERS))
+        if name not in allowed:
+            return [], NOT_ALLOWED.format(server=name, allowed=", ".join(allowed))
         if name not in permitted:
             return [], NOT_PERMITTED.format(person=person_id, server=name)
         if name not in names:
@@ -258,6 +272,31 @@ def plan_servers(
     if deliverable.kind == DOCUMENT and DOCUMENTS_SERVER not in names:
         return [], DOCUMENTS_NEEDED
     return names, ""
+
+
+async def workspace_servers(repo: Any, channel: Any) -> tuple[str, ...]:
+    """The servers of the workspace of this turn, or ``()`` for another chat.
+
+    A workspace thread reads its project through its own servers: a repository,
+    a pipeline, a task list. A reading job that would fill the thread with
+    those sources goes to a subagent with the same servers, and only the
+    conclusion comes back. They are the ceiling of such a subagent, never a
+    grant: the create route of a workspace stored only servers that every
+    person of it may use, and :func:`plan_servers` keeps only the ones this
+    person may use. A row that cannot be read gives ``()``, so the subagent
+    falls back to the servers of any chat.
+    """
+    if getattr(channel, "channel_type", None) != WORKSPACE_CHANNEL_TYPE:
+        return ()
+    workspace_id = workspace_id_of(getattr(channel, "id", "") or "")
+    if not workspace_id:
+        return ()
+    try:
+        workspace = await repo.get_workspace(workspace_id)
+    except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
+        logger.warning({"message": "workspace servers unavailable", "error": type(exc).__name__})
+        return ()
+    return tuple(workspace.servers) if workspace is not None else ()
 
 
 def over_ceiling(answer: LimitsResponse | None, ceiling: int) -> str:
@@ -445,7 +484,8 @@ class Subagents:
         want, error = parse_deliverable(deliverable, person_id)
         if want is None:
             return refused(error)
-        names, error = plan_servers(self.settings, person_id, tools, want)
+        from_workspace = await workspace_servers(deps.repo, deps.channel)
+        names, error = plan_servers(self.settings, person_id, tools, want, from_workspace)
         if error:
             return refused(error)
         reason = over_ceiling(

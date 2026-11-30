@@ -719,6 +719,25 @@ async def test_a_turn_under_the_cap_keeps_the_session(tmp_path, monkeypatch):
     assert repo.cleared == []
 
 
+async def test_the_out_row_keeps_the_context_size_of_the_turn(tmp_path, monkeypatch):
+    """The size the cap reads stays in the meta of the row, so the turns
+    between two resets of a thread are countable afterwards with
+    ``scripts/measure_workspace_context.py``. No chat client sees it: it is not
+    a safe meta key."""
+    from joshua_core.transcript_api import SAFE_META_KEYS
+
+    install_fake_sdk(monkeypatch)
+    from joshua_core.engine import agent
+
+    monkeypatch.setattr(agent, "ClaudeSDKClient", _client_with_context(4000))
+    repo = WsRepo(_ws())
+    await make_manager(repo, tmp_path).run_turn(_channel(), _conversation(), "a turn")
+
+    out = [row for row in repo.transcripts if row["direction"] == "out"][-1]
+    assert out["meta"]["context_tokens"] == 4010
+    assert "context_tokens" not in SAFE_META_KEYS
+
+
 def _general_manager(repo, tmp_path, cap: int | None = None):
     settings = make_settings(mcp=MCP)
     if cap is not None:
