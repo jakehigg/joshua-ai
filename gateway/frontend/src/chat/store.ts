@@ -184,6 +184,29 @@ export function applyLive(messages: ChatMessage[], event: LiveEvent): ChatMessag
   return updateMessage(messages, found.id, patch);
 }
 
+// Puts the address of one file on the message it belongs to.
+//
+// The `attachment` event of the socket says that a file of a message is filed
+// and can be served (api/stream.ts). The message holds a placeholder for it
+// until then, and the address turns that placeholder into the picture
+// (Message.tsx). A message this screen does not hold, and a file the message
+// does not name, change nothing: the next history page brings the row with its
+// files.
+export function applyReady(messages: ChatMessage[], event: LiveEvent): ChatMessage[] {
+  const file = event.file;
+  if (file === undefined) return messages;
+  const found = messages.find((m) => m.serverId === file.messageId);
+  if (found === undefined) return messages;
+  const files = found.attachments;
+  if (files === undefined || files[file.attachmentId] === undefined) return messages;
+  const next = files.map((ref, index) =>
+    index === file.attachmentId
+      ? { ...ref, url: file.url, ready: true, ...(file.size !== undefined ? { size: file.size } : {}) }
+      : ref,
+  );
+  return updateMessage(messages, found.id, { attachments: next });
+}
+
 // The text the backend gives a file that was sent with no caption of its own
 // (shared/attachments.py). The row of the transcript carries it, so a local
 // message with no text matches the row of itself by it.

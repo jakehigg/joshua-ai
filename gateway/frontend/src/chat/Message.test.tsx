@@ -328,6 +328,67 @@ describe("a photo that is still being stored", () => {
   });
 });
 
+describe("a photo the pipeline has not finished with", () => {
+  const base = { id: "m", role: "person" as const, text: "", ts: "2026-01-01T10:00:00Z", state: "ok" as const };
+  const waiting = { name: "IMG_1.jpg", mime: "image/jpeg", ready: false };
+
+  it("keeps the place of the picture and asks for no file", () => {
+    const { container } = render(
+      <Message message={{ ...base, serverId: 7, attachments: [waiting] }} canRetry onRetry={() => undefined} />,
+    );
+    const box = container.querySelector(".thumb-box") as HTMLElement;
+    expect(box.classList.contains("waiting")).toBe(true);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("a")).toBeNull();
+    expect(box.getAttribute("aria-label")).toBe("IMG_1.jpg is still arriving");
+  });
+
+  it("shows the sent bytes instead, when this screen holds them", () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:local", revokeObjectURL: vi.fn() });
+    try {
+      const file = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
+      const { container } = render(
+        <Message
+          message={{ ...base, serverId: 7, attachments: [waiting], preview: file }}
+          canRetry
+          onRetry={() => undefined}
+        />,
+      );
+      expect(screen.getByAltText("IMG_1.jpg").getAttribute("src")).toBe("blob:local");
+      expect(container.querySelector(".thumb-box")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows the picture once the socket says the file is ready", () => {
+    const ready = { ...waiting, ready: true, url: "/api/v1/files/wiki/attachments/2026/11/a-b1c2.jpg" };
+    render(
+      <Message message={{ ...base, serverId: 7, attachments: [ready] }} canRetry onRetry={() => undefined} />,
+    );
+    expect(screen.getByAltText("IMG_1.jpg").getAttribute("src")).toBe(ready.url);
+  });
+
+  it("is a chip for a file that is not a photo", () => {
+    const { container } = render(
+      <Message
+        message={{
+          ...base,
+          serverId: 7,
+          attachments: [{ name: "bill.pdf", mime: "application/pdf", size: 2048, ready: false }],
+        }}
+        canRetry
+        onRetry={() => undefined}
+      />,
+    );
+    const chip = container.querySelector(".file-chip") as HTMLElement;
+    expect(chip.textContent).toContain("bill.pdf");
+    expect(chip.textContent).toContain("2 KB");
+    expect(chip.closest("a")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+  });
+});
+
 describe("a file that is not a photo", () => {
   const base = { id: "m", role: "person" as const, text: "read this", ts: "2026-01-01T10:00:00Z", state: "ok" as const };
 

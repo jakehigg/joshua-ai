@@ -222,6 +222,43 @@ describe("getHistory: pending and files", () => {
     ]);
   });
 
+  it("maps a file that is still in the pipeline as not ready", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        json({
+          messages: [
+            {
+              id: 3,
+              role: "person",
+              text: "look",
+              status: "ok",
+              at: "",
+              attachments: [{ name: "IMG_1.jpg", mime: "image/jpeg", size: 9, ready: false }],
+            },
+          ],
+          nextBefore: null,
+          pending: {
+            turnId: "t-4",
+            state: "running",
+            since: "2026-01-01T10:00:00Z",
+            text: "look",
+            attachments: [{ name: "IMG_2.jpg", mime: "image/jpeg", size: 11, ready: false }],
+          },
+        }),
+      ),
+    );
+    const page = await getHistory("alex");
+    // A file of the row and a file of the turn in flight: neither has an
+    // address, so the message shows a placeholder for it.
+    expect(page.messages[0]?.attachments).toEqual([
+      { name: "IMG_1.jpg", mime: "image/jpeg", size: 9, ready: false },
+    ]);
+    expect(page.pending?.attachments).toEqual([
+      { name: "IMG_2.jpg", mime: "image/jpeg", size: 11, ready: false },
+    ]);
+  });
+
   it("reads a pending turn with no id as none", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ messages: [], pending: { state: "running" } })));
     expect((await getHistory("alex")).pending).toBeNull();

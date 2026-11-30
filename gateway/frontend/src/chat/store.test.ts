@@ -5,6 +5,7 @@ import {
   EMPTY_VIEW,
   appendMessage,
   applyLive,
+  applyReady,
   fromServer,
   keepLocal,
   prependOlder,
@@ -211,6 +212,60 @@ describe("a row of the chat socket", () => {
     const fresh = { ...page([1, 2]), messages: [row(1), row(2, { turnId: "t-1" })] };
     const next = reconcile(view, fresh);
     expect(next.messages.map((m) => m.serverId)).toEqual([1, 2]);
+  });
+});
+
+describe("a file of the chat socket that is ready to serve", () => {
+  const file = {
+    messageId: 4,
+    attachmentId: 0,
+    name: "IMG_1.jpg",
+    mime: "image/jpeg",
+    size: 2048,
+    url: "/api/v1/files/wiki/attachments/2026/11/a-b1c2.jpg",
+  };
+  const ready = (extra: Partial<LiveEvent["file"] & object> = {}): LiveEvent => ({
+    type: "attachment",
+    chat: "alex",
+    workspace: null,
+    turnId: "",
+    client: "",
+    row: null,
+    file: { ...file, ...extra },
+  });
+  const waiting = (): ChatMessage =>
+    fromServer(
+      row(4, { text: "look", attachments: [{ name: "IMG_1.jpg", mime: "image/jpeg", ready: false }] }),
+    );
+
+  it("puts the address on the file of that message", () => {
+    const next = applyReady([waiting()], ready());
+    expect(next[0]?.attachments).toEqual([
+      { name: "IMG_1.jpg", mime: "image/jpeg", size: 2048, url: file.url, ready: true },
+    ]);
+  });
+
+  it("changes only the file it names", () => {
+    const two = fromServer(
+      row(4, {
+        attachments: [
+          { name: "IMG_1.jpg", mime: "image/jpeg", ready: false },
+          { name: "IMG_2.jpg", mime: "image/jpeg", ready: false },
+        ],
+      }),
+    );
+    const next = applyReady([two], ready({ attachmentId: 1, name: "IMG_2.jpg" }));
+    expect(next[0]?.attachments?.map((f) => f.ready)).toEqual([false, true]);
+  });
+
+  it("changes nothing the screen does not hold", () => {
+    // Another message, a place the message has no file for, and a message
+    // with no file at all: the next history page brings the row with its files.
+    const shown = [waiting()];
+    expect(applyReady(shown, ready({ messageId: 9 }))).toEqual(shown);
+    expect(applyReady(shown, ready({ attachmentId: 3 }))).toEqual(shown);
+    expect(applyReady([fromServer(row(4))], ready())).toEqual([fromServer(row(4))]);
+    expect(applyReady(shown, { ...ready(), file: undefined })).toEqual(shown);
   });
 });
 

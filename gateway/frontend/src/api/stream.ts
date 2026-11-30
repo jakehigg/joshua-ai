@@ -35,14 +35,30 @@ export interface LiveRow {
 }
 
 /**
+ * One file of a message that is ready to serve, on an `attachment` event.
+ * `messageId` is the transcript row it belongs to and `attachmentId` its place
+ * in that row, counted from 0, so the screen knows which placeholder becomes
+ * the picture (`chat/store.ts` `applyReady`).
+ */
+export interface LiveFile {
+  messageId: number;
+  attachmentId: number;
+  name: string;
+  mime: string;
+  size?: number;
+  url: string;
+}
+
+/**
  * The kinds of event. `open` comes once, `ping` keeps the line open, and
  * neither carries a row. `message` is the person's row, `delta` one chunk of
  * Joshua's answer, `done` the answer as the transcript has it, and `error` the
- * turn that failed.
+ * turn that failed. `attachment` carries no row: it says that one file of a
+ * message is filed and can be served, and names its address.
  */
-export type LiveType = "open" | "ping" | "message" | "delta" | "done" | "error";
+export type LiveType = "open" | "ping" | "message" | "delta" | "done" | "error" | "attachment";
 
-const TYPES: LiveType[] = ["open", "ping", "message", "delta", "done", "error"];
+const TYPES: LiveType[] = ["open", "ping", "message", "delta", "done", "error", "attachment"];
 
 /** One event of the chat socket. */
 export interface LiveEvent {
@@ -55,6 +71,8 @@ export interface LiveEvent {
   /** The screen that sent the turn, or "" when it named none. */
   client: string;
   row: LiveRow | null;
+  /** On an `attachment` event: the file that is ready to serve. */
+  file?: LiveFile;
 }
 
 let id = "";
@@ -103,10 +121,26 @@ function liveRow(value: unknown): LiveRow | null {
   return row;
 }
 
+function liveFile(value: unknown): LiveFile | null {
+  if (!value || typeof value !== "object") return null;
+  const body = value as Record<string, unknown>;
+  const url = str(body, "url");
+  if (typeof body.messageId !== "number" || typeof body.attachmentId !== "number") return null;
+  if (!url.startsWith("/")) return null;
+  return {
+    messageId: body.messageId,
+    attachmentId: body.attachmentId,
+    name: str(body, "name"),
+    mime: str(body, "mime") || "application/octet-stream",
+    ...(typeof body.size === "number" ? { size: body.size } : {}),
+    url,
+  };
+}
+
 /**
  * One frame of the socket as an event, or null for a frame this screen does
- * not read: text that is not JSON, another version of the shape, or a type
- * that is not in `TYPES`.
+ * not read: text that is not JSON, another version of the shape, a type that
+ * is not in `TYPES`, or an `attachment` that names no file it can serve.
  */
 export function parseLive(data: string): LiveEvent | null {
   let body: Record<string, unknown>;
@@ -120,6 +154,8 @@ export function parseLive(data: string): LiveEvent | null {
   if (body.v !== EVENT_VERSION) return null;
   const type = TYPES.find((known) => known === body.type);
   if (!type) return null;
+  const file = type === "attachment" ? liveFile(body.file) : null;
+  if (type === "attachment" && file === null) return null;
   return {
     type,
     chat: str(body, "chat"),
@@ -127,5 +163,6 @@ export function parseLive(data: string): LiveEvent | null {
     turnId: str(body, "turnId"),
     client: str(body, "client"),
     row: liveRow(body.row),
+    ...(file ? { file } : {}),
   };
 }

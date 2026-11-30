@@ -182,12 +182,16 @@ export interface HistoryMessage {
   attachments?: FileRef[];
 }
 
-// One file of a message, as the backend maps it.
+// One file of a message, as the backend maps it. `ready` is false while the
+// file is still in the pipeline: it has no address yet, and the message shows
+// a placeholder of the size of a thumbnail until the chat socket names it
+// (api/stream.ts).
 export interface FileRef {
   name: string;
   mime: string;
   size?: number;
   url?: string;
+  ready?: boolean;
 }
 
 // The turn that Joshua has accepted and not finished, as the history route
@@ -198,6 +202,9 @@ export interface Pending {
   since: string;
   // The message of the person, or "" for a turn that is not from a person.
   text: string;
+  // The files of the message, while they are still in the pipeline: each one
+  // has its name, its type and its size, and no address.
+  attachments?: FileRef[];
 }
 
 // One message of the hold: written while a turn of the thread still ran, and
@@ -475,6 +482,7 @@ function fileRefs(raw: unknown): FileRef[] {
       mime: typeof f.mime === "string" ? f.mime : "application/octet-stream",
       ...(typeof f.size === "number" ? { size: f.size } : {}),
       ...(typeof f.url === "string" && f.url.startsWith("/") ? { url: f.url } : {}),
+      ...(f.ready === false ? { ready: false } : {}),
     });
   }
   return files;
@@ -484,11 +492,13 @@ function pendingOf(raw: unknown): Pending | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Record<string, unknown>;
   if (typeof p.turnId !== "string") return null;
+  const files = fileRefs(p.attachments);
   return {
     turnId: p.turnId,
     state: p.state === "queued" ? "queued" : "running",
     since: typeof p.since === "string" ? p.since : "",
     text: typeof p.text === "string" ? p.text : "",
+    ...(files.length > 0 ? { attachments: files } : {}),
   };
 }
 

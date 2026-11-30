@@ -20,7 +20,12 @@
 // its size and no `img` tag. A
 // message that this screen just sent shows the file it holds; a message from
 // the history shows the files the transcript row names, from the viewer's
-// files route. A photo of the history stands in its own shape while it loads,
+// files route. A file the pipeline has not finished with has no address yet: a
+// photo of it stands as a quiet box of the shape of a thumbnail, so the
+// message keeps the place of the picture and no `img` tag asks for a file that
+// cannot be served. The chat socket says when the file is ready to serve, and
+// the box becomes the picture (useLive.ts, store.ts `applyReady`).
+// A photo of the history stands in its own shape while it loads,
 // and asks again a few times when it does not answer, so the broken-image
 // glyph of the browser never shows: a photo that really fails ends as a chip
 // that says so. The row of a message this screen sent carries the file it
@@ -206,13 +211,36 @@ function Thumb({ url, alt, fallback }: { url: string; alt: string; fallback?: st
   );
 }
 
+// A photo the pipeline has not finished with: a quiet box of the shape a
+// thumbnail takes, so the message keeps the place of its picture and no `img`
+// tag asks for a file that cannot be served. The chat socket then says that
+// the file is ready, and the box becomes the picture (store.ts `applyReady`).
+function Waiting({ name }: { name: string }) {
+  return (
+    <span
+      className="thumb-box waiting"
+      role="status"
+      aria-label={`${name} is still arriving`}
+      title={name}
+    />
+  );
+}
+
 // A photo as a thumbnail. A tap shows it full size in the panel of the chat;
 // outside a chat screen the link opens the image in a new tab. `preview` is
 // the file this screen sent, when it sent this message: the thumbnail is
 // those bytes until the served photo answers.
+//
+// A file the pipeline has not finished with has no address: a photo of it
+// stands as the bytes this screen holds, or as a placeholder, and any other
+// file as its chip.
 function Attachment({ file, preview }: { file: FileRef; preview?: File }) {
   const panel = useDocumentPanel();
   const local = useObjectUrl(preview);
+  if (file.mime.startsWith("image/") && !file.url) {
+    if (local) return <img className="thumb" src={local} alt={file.name} />;
+    if (file.ready === false) return <Waiting name={file.name} />;
+  }
   if (file.mime.startsWith("image/") && file.url) {
     const url = file.url;
     return (

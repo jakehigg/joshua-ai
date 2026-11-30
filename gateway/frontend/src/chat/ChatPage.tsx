@@ -35,7 +35,9 @@
 // (useLive.ts): the message of another person of a shared workspace, and
 // Joshua's answer chunk by chunk, each on screen with no call of this screen's
 // own (store.ts `applyLive`). A finished answer loads the newest page, so a
-// live row takes its transcript id. While the socket is not there the screen
+// live row takes its transcript id. The same socket says when a file of a
+// message is ready to serve, and the placeholder of that file becomes the
+// picture (store.ts `applyReady`). While the socket is not there the screen
 // reads the history on a timer instead (useHistory.ts), which is how the chat
 // works in a browser, or behind a proxy, that has no socket at all.
 //
@@ -119,7 +121,7 @@ import { rememberPerson } from "./Home";
 import { Divider } from "./Divider";
 import { MessageList } from "./MessageList";
 import { validPerson } from "./people";
-import { applyLive, EMPTY_VIEW, type ChatMessage, type View } from "./store";
+import { applyLive, applyReady, EMPTY_VIEW, type ChatMessage, type View } from "./store";
 import { useHistory } from "./useHistory";
 import { useLive } from "./useLive";
 import { useTurn, type Upload } from "./useTurn";
@@ -218,6 +220,15 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
   // so the page is loaded again and the live rows take their row ids.
   const onLive = useCallback(
     (event: LiveEvent) => {
+      if (event.type === "attachment") {
+        // One file of a message can be served now. A row this screen holds
+        // takes the address at once, and the newest page brings the row of a
+        // message the transcript gained while this turn runs: either way the
+        // placeholder becomes the picture with no reload.
+        setMessages((messages) => applyReady(messages, event));
+        refreshRef.current();
+        return;
+      }
       setMessages((messages) => applyLive(messages, event));
       if (event.type === "done" || event.type === "error") refreshRef.current();
     },
