@@ -115,10 +115,12 @@ class FakeRepo:
 
 
 class FakeComposer:
-    """Records the ``new_day`` flag of each call, so a test can read it."""
+    """Records the ``new_day`` flag and the agent bodies of each call, so a
+    test can read them."""
 
     def __init__(self) -> None:
         self.new_days: list[bool] = []
+        self.agents: list[list[str]] = []
 
     def compose(
         self,
@@ -129,12 +131,14 @@ class FakeComposer:
         servers: Any = (),
         new_day: bool = False,
         pr_approval: bool = True,
+        agents: Any = (),
     ) -> str:
         self.new_days.append(new_day)
+        self.agents.append(list(agents))
         return "you are joshua"
 
 
-def fake_derive_profile(person: Any, channel: Channel, style: str | None = None) -> Any:
+def fake_derive_profile(person: Any, channel: Channel) -> Any:
     return SimpleNamespace(name="default", model=None, max_turns=0)
 
 

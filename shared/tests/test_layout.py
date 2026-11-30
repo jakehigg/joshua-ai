@@ -291,11 +291,42 @@ def test_bootstrap_docs_skips_a_missing_source(tmp_path) -> None:
     assert not layout.docs_root(root).exists()
 
 
+def test_bootstrap_agents_writes_each_shipped_agent_once(tmp_path) -> None:
+    """A member owns an agent, so an edit survives the next start, and an agent
+    a member deleted stays deleted."""
+    root = tmp_path / "data"
+    count = layout.bootstrap_agents(root)
+    agents = layout.agents_root(root)
+
+    assert count >= 3
+    assert agents == root / "wiki" / "agents"
+    shipped = sorted(page.name for page in agents.glob("*.md"))
+    assert {"chat.md", "coach.md", "product-manager.md", "ste.md"} <= set(shipped)
+    assert "kind: chat" in (agents / "chat.md").read_text()
+
+    edited = agents / "ste.md"
+    edited.write_text("mine now\n")
+    (agents / "coach.md").unlink()
+    assert layout.bootstrap_agents(root) == 1  # only the deleted one comes back
+    assert edited.read_text() == "mine now\n"
+
+
+def test_agent_path_names_the_file_and_refuses_a_bad_slug(tmp_path) -> None:
+    root = tmp_path / "data"
+    assert layout.agent_path("product-manager", root) == (
+        root / "wiki" / "agents" / "product-manager.md"
+    )
+    for bad in ("", "Caps", "../escape", "-lead", "a" * 65):
+        with pytest.raises(ValueError):
+            layout.agent_path(bad, root)
+
+
 def test_bootstrap_wiki_creates_the_tree_and_home_once(tmp_path) -> None:
     root = tmp_path / "data"
     layout.bootstrap_wiki(root)
     wiki = layout.wiki_root(root)
     assert (wiki / "skills").is_dir()
+    assert (wiki / "agents").is_dir()
     assert (wiki / "journal").is_dir()
     assert (wiki / "people").is_dir()
     home = layout.home_path(root)

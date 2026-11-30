@@ -3,9 +3,10 @@ every turn of it carries, and the paths that RAG skips.
 
 A workspace thread is a conversation of the channel ``workspace:<id>``. It is
 the full Joshua. Only four things differ from a normal direct chat: the model,
-the servers, the prompt files (``workspace.md``, ``workspace_shared.md`` for a
-shared workspace, and the file of the writing style), and the workspace block.
-This module holds the pure parts of those. ``ConversationManager`` calls them.
+the servers, the prompt files (``workspace.md``, and ``workspace_shared.md``
+for a shared workspace) with the body of the agent of the workspace, and the
+workspace block. This module holds the pure parts of those.
+``ConversationManager`` calls them.
 
 Nothing here runs for a channel of another type.
 """
@@ -16,6 +17,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
 from typing import Any
 
+from joshua_shared.gateway_mcp import allowed_gateway_servers
 from joshua_shared.inference import (
     MODEL_TIER_KEYS,
     TOOL_SEARCH_KEY,
@@ -24,6 +26,7 @@ from joshua_shared.inference import (
 )
 from joshua_shared.log import get_logger
 
+from joshua_core.agents import Agent
 from joshua_core.store.models import Workspace, WorkspaceItem
 from joshua_core.store.notify import default_mode
 from joshua_core.store.repo import (
@@ -90,10 +93,10 @@ def workspace_id_of(channel_id: str) -> str | None:
 
 
 def signature(workspace: Workspace) -> tuple[str | None, tuple[str, ...], str]:
-    """What a session is built from: the model, the servers, and the writing
-    style. A change of any of them makes the manager rebuild the session on the
-    next turn."""
-    return (workspace.model, tuple(workspace.servers), workspace.style)
+    """What a session is built from: the model, the servers, and the agent. A
+    change of any of them makes the manager rebuild the session on the next
+    turn."""
+    return (workspace.model, tuple(workspace.servers), workspace.agent)
 
 
 def picked_servers(gateway_names: Iterable[str], workspace: Workspace) -> list[str]:
@@ -101,6 +104,38 @@ def picked_servers(gateway_names: Iterable[str], workspace: Workspace) -> list[s
     the workspace picked, in config order."""
     picked = set(workspace.servers)
     return [name for name in gateway_names if name in picked]
+
+
+def people_servers(settings: Any, people: Iterable[str]) -> list[str]:
+    """The gateway servers that every one of these people may use, in config
+    order. This is the reach of a shared workspace."""
+    reach = [set(allowed_gateway_servers(settings, person)) for person in people]
+    if not reach:
+        return []
+    return [name for name in settings.mcp if all(name in one for one in reach)]
+
+
+def session_servers(
+    settings: Any, reach: Iterable[str], workspace: Workspace, agent: Agent | None
+) -> list[str]:
+    """The gateway servers of a workspace session.
+
+    With no agent, or an agent that names no tool, the servers are the ones
+    the workspace picked: ``reach`` keeps a personal workspace to what the
+    owner may still use, and a shared workspace takes its stored list, which
+    every person of it may use (the create route checks that).
+
+    An agent that names tools replaces the picked servers with them, inside
+    what each person of the workspace may use. So the tools of an agent are a
+    ceiling and never a grant: a server a person may not call stays closed,
+    whatever the agent says. A name that is no gateway server (a builtin of
+    core) drops out here, because every session holds the builtins already.
+    """
+    if agent is None or not agent.tools:
+        return list(workspace.servers) if workspace.shared else picked_servers(reach, workspace)
+    allowed = people_servers(settings, workspace.people) if workspace.shared else reach
+    tools = set(agent.tools)
+    return [name for name in allowed if name in tools]
 
 
 def tool_search_for(picked: list[str], max_servers: int) -> bool:

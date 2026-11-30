@@ -28,6 +28,7 @@ from joshua_core.usage_api import build_usage_router
 from joshua_core.workspace_notes import notes_path, notes_url, read_notes, write_notes
 from joshua_core.workspaces_api import build_workspaces_router
 from joshua_shared import config as config_module
+from joshua_shared.layout import agent_path
 
 pytestmark = pytest.mark.integration
 
@@ -119,6 +120,16 @@ async def client(seeded):
         yield c
 
 
+def _write_agent(data_dir, slug: str, *, kind: str, tools: str = "[]") -> None:
+    """One agent file in the library of this test volume."""
+    path = agent_path(slug, data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"---\nname: {slug}\ndescription: A test agent.\nkind: {kind}\ntools: {tools}\n---\n"
+        "\nWrite well.\n"
+    )
+
+
 def _h(token: str = VIEWER) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
@@ -141,7 +152,7 @@ async def test_the_schema_is_idempotent_and_rejects_bad_values(seeded) -> None:
     with pytest.raises(psycopg.errors.CheckViolation):
         await seeded.create_workspace("alex", "Bad notify", notify="always")
     with pytest.raises(psycopg.errors.CheckViolation):
-        await seeded.create_workspace("alex", "Bad style", style="pirate")
+        await seeded.create_workspace("alex", "Bad agent", agent="Not a slug")
     ws = await seeded.create_workspace("alex", "Good")
     with pytest.raises(psycopg.errors.CheckViolation):
         await seeded.update_workspace(ws.id, status="deleted")
@@ -168,18 +179,19 @@ async def test_create_makes_the_channel_the_conversation_and_unique_slugs(seeded
     conversation = await seeded.find_conversation(f"workspace:{first.id}", "alex")
     assert conversation is not None
     assert first.notify == "none" and first.status == "active" and first.servers == ()
-    # A workspace made with no style takes the house voice.
-    assert first.style == "none"
+    # A workspace made with no agent picked one: it writes as Joshua writes
+    # everywhere else, and keeps the servers it was given.
+    assert first.agent == ""
 
 
-async def test_the_style_is_stored_on_the_create_and_on_the_change(seeded) -> None:
-    """The ``style`` column: one of ``none``, ``ste``, and ``coach``."""
-    made = await seeded.create_workspace("alex", "Rewrite the docs", style="ste")
-    assert made.style == "ste"
-    assert (await seeded.get_workspace(made.id)).style == "ste"
-    changed = await seeded.update_workspace(made.id, style="coach")
-    assert changed.style == "coach"
-    assert (await seeded.update_workspace(made.id, style="none")).style == "none"
+async def test_the_agent_is_stored_on_the_create_and_on_the_change(seeded) -> None:
+    """The ``agent`` column: the slug of an agent of the library, or ``''``."""
+    made = await seeded.create_workspace("alex", "Rewrite the docs", agent="ste")
+    assert made.agent == "ste"
+    assert (await seeded.get_workspace(made.id)).agent == "ste"
+    changed = await seeded.update_workspace(made.id, agent="coach")
+    assert changed.agent == "coach"
+    assert (await seeded.update_workspace(made.id, agent="")).agent == ""
 
 
 async def test_closing_a_workspace_frees_its_name_and_keeps_its_own_slug(seeded) -> None:
@@ -924,7 +936,7 @@ async def test_validation_of_servers_model_and_bodies(client) -> None:
     assert (await post(alex, {"title": "T", "model": "model-z"})).status_code == 422
     assert (await post(alex, {"title": ""})).status_code == 422
     assert (await post(alex, {"title": "T", "notify": "always"})).status_code == 422
-    assert (await post(alex, {"title": "T", "style": "pirate"})).status_code == 422
+    assert (await post(alex, {"title": "T", "agent": "nope"})).status_code == 422
     assert (await post(alex, {"title": "T", "extra": 1})).status_code == 422
     made = await _create(client)
     patch = lambda b: client.patch(  # noqa: E731
@@ -933,26 +945,45 @@ async def test_validation_of_servers_model_and_bodies(client) -> None:
     assert (await patch({"servers": ["nope"]})).status_code == 422
     assert (await patch({"model": "model-z"})).status_code == 422
     assert (await patch({"status": "gone"})).status_code == 422
-    assert (await patch({"style": "pirate"})).status_code == 422
+    assert (await patch({"agent": "nope"})).status_code == 422
 
 
-async def test_the_routes_take_and_give_back_the_style(client) -> None:
-    """``style`` on the create, the read, and the patch. The default is
-    ``none``, which writes as Joshua writes everywhere else."""
+async def test_the_routes_take_and_give_back_the_agent(client, tmp_path) -> None:
+    """``agent`` on the create, the read, and the patch. The default is none,
+    which writes as Joshua writes everywhere else. Only an agent of the library,
+    and only one of kind ``workspace``, is accepted."""
+    _write_agent(tmp_path, "ste", kind="workspace")
+    _write_agent(tmp_path, "coach", kind="workspace")
+    _write_agent(tmp_path, "chat", kind="chat")
+
     plain = await _create(client, title="Plain")
-    assert plain["style"] == "none"
-    made = await _create(client, title="Docs", style="ste")
-    assert made["style"] == "ste"
+    assert plain["agent"] == ""
+    made = await _create(client, title="Docs", agent="ste")
+    assert made["agent"] == "ste"
 
     got = await client.get(f"/v1/workspaces/{made['id']}", params={"person": "alex"}, headers=_h())
-    assert got.json()["style"] == "ste"
+    assert got.json()["agent"] == "ste"
     patched = await client.patch(
         f"/v1/workspaces/{made['id']}",
         params={"person": "alex"},
         headers=_h(),
-        json={"style": "coach"},
+        json={"agent": "coach"},
     )
-    assert patched.status_code == 200 and patched.json()["style"] == "coach"
+    assert patched.status_code == 200 and patched.json()["agent"] == "coach"
+    # The chat agent is the base of every chat, and no workspace picks it.
+    assert (
+        await client.patch(
+            f"/v1/workspaces/{made['id']}",
+            params={"person": "alex"},
+            headers=_h(),
+            json={"agent": "chat"},
+        )
+    ).status_code == 422
+    # Nothing is also an answer: the picker clears the agent.
+    cleared = await client.patch(
+        f"/v1/workspaces/{made['id']}", params={"person": "alex"}, headers=_h(), json={"agent": ""}
+    )
+    assert cleared.status_code == 200 and cleared.json()["agent"] == ""
 
 
 async def test_any_model_is_accepted_when_the_list_is_empty(seeded) -> None:
@@ -1214,7 +1245,12 @@ async def test_usage_group_conversation(client, seeded) -> None:
     assert stranger.status_code == 403
 
 
-async def test_options_list_the_servers_of_the_person_and_the_models(client) -> None:
+async def test_options_list_the_servers_of_the_person_and_the_models(client, tmp_path) -> None:
+    # The agents of the picker: each agent of kind ``workspace`` of the library,
+    # by slug. The chat agent is the base of every chat, so it is not one.
+    _write_agent(tmp_path, "ste", kind="workspace")
+    _write_agent(tmp_path, "coach", kind="workspace")
+    _write_agent(tmp_path, "chat", kind="chat")
     resp = await client.get("/v1/workspaces/options", params={"person": "alex"}, headers=_h())
     assert resp.status_code == 200
     body = resp.json()
@@ -1224,11 +1260,10 @@ async def test_options_list_the_servers_of_the_person_and_the_models(client) -> 
         {"id": "model-a", "name": "model-a"},
         {"id": "model-b", "name": "model-b"},
     ]
-    # One line for each writing style, in the order of the store's list. The
-    # default is first and reads "Regular".
-    assert [s["id"] for s in body["styles"]] == ["none", "ste", "coach"]
-    assert body["styles"][0]["name"] == "Regular"
-    assert all(s["description"] for s in body["styles"])
+    assert body["agents"] == [
+        {"slug": "coach", "name": "coach", "description": "A test agent."},
+        {"slug": "ste", "name": "ste", "description": "A test agent."},
+    ]
     # A server with no description shows its name. A private server is hidden.
     assert body["servers"] == [
         {"name": "tasks", "description": "Tasks and projects"},

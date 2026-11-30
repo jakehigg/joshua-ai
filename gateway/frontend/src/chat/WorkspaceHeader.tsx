@@ -1,5 +1,5 @@
 // The header of a workspace: its title and goal, and an edit drawer for the
-// goal, the servers, the model, the writing style, the notify setting and the
+// goal, the servers, the model, the agent, the notify setting and the
 // status (pause, resume, archive). The notes are a document, the pinned first
 // item of the workspace, so the drawer holds no notes field and links to that
 // document instead. The notify setting says when Joshua writes to the
@@ -22,7 +22,6 @@ import {
   type Notify,
   type NotifyMode,
   type Options,
-  type Style,
   type Workspace,
   type WorkspaceStatus,
 } from "../api/workspaces";
@@ -111,7 +110,7 @@ function EditDrawer({
   const [goal, setGoal] = useState(workspace.goal);
   const [model, setModel] = useState(workspace.model ?? "");
   const [notify, setNotify] = useState<Notify>(workspace.notify);
-  const [style, setStyle] = useState<Style>(workspace.style);
+  const [agent, setAgent] = useState(workspace.agent);
   const [servers, setServers] = useState(workspace.servers);
   const [error, setError] = useState("");
 
@@ -138,7 +137,7 @@ function EditDrawer({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (title.trim() === "") return;
-    save({ title: title.trim(), goal, model, notify, style, servers }, true);
+    save({ title: title.trim(), goal, model, notify, agent, servers }, true);
   };
 
   const setStatus = (status: WorkspaceStatus) => save({ status }, true);
@@ -148,6 +147,12 @@ function EditDrawer({
     model === "" || offered.some((m) => m.id === model)
       ? offered
       : [...offered, { id: model, name: model }];
+  // The agent of a workspace may be one the library no longer holds.
+  const library = options?.agents ?? [];
+  const agents =
+    agent === "" || library.some((a) => a.slug === agent)
+      ? library
+      : [...library, { slug: agent, name: agent, description: agent }];
   const known = new Set(options?.servers.map((s) => s.name));
   const shown = [
     ...(options?.servers ?? []),
@@ -192,17 +197,14 @@ function EditDrawer({
             </option>
           ))}
         </select>
-        <label className="j-field-label" htmlFor="ws-e-style">
-          Style
+        <label className="j-field-label" htmlFor="ws-e-agent">
+          Agent
         </label>
-        <select
-          id="ws-e-style"
-          value={style}
-          onChange={(e) => setStyle(e.target.value as Style)}
-        >
-          {(options?.styles ?? []).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
+        <select id="ws-e-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+          <option value="">No agent</option>
+          {agents.map((a) => (
+            <option key={a.slug} value={a.slug}>
+              {a.name}
             </option>
           ))}
         </select>

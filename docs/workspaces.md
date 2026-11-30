@@ -27,7 +27,7 @@ reads them.
 | `servers` | The MCP servers that the workspace uses. Only servers that every person of it may use. |
 | `model` | The model of the workspace. Empty keeps the model of the chat job. |
 | `notify` | `none` (default), `questions`, or `questions+finishes`. |
-| `style` | How Joshua writes here: `none` (default), `ste`, or `coach`. See The writing style. |
+| `agent` | The agent of the workspace: the slug of an agent of the library, or `""` (default) for none. It sets how Joshua writes here and the servers the thread may call. See [The agent](#the-agent). |
 | `status` | `active`, `paused`, or `archived`. `archived` means closed: it frees the name for a new workspace, and the closed row keeps its own slug. |
 
 An item is a link: a `kind` (`document`, `artifact`, `plan`, `wiki`,
@@ -192,44 +192,85 @@ everybody something, the agent writes in the thread.
   The server and the key of the job stay.
 - **Servers.** The servers that the workspace picked, among the servers that
   the person may use. A shared workspace keeps the servers of its create,
-  which are the servers that every person of it may use. The builtin tools
-  stay as in a normal chat, with the `workspace` tools added.
-- **Prompt.** The `dm` profile and `workspace.md`, then the file of the
-  writing style. A shared workspace takes the `group` profile,
-  `workspace.md`, `workspace_shared.md`, and then the file of the writing
-  style. `workspace_shared.md` tells the agent that several people read the
-  thread, that each message names its writer, that `send_to_normal_chat`
-  reaches one person, and when to use `notify_user`.
+  which are the servers that every person of it may use. An agent that names
+  `tools` replaces the picked servers with them, inside the servers each
+  person of the workspace may use. The builtin tools stay as in a normal chat,
+  with the `workspace` tools added.
+- **Prompt.** The `dm` profile and `workspace.md`. A shared workspace takes
+  the `group` profile, `workspace.md`, and `workspace_shared.md`, which tells
+  the agent that several people read the thread, that each message names its
+  writer, that `send_to_normal_chat` reaches one person, and when to use
+  `notify_user`. The body of the chat agent, then the body of the agent of the
+  workspace, follow the prompt files, and the workspace block comes last.
 - **Role.** A workspace thread carries the role of its people, as a group chat
   does: `member` only when every person of it is a member.
 - **Tool search.** Off when the workspace picks `workspaces.tool_search_max_servers`
   servers or fewer (default 3). On when it picks more. Core does not know how
   many tools a server has, so the rule counts servers.
-- **Changes.** A change of `servers`, `model`, or `style` applies on the next
+- **Changes.** A change of `servers`, `model`, or `agent` applies on the next
   turn. Core builds a new session and resumes the same conversation.
 
-## The writing style
+## The agent
 
-A workspace picks one writing style. The style changes how Joshua writes in
-that thread, and in the documents he writes from it. It changes no tool, no
-model, and no permission.
+A workspace runs one agent, and never more than one. The agent sets how Joshua
+writes in that thread, and in the documents he writes from it, and it sets the
+servers the thread may call. It does not set the model: the model is a setting
+of its own.
 
-| `style` | What it does |
+**An agent is a page of the wiki.** The library is `wiki/agents/<slug>.md`, so
+a member writes an agent in the viewer and edits it there. The repo ships
+`chat`, `ste`, `coach`, and `product-manager`, each written once, so an edit
+stays and a deleted one stays deleted. `wiki/agents/` follows the member rule
+of `wiki/skills/`: a member writes it, a guest reads it. The slug is
+`^[a-z0-9][a-z0-9-]{0,63}$`.
+
+```
+---
+name: Product manager
+description: Runs a release workspace, and writes in Simplified Technical English.
+kind: workspace
+tools: [developer-addon, github, tasks, documents, files, history, internet]
+---
+
+The body goes in the prompt.
+```
+
+| Field | Meaning |
 | --- | --- |
-| `none` | The default. Joshua writes as he does everywhere else. |
-| `ste` | Simplified Technical English: one idea in each sentence, the active voice, no hedges. |
-| `coach` | Interested in what the person is trying to do, gives one concrete next step, and names a weak point plainly with what to do about it. No flattery. |
+| `name` | What a person reads in the picker. The slug is the fallback. |
+| `description` | The one line under the name. |
+| `kind` | `chat`, `voice`, or `workspace`. |
+| `tools` | The servers of the session. An empty list names none. |
 
-Each style but `none` ships one file at
-`core/joshua_core/prompts/builtin/styles/<style>.md`. `STYLE_FILES` in
-`engine/profiles.py` maps the style to its file. The session appends the file
-last, after `workspace.md` and `workspace_shared.md`, so the style wins where
-it disagrees with an earlier page. `none` appends nothing, so the prompt is
-the one every other thread gets.
+**Three kinds.** `chat` is the base: every chat session runs its body, and a
+workspace agent is a layer on it. There is one. `voice` is the house voice on
+a call, the short spoken style and a narrow tool set. There is one; the
+library parses and stores it, and no call is routed to it yet. `workspace` is
+the layer a workspace picks. The session composes the body of the chat agent,
+then the body of the workspace agent, then the goal, the notes, and the items
+of the workspace. A workspace agent adds to the chat agent and never replaces
+it, so where the two disagree the workspace agent wins.
 
-A person picks the style when they create a workspace, and changes it in the
-workspace settings. The style is part of the session signature, with the
-model and the servers, so a change rebuilds the session on the next turn.
+**A picker, not a list.** A person picks the agent when they create a
+workspace, and changes it in the workspace settings. The picker holds "No
+agent" and each agent of kind `workspace` that the library holds, from
+`GET /v1/workspaces/options`. No agent means Joshua writes as he does
+everywhere else, and the workspace keeps the servers it picked. The agent is
+part of the session signature, with the model and the servers, so a change
+rebuilds the session on the next turn.
+
+**The tools of an agent are a ceiling, never a grant.** `tools` narrows what
+the workspace may call. It never widens what a person may call: the
+per-person access of each MCP server still decides, so a server that allows
+two named people stays closed to anyone else, whatever the agent says. A
+shared workspace reaches only the servers that every person of it may use. An
+agent with no `tools` changes no server, and the workspace keeps the ones it
+picked. A name that is not a gateway server (`history`, a builtin of core) is
+in every session already and narrows nothing.
+
+`core/joshua_core/agents.py` reads the library,
+`engine/workspace.py::session_servers` applies the ceiling, and
+`engine/prompts.py` puts the bodies in the prompt.
 
 ## The workspace block
 
@@ -510,8 +551,8 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | Route | Use |
 |---|---|
 | `GET /v1/workspaces?status=` | List the workspaces the person reaches, the newest activity in the thread first. |
-| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `style`, `members`. `members` makes it shared. A taken shared slug answers 409 with the slug. The create also writes the notes document and pins it as the first item. |
-| `GET`, `PATCH /v1/workspaces/{slug}` | Read or change: `title`, `goal`, `notes`, `servers`, `model`, `notify`, `style`, `status`. `notes` is the body of the notes document, which the answer also names as `notes_url`: a read gives the body, a write replaces it with every section, so the person changes a rule here. Notes longer than `workspaces.notes_max_chars` are 422. A `status` of `archived` closes it, which frees its name for a new workspace and keeps its own slug. No route changes the people, and no route changes a slug. |
+| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `agent`, `members`. `members` makes it shared. A taken shared slug answers 409 with the slug. The create also writes the notes document and pins it as the first item. |
+| `GET`, `PATCH /v1/workspaces/{slug}` | Read or change: `title`, `goal`, `notes`, `servers`, `model`, `notify`, `agent`, `status`. `notes` is the body of the notes document, which the answer also names as `notes_url`: a read gives the body, a write replaces it with every section, so the person changes a rule here. Notes longer than `workspaces.notes_max_chars` are 422. A `status` of `archived` closes it, which frees its name for a new workspace and keeps its own slug. No route changes the people, and no route changes a slug. |
 | `GET`, `POST /v1/workspaces/{slug}/items` | List or add items. The assignments container adds the outputs of a run that started in a workspace here, as the person of the run. |
 | `PATCH`, `DELETE /v1/workspaces/{slug}/items/{id}` | Change `pinned` or `seen`, or remove an item. |
 | `GET /v1/workspaces/{slug}/block` | The workspace block as text. |
@@ -553,11 +594,13 @@ person's alone: no route sets the mode of another person.
 otherwise). Every name in `members` must be a member of the roster, and never
 the reserved id `shared` (422 otherwise). `model` must be in
 `workspaces.models` when that list is not empty, and can be any text when it
-is empty. `style` must be `none`, `ste`, or `coach` (422 otherwise).
+is empty. `agent` must be the slug of an agent of the library of kind
+`workspace`, or `""` for none (422 otherwise).
 
 `GET /v1/workspaces/options` gives the servers, the models, the people, and
-`styles`: one `{id, name, description}` for each writing style, in the order
-above. The picker of the viewer shows that list.
+`agents`: one `{slug, name, description}` for each agent of kind `workspace`
+of the library, by slug. The picker of the viewer shows that list, under "No
+agent".
 
 The models are the models of the instance, each one an `{id, name}`: the `id`
 is what a workspace holds and what the model call names, and the `name` is

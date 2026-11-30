@@ -176,7 +176,7 @@ def _manager(repo: FakeRepo, tmp_path: Path, ttl: int | None, **settings_kw: Any
         repo=repo,
         settings=make_settings(**settings_kw),
         composer=FakeComposer(),
-        derive_profile=lambda person, channel, style=None: _profile_for("voice-dm", ttl),
+        derive_profile=lambda person, channel: _profile_for("voice-dm", ttl),
         agent_backend="stub",
         data_dir=tmp_path,
     )
@@ -214,3 +214,37 @@ async def test_a_deadline_of_zero_keeps_the_session(tmp_path: Path) -> None:
     managed = await manager._get_or_create(_TELEGRAM, make_conversation())
     managed.last_used -= 100_000
     assert await manager._reap_idle() == 0
+
+
+# --- the agents of a session -------------------------------------------------
+
+
+def _agent_manager(tmp_path: Path, composer: FakeComposer, job: str | None):
+    from types import SimpleNamespace
+
+    profile = SimpleNamespace(name="voice-dm", model=None, max_turns=0, idle_ttl_s=None, job=job)
+    return ConversationManager(
+        repo=FakeRepo(),
+        settings=make_settings(),
+        composer=composer,
+        derive_profile=lambda person, channel: profile,
+        agent_backend="stub",
+        data_dir=tmp_path,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_call_runs_no_agent(tmp_path: Path) -> None:
+    """The chat agent is the base of a chat session. A call keeps the house
+    voice of its own prompt files, because no voice agent is routed to it."""
+    folder = tmp_path / "wiki" / "agents"
+    folder.mkdir(parents=True)
+    (folder / "chat.md").write_text("---\nname: Chat\nkind: chat\n---\n\nThe base.\n")
+
+    spoken = FakeComposer()
+    await _agent_manager(tmp_path, spoken, "voice")._get_or_create(_TELEGRAM, make_conversation())
+    assert spoken.agents[-1] == []
+
+    typed = FakeComposer()
+    await _agent_manager(tmp_path, typed, None)._get_or_create(_TELEGRAM, make_conversation())
+    assert typed.agents[-1] == ["The base."]

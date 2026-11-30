@@ -33,7 +33,7 @@ const SHARED: Workspace = {
   servers: [],
   model: null,
   notify: "none",
-  style: "none",
+  agent: "",
   status: "active",
   shared: true,
   members: ["mia"],

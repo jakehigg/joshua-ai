@@ -26,7 +26,7 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     servers: [],
     model: null,
     notify: "none",
-    style: "none",
+    agent: "",
     status: "active",
     shared: false,
     members: [],

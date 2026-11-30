@@ -506,7 +506,8 @@ def _bootstrap_layout(settings: JoshuaConfig) -> None:
     them again. `migrate_page_links` then copies every picture a page points
     at into the wiki, so retention cannot take a picture off a page. The
     shipped documentation under `wiki/joshua-docs/` is rewritten each boot,
-    because the repo owns it.
+    because the repo owns it. The agents of `wiki/agents/` are written once
+    each, because a member owns them.
     """
     layout.bootstrap_wiki()
     layout.bootstrap_shared()
@@ -516,6 +517,9 @@ def _bootstrap_layout(settings: JoshuaConfig) -> None:
     pages = layout.bootstrap_docs()
     if pages:
         logger.info({"message": "repo docs published", "pages": pages})
+    written = layout.bootstrap_agents()
+    if written:
+        logger.info({"message": "agents published", "agents": written})
     for person in settings.people:
         layout.bootstrap_person(person.id, person.name)
     _sync_wiki_git(settings)
