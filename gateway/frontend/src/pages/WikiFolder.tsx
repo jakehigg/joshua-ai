@@ -2,6 +2,7 @@ import { useEffect } from "react";
 
 import Markdown, { wikiRewriter } from "../md/Markdown";
 import Shell from "../shell/Shell";
+import WikiTree from "../shell/WikiTree";
 import Empty from "../ui/Empty";
 import Page from "../ui/Page";
 import { Crumbs, HopLink, type Hop } from "./WikiPage";
@@ -87,14 +88,20 @@ function where(rel: string): string {
  * One folder of the wiki: the crumbs, the title, the body of its index page,
  * then the subfolders, the pages and the files. A member also gets the link
  * that starts a new page here.
+ *
+ * The root of the wiki is the page of the tree: it draws the whole wiki as
+ * blocks that open, one folder at a time (`shell/WikiTree`), in place of the
+ * two flat lists, which say the same about the root alone. The tree is the
+ * wiki page's own, so no other screen waits for it.
  */
 export default function WikiFolder({ folder }: { folder: WikiFolderData }) {
   useEffect(() => {
     document.title = folder.title;
   }, [folder.title]);
 
+  const root = folder.rel === "";
   const empty =
-    folder.folders.length === 0 && folder.pages.length === 0 && folder.files.length === 0;
+    !root && folder.folders.length === 0 && folder.pages.length === 0 && folder.files.length === 0;
   return (
     <Shell section="wiki">
       <Crumbs items={folder.crumbs} />
@@ -105,8 +112,14 @@ export default function WikiFolder({ folder }: { folder: WikiFolderData }) {
             rewriteUrl={wikiRewriter(indexFolder(folder.rel))}
           />
         )}
-        <Hops label="folders" items={folder.folders} />
-        <Hops label="pages" items={folder.pages} />
+        {root ? (
+          <WikiTree />
+        ) : (
+          <>
+            <Hops label="folders" items={folder.folders} />
+            <Hops label="pages" items={folder.pages} />
+          </>
+        )}
         <Files items={folder.files} />
         {empty && <Empty text="nothing here yet." />}
         {folder.can_create && (

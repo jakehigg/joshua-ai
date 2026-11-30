@@ -66,6 +66,14 @@ class Folder:
     pages: list[Page] = field(default_factory=list)
     files: list[File] = field(default_factory=list)
     folders: list[Folder] = field(default_factory=list)
+    # The wiki root and this folder on disk, when the walk stopped above its
+    # children (``build_tree`` with a ``depth``). :meth:`count` walks it then,
+    # so only a caller that shows the count pays for that walk. None means the
+    # children are here and :meth:`count` adds them up.
+    at: tuple[Path, Path] | None = None
+    # What that walk counted, kept so a second ask does not walk again: the
+    # folder above this one asks for the count too.
+    total: int | None = None
 
     @property
     def title(self) -> str:
@@ -78,6 +86,10 @@ class Folder:
         return "/wiki/" + (quote(self.rel) + "/" if self.rel else "")
 
     def count(self) -> int:
+        if self.at is not None:
+            if self.total is None:
+                self.total = _count_under(*self.at)
+            return self.total
         return (
             len(self.pages)
             + len(self.files)
@@ -141,11 +153,18 @@ def _file(wiki: Path, file: Path) -> File:
 # -- the tree ---------------------------------------------------------------
 
 
-def build_tree(wiki: Path, rel: str = "") -> Folder | None:
+def build_tree(wiki: Path, rel: str = "", *, depth: int | None = None) -> Folder | None:
     """The folder at ``rel`` (``""`` for the whole wiki) with its pages, its
     subfolders, and each subfolder's index page. None when it is not a folder
     or names a hidden entry. A page beside a folder of the same name is that
-    folder's index and is not listed among the pages."""
+    folder's index and is not listed among the pages.
+
+    ``depth`` is how many levels of folder the walk fills: 1 is this folder
+    alone, with each subfolder named and titled but holding none of its own
+    children, and None, the default, is the whole tree. A page title comes
+    from the file, so the whole tree reads every page of the wiki, where one
+    level reads the pages of one folder. A subfolder the walk did not fill
+    still answers :meth:`Folder.count`, by walking itself when it is asked."""
     directory = wiki / rel if rel else wiki
     if not directory.is_dir() or (rel and is_hidden(directory, wiki)):
         return None
@@ -157,11 +176,32 @@ def build_tree(wiki: Path, rel: str = "") -> Folder | None:
             folder.index = _page(wiki, index_file)
     elif (wiki / "Home.md").is_file():
         folder.index = _page(wiki, wiki / "Home.md")
-    _fill(wiki, directory, folder)
+    _fill(wiki, directory, folder, depth)
     return folder
 
 
-def _fill(wiki: Path, directory: Path, folder: Folder) -> None:
+def _count_under(wiki: Path, directory: Path) -> int:
+    """How many visible files the folder holds, down the whole tree.
+
+    It is what :meth:`Folder.count` adds up, for a folder the walk did not
+    fill: the same files, counted without reading one of them. A caller that
+    does not ask for the count never walks it."""
+    total = 0
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return 0
+    for entry in entries:
+        if is_hidden(entry, wiki):
+            continue
+        if entry.is_dir():
+            total += _count_under(wiki, entry)
+        elif not is_meta(entry):
+            total += 1
+    return total
+
+
+def _fill(wiki: Path, directory: Path, folder: Folder, depth: int | None = None) -> None:
     try:
         entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
     except OSError:
@@ -186,7 +226,13 @@ def _fill(wiki: Path, directory: Path, folder: Folder) -> None:
         index_file = directory / f"{sub.name}.md"
         if index_file.is_file():
             child.index = _page(wiki, index_file)
-        _fill(wiki, sub, child)
+        if depth is None or depth > 1:
+            _fill(wiki, sub, child, None if depth is None else depth - 1)
+        else:
+            # The walk stops here: the child is named, and its own children
+            # come from the next call. It keeps where it is, so a caller that
+            # shows how many files it holds can count them.
+            child.at = (wiki, sub)
         folder.folders.append(child)
 
 
@@ -219,11 +265,14 @@ def siblings(wiki: Path, rel: str) -> list[dict[str, str]]:
     """The other pages in the folder of the page at ``rel``, and the folders
     beside it, as one list of ``{"title", "url"}`` values. The title of a
     folder ends with ``/``, because the list holds both kinds. Empty when
-    there is no sibling."""
+    there is no sibling.
+
+    The list holds one folder, so the walk fills one level and reads no page
+    under the folders beside this one."""
     folder_rel = str(Path(rel).parent.as_posix()) if "/" in rel else ""
     if folder_rel == ".":
         folder_rel = ""
-    folder = build_tree(wiki, folder_rel)
+    folder = build_tree(wiki, folder_rel, depth=1)
     if folder is None:
         return []
     items = [

@@ -930,6 +930,24 @@ or `.webp`; a `.pdf` returns its extracted text (the first 20 pages, capped at
 256 KB); another type returns text when it is UTF-8 and 256 KB or less, else
 metadata only.
 
+`read_file` gives a long file one window of lines at a time. `offset` is the
+first line, counted from 1; `limit` is how many lines. A call with no `limit`
+takes `files.read_default_lines` lines, and a cut read starts with a header
+that names the lines it has, how many lines the file has, and how to ask for
+the rest: `offset` for the next window, a larger `limit` for a longer one, and
+`limit: 0` for the whole file. One whole long page in one tool result is most
+of the context of a session, and a session that read it once reads it again
+after a reset.
+
+| Knob | Default | Effect |
+|---|---|---|
+| `files.read_default_lines` | `500` | The lines one `read_file` with no `limit` gives back. `0` turns the window off, so such a read gives the whole file. |
+
+```yaml
+files:
+  read_default_lines: 500
+```
+
 `save_attachment(path)` copies a file from `people/<id>/attachments/` or
 `shared/attachments/` into `wiki/attachments/YYYY/MM/`, and returns the wiki
 path and a markdown link for the page. Member only. The file that arrived is
@@ -1376,6 +1394,7 @@ person makes a workspace.
 | `notes_max_chars` | `16000` | The size limit of the notes of a workspace. The tools refuse a longer text, and the route answers 422. Between 1000 and 64000. |
 | `auto_continue_max` | `3` | When a workspace turn uses all of its `max_turns` and its wrap-up asks to go on, core starts one more turn. This is the number of such turns in a row; a message of a person starts the count again. `0` turns it off. |
 | `tool_search_max_servers` | `3` | A workspace that picks this many servers or fewer runs with tool search off. More servers turn it on. |
+| `tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead: ask the tool again for a smaller part, or give the reading to a subagent. It bounds the file, the pipeline log, and the task that one call brings into the thread. The cut is for a workspace turn alone; every other chat gets the whole result. `0` turns it off. |
 | `viewer_url` | none | The public address of the viewer. `send_to_normal_chat` adds the link `<viewer_url>/chat/w/<owner>/<slug>`, with `shared` for the owner of a shared workspace. Without it, the message has the path only. |
 | `hint_sim` | `0.70` | The similarity over which normal chat gets the line "May relate to workspace X", from the `workspaces` record of the index. Between 0 and 1. |
 | `tasks_url` | none | The address of the tasks addon (`http` or `https`). With it, the block of a workspace with a `tasks_project` item lists up to 3 next steps from `GET <tasks_url>/api/next-steps`, with a 2 second timeout. Without it, the section is off. |
@@ -1387,6 +1406,7 @@ workspaces:
   context_cap: 150000
   max_turns: 50
   tool_search_max_servers: 3
+  tool_result_max_chars: 20000
   viewer_url: https://joshua.example.org
   hint_sim: 0.70
   tasks_url: http://tasks:8000

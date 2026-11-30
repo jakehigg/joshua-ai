@@ -31,11 +31,24 @@ const FOLDER: WikiFolderData = {
   new_url: "/new?folder=recipes",
 };
 
+/** The root of the wiki tree, which the page of the root reads. */
+const TREE = {
+  title: "wiki",
+  rel: "",
+  url: "/wiki/",
+  count: 1,
+  children: [{ title: "journal", rel: "journal", url: "/journal", count: 7, children: [] }],
+};
+
+function json(body: unknown): Response {
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+}
+
 function show(folder: WikiFolderData) {
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(SESSION), { headers: { "Content-Type": "application/json" } }),
+    vi.fn((path: string) =>
+      Promise.resolve(json(String(path).startsWith("/api/v1/wiki/tree") ? TREE : SESSION)),
     ),
   );
   return render(
@@ -75,7 +88,7 @@ describe("one folder of the wiki", () => {
     expect(link.getAttribute("href")).toEqual("/new?folder=recipes");
   });
 
-  it("says the wiki at the root, and links the journal as a feed", () => {
+  it("draws the tree at the root, in place of the two flat lists", async () => {
     show({
       ...FOLDER,
       rel: "",
@@ -83,12 +96,17 @@ describe("one folder of the wiki", () => {
       crumbs: [],
       index_markdown: null,
       folders: [{ title: "journal", url: "/journal" }],
+      pages: [{ title: "Loose", url: "/wiki/loose-page.md" }],
+      files: [],
       new_url: "/new",
     });
 
     expect(document.querySelector("article.j-prose")).toBeNull();
-    const journal = screen.getByText("journal");
+    // The journal comes from the tree, and the flat lists are not drawn.
+    const journal = await screen.findByText("journal");
     expect(journal.getAttribute("href")).toEqual("/journal");
+    expect(screen.queryByText("folders")).toBeNull();
+    expect(screen.queryByText("pages")).toBeNull();
     expect(screen.getByText("new page in the wiki").getAttribute("href")).toEqual("/new");
   });
 

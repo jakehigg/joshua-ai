@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import Me, { type MePerson } from "./Me";
 import type { Session } from "../shell/Shell";
-import type { TreeNode } from "../shell/WikiTree";
 
 const SESSION: Session = {
   person: { id: "alex", name: "Alex", role: "member" },
@@ -21,14 +20,6 @@ const ME: MePerson = {
   attachments: [{ path: "2026/11/photo.jpg", url: "/attachments/2026/11/photo.jpg" }],
 };
 
-const TREE: TreeNode = {
-  title: "wiki",
-  rel: "",
-  url: "/wiki/",
-  count: 1,
-  children: [{ title: "Home", rel: "Home.md", url: "/wiki/Home.md", count: 0, children: [] }],
-};
-
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     headers: { "Content-Type": "application/json" },
@@ -41,9 +32,6 @@ function stubRoutes(me: MePerson): void {
     vi.fn((path: string) => {
       if (path === "/api/v1/me") {
         return Promise.resolve(json(me));
-      }
-      if (path === "/api/v1/wiki/tree") {
-        return Promise.resolve(json(TREE));
       }
       return Promise.resolve(json(SESSION));
     }),
@@ -63,7 +51,7 @@ afterEach(() => {
 });
 
 describe("the page of the person", () => {
-  it("shows the name, the profile, the journal, the attachments and the tree", async () => {
+  it("shows the name, the profile, the journal and the attachments", async () => {
     stubRoutes(ME);
 
     page();
@@ -77,7 +65,6 @@ describe("the page of the person", () => {
     expect(screen.getByText("2026/11/photo.jpg").getAttribute("href")).toEqual(
       "/attachments/2026/11/photo.jpg",
     );
-    expect(await screen.findByText("Home")).toBeDefined();
     expect(document.title).toEqual("Alex");
   });
 
@@ -107,8 +94,8 @@ describe("the page of the person", () => {
   it("says what went wrong when the viewer refuses", async () => {
     vi.stubGlobal(
       "fetch",
-      // A Response gives its body once, and the page reads three routes, so
-      // each call needs one of its own.
+      // A Response gives its body once, and the page reads more than one
+      // route, so each call needs one of its own.
       vi.fn(() =>
         Promise.resolve(
           new Response(JSON.stringify({ error: "forbidden" }), {

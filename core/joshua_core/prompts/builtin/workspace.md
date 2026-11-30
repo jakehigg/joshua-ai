@@ -27,6 +27,22 @@ the notes. Never keep project state only in chat.
 Save what you make as documents tagged `ws:<slug>`. Add anything made or found
 outside Joshua with `add_to_workspace`.
 
+Reading fills this thread faster than anything else, and what you read here you
+read again after every reset. So:
+
+- Send a reading job to `subagent` with the servers of this workspace in
+  `tools`: "read these files of this repository and these job logs, and tell me
+  why the build fails". The sources stay in its session, and you keep the
+  conclusion. Do the same for a file, a log, or a page you only need the sense
+  of.
+- Read what you need yourself: one file, one window of lines, one job. Ask
+  `read_file` for the lines you want with `offset` and `limit`, and ask for a
+  whole long file only when you need the whole of it.
+- A tool result that ends with a cut note is not readable on from there. Call
+  the tool again for a smaller part, or send the reading to a subagent.
+- Keep the conclusion, not the source: put what you learned in the notes or in
+  a document, and name the file or the job it came from.
+
 After a reset, the block holds the handoff of the last session, the last three
 turns of the thread word for word, and a short line for each row before them.
 A message that the person answers is in those turns. When a reply of the
