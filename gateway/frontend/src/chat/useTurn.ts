@@ -46,8 +46,9 @@
 //
 // A message written while a turn runs is not refused: send() holds it on the
 // server (`held`, the hold of this thread) instead of starting a second turn,
-// and the screen shows it as waiting. The hold is the server's, so a reload
-// or a closed tab keeps it. dropHeld() takes one back before it goes.
+// and the screen shows it as waiting. The hold is the server's and is in its
+// database, so a reload, a closed tab, and a restart of Joshua all keep it.
+// dropHeld() takes one back before it goes.
 // flushHeld() empties the hold and sends every held message as one turn, in
 // order, one per line: the page calls it once no turn of the thread runs any
 // more. The server empties the hold in one step, so two screens never send
@@ -58,6 +59,13 @@
 // with a ticket, and the turn that sends the taken text carries it as
 // `heldTake`: the files follow the ticket, so the page never names a stored
 // file.
+//
+// A waiting message the server gives up on comes back whole: every hold
+// answer carries the dropped messages with their full text, and `dropped`
+// keeps them on screen as a row of their own. sendDropped() sends one again,
+// in one action, and forgetDropped() throws it away. A hold write the server
+// refuses — a full hold — comes back the same way, so the words of a message
+// are never lost on this screen.
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { holdReload } from "../pwa";
@@ -112,6 +120,13 @@ export interface Turn {
   // Sends every held message as one turn. It does nothing while a turn of
   // this screen runs, or while another flush is going out.
   flushHeld: () => void;
+  // The messages that were not sent, with their full text, newest last: what
+  // the server dropped, and what a refused hold gave back.
+  dropped: Held[];
+  // Sends one of them again, in one action.
+  sendDropped: (id: string) => void;
+  // Throws one of them away.
+  forgetDropped: (id: string) => void;
 }
 
 function errorText(err: unknown, fallback: string): string {
@@ -119,11 +134,12 @@ function errorText(err: unknown, fallback: string): string {
 }
 
 // What the person is told about the messages the server dropped because they
-// waited past its limit. Null when it dropped none.
+// waited past its limit. The words themselves come back as a row of the list,
+// so the toast only points at it. Null when it dropped none.
 export function droppedText(dropped: Held[]): string | null {
   if (dropped.length === 0) return null;
-  if (dropped.length === 1) return "A waiting message waited too long and was not sent";
-  return `${dropped.length} waiting messages waited too long and were not sent`;
+  if (dropped.length === 1) return "A waiting message was not sent — its text is below";
+  return `${dropped.length} waiting messages were not sent — their text is below`;
 }
 
 export function useTurn(
@@ -140,6 +156,11 @@ export function useTurn(
 ): Turn {
   const [running, setRunning] = useState(false);
   const [held, setHeld] = useState<HeldMessage[]>([]);
+  const [dropped, setDropped] = useState<Held[]>([]);
+  // The rows that were not sent, as they are now: a send again reads the one
+  // the person pressed without waiting for a render.
+  const droppedRef = useRef<Held[]>([]);
+  droppedRef.current = dropped;
   const otherTurnRef = useRef(otherTurn);
   otherTurnRef.current = otherTurn;
   const flushingRef = useRef(false);
@@ -171,9 +192,12 @@ export function useTurn(
   );
 
   // A message the server dropped because it waited too long never goes on its
-  // own, so the person is told that it was not sent.
-  const tellDropped = useCallback((dropped: Held[]) => {
-    const text = droppedText(dropped);
+  // own. It comes back with its full text: the screen keeps it as a row the
+  // person sends again, and the toast says that it is there.
+  const tellDropped = useCallback((list: Held[]) => {
+    if (list.length === 0) return;
+    setDropped((shown) => [...shown, ...list]);
+    const text = droppedText(list);
     if (text) onRefusedRef.current?.(text);
   }, []);
 
@@ -220,7 +244,10 @@ export function useTurn(
         setHeld((shown) => [...list, ...shown.filter((m) => m.sending && m.id !== localId)]);
         tellDropped(dropped);
       } catch (err) {
+        // The server would not hold it. The words come back as a row of their
+        // own, so the person sends them again instead of writing them twice.
         setHeld((shown) => shown.filter((m) => m.id !== localId));
+        setDropped((shown) => [...shown, { id: localId, text, at: new Date().toISOString() }]);
         onRefusedRef.current?.(errorText(err, "the message could not be held"));
       } finally {
         if (file) setUpload(null);
@@ -484,7 +511,33 @@ export function useTurn(
     [send, setMessages],
   );
 
+  // A message that was not sent goes again with one action: it leaves the
+  // row and takes the path of any other send, so it waits in the hold when a
+  // turn runs now.
+  const sendDropped = useCallback((id: string) => {
+    const message = droppedRef.current.find((m) => m.id === id);
+    if (!message) return;
+    setDropped((shown) => shown.filter((m) => m.id !== id));
+    sendRef.current(message.text, null);
+  }, []);
+
+  const forgetDropped = useCallback((id: string) => {
+    setDropped((shown) => shown.filter((m) => m.id !== id));
+  }, []);
+
   const isRunning = useCallback(() => runningRef.current, []);
 
-  return { running, upload, isRunning, send, retry, held, dropHeld, flushHeld };
+  return {
+    running,
+    upload,
+    isRunning,
+    send,
+    retry,
+    held,
+    dropHeld,
+    flushHeld,
+    dropped,
+    sendDropped,
+    forgetDropped,
+  };
 }

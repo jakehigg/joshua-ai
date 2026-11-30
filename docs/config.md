@@ -1342,13 +1342,14 @@ A long conversation makes every model call read its whole history. The cap ends 
 ## Waiting for the running turn
 
 A message that arrives while a turn of its conversation runs joins the next
-turn. In the web chat it waits in the hold of the thread; on every other
+turn. In the web chat it waits in the hold of the thread, a table of core's
+database, so a restart of core keeps it; on every other
 channel core folds it into the next turn itself. A waiting message keeps its
 file, and the next turn carries it.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `core.hold_max_age_s` | `900` | Seconds a message may wait for the running turn of its thread. Core drops one that waited longer and tells the person, so a page or an app that was away for hours never sends it as if it had just been written. It is also how long core keeps the ticket a hold take gives for the files it released. `0` turns the limit off. |
+| `core.hold_max_age_s` | `86400` | Seconds a hold keeps a message that no running turn can take any more. A held message waits as long as the turn of its thread runs, and the end of each turn starts this limit again, so a turn of hours never costs a waiting message its place. Core drops one that waited longer than this and gives it back with its full text, so a page or an app that was away for a day never sends it as if it had just been written, and the person still has the words. It is also how long core keeps the ticket a hold take gives for the files it released. `0` turns the limit off. |
 
 [contracts.md](contracts.md#the-hold-of-a-chat-thread) has the routes and the
 answers.

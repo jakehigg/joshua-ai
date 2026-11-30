@@ -542,6 +542,137 @@ class Repo:
             )
             return await cur.fetchone() is not None
 
+    # --- the hold of a chat thread -----------------------------------------
+
+    async def hold_message(
+        self,
+        *,
+        hold_id: str,
+        channel: str,
+        person_id: str,
+        text: str,
+        attachments: list[dict[str, Any]] | None = None,
+        max_held: int,
+    ) -> dict[str, Any] | None:
+        """Write one waiting message of a thread, or None when the thread
+        already holds ``max_held`` of them.
+
+        The count and the insert are one statement, so two calls at once
+        cannot take the same last place.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO held_message (id, channel, person_id, text, attachments)
+                SELECT %s, %s, %s, %s, %s
+                WHERE (
+                    SELECT count(*) FROM held_message
+                    WHERE channel = %s AND person_id = %s AND state = 'waiting'
+                ) < %s
+                RETURNING *
+                """,
+                (
+                    hold_id,
+                    channel,
+                    person_id,
+                    text,
+                    Json(attachments or []),
+                    channel,
+                    person_id,
+                    max_held,
+                ),
+            )
+            return await cur.fetchone()
+
+    async def held_messages(self, channel: str, person_id: str) -> list[dict[str, Any]]:
+        """The messages a thread holds, oldest first."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM held_message
+                WHERE channel = %s AND person_id = %s AND state = 'waiting'
+                ORDER BY held_at, id
+                """,
+                (channel, person_id),
+            )
+            return list(await cur.fetchall())
+
+    async def delete_held_message(self, channel: str, person_id: str, hold_id: str) -> bool:
+        """Take one waiting message of a thread back, before it goes. False
+        when the hold has no such message."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                DELETE FROM held_message
+                WHERE id = %s AND channel = %s AND person_id = %s AND state = 'waiting'
+                RETURNING id
+                """,
+                (hold_id, channel, person_id),
+            )
+            return await cur.fetchone() is not None
+
+    async def take_held_messages(self, channel: str, person_id: str) -> list[dict[str, Any]]:
+        """Empty the hold of a thread and return what was in it, oldest first.
+
+        The delete and the read are one statement, so two callers never send
+        the same held message twice.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                DELETE FROM held_message
+                WHERE channel = %s AND person_id = %s AND state = 'waiting'
+                RETURNING *
+                """,
+                (channel, person_id),
+            )
+            rows = list(await cur.fetchall())
+        return sorted(rows, key=lambda row: (row["held_at"], row["id"]))
+
+    async def drop_aged_held_messages(self, channel: str, person_id: str, max_age_s: float) -> int:
+        """Mark dropped every waiting message of a thread whose age limit ran
+        out, and return how many. A dropped row keeps its full text until a
+        client reads it."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE held_message SET state = 'dropped'
+                WHERE channel = %s AND person_id = %s AND state = 'waiting'
+                  AND waiting_since < now() - make_interval(secs => %s)
+                """,
+                (channel, person_id, max_age_s),
+            )
+            return cur.rowcount
+
+    async def take_dropped_held_messages(
+        self, channel: str, person_id: str
+    ) -> list[dict[str, Any]]:
+        """The dropped messages of a thread, oldest first, once: the read
+        deletes them, so a client is told of each one time, with its text."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                DELETE FROM held_message
+                WHERE channel = %s AND person_id = %s AND state = 'dropped'
+                RETURNING *
+                """,
+                (channel, person_id),
+            )
+            rows = list(await cur.fetchall())
+        return sorted(rows, key=lambda row: (row["held_at"], row["id"]))
+
+    async def wake_held_messages(self, channel: str, person_id: str) -> None:
+        """Start the age limit of the hold of a thread again: a turn of that
+        thread has ended, so what waited for it now waits for the next one."""
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                """
+                UPDATE held_message SET waiting_since = now()
+                WHERE channel = %s AND person_id = %s AND state = 'waiting'
+                """,
+                (channel, person_id),
+            )
+
     # --- conversations -----------------------------------------------------
 
     async def _select_conversation(

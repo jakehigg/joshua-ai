@@ -613,6 +613,13 @@ li.a-line:hover > .v-plus, .v-plus:focus-visible { opacity: 1; }
   color: var(--j-muted);
   font-size: 0.8125rem;
 }
+/* A message that was not sent: its words wait here for Send again. */
+.chat-screen .msg-dropped .bubble {
+  opacity: 0.7;
+}
+.chat-screen .dropped-note {
+  color: var(--j-bad);
+}
 .chat-screen .working {
   display: flex;
   align-items: center;

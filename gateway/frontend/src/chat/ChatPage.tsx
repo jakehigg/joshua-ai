@@ -47,11 +47,14 @@
 // workspace. A send clears it.
 //
 // A message written while a turn runs is taken and waits: the hold of the
-// thread, which lives on the server (useTurn.ts), so a reload or a closed tab
-// keeps it. The list ends with each waiting message, and each can be taken
-// back. As soon as no turn of the thread runs — the one this screen streams,
-// and the `pending` one of the history, which another device may have sent —
-// every waiting message goes as one turn, with no action from the person.
+// thread, which lives in the database of the server (useTurn.ts), so a
+// reload, a closed tab and a restart of Joshua all keep it. The list ends
+// with each waiting message, and each can be taken back. As soon as no turn
+// of the thread runs — the one this screen streams, and the `pending` one of
+// the history, which another device may have sent — every waiting message
+// goes as one turn, with no action from the person. A waiting message that
+// was not sent after all comes back whole: its row carries the full text, a
+// toast points at it, and Send again sends those words as a new message.
 //
 // While the newest row of a workspace thread is on screen, the screen marks
 // that thread read up to it, so the list of the sidebar stops counting it. The
@@ -465,6 +468,9 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
             pending={turn.running ? null : view.pending}
             held={turn.held}
             onDropHeld={turn.dropHeld}
+            dropped={turn.dropped}
+            onSendDropped={turn.sendDropped}
+            onForgetDropped={turn.forgetDropped}
             me={me}
             shared={ws?.shared ?? false}
             onRead={onRead}

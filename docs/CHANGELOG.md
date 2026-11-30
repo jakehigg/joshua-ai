@@ -129,6 +129,17 @@ with the images and the packaged chart, are at
   flight both carry the state of the file. A PDF and a text file show their
   chip, in the composer and in the message. See
   [channels.md](channels.md#attachments).
+- **A message written while a turn runs is never lost.** The hold of a chat
+  thread is a table of core's database, with the text, the time and the files
+  of each waiting message, so a restart of Joshua keeps every one of them: the
+  chat shows them again and the next turn sends them. A held message now waits
+  as long as the turn of its thread runs, however long that turn takes, and
+  `core.hold_max_age_s` is the age limit of a hold no running turn can take
+  any more, one day by default. A message the limit does drop comes back with
+  its full text: the chat shows the words as a row with a Send again action,
+  and on another channel Joshua sends the text back under the line that says
+  it waited too long. See
+  [contracts.md](contracts.md#the-hold-of-a-chat-thread).
 
 ## 0.4.3 - 2026-11-27
 

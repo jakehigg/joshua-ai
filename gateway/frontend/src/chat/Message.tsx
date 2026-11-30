@@ -33,7 +33,9 @@
 // address answers and then swaps to it, so the picture never blinks out.
 // A turn that waits for another turn of the conversation says so.
 // A message written while a turn runs (`Held`) is a person bubble that says
-// it waits, with a button to take it back.
+// it waits, with a button to take it back. A message that was not sent
+// (`Dropped`) is the same bubble with its full text and a Send again button,
+// so the words always come back to the person.
 //
 // In the thread of a shared workspace a person row carries `who`, the name of
 // the person who wrote it. The thread then reads like a group messaging app:
@@ -46,7 +48,7 @@
 // person at the right, Joshua full width, and no name.
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type { FileRef } from "../api/client";
+import type { FileRef, Held } from "../api/client";
 import { NO_CAPTION, type ChatMessage, type HeldMessage } from "./store";
 import { fileSize } from "./fileSize";
 import { useDocumentPanel } from "./DocumentPanel";
@@ -125,6 +127,53 @@ export function Held({
           aria-label={`Remove the waiting message: ${message.text}`}
         >
           Remove
+        </button>
+      </div>
+    </article>
+  );
+}
+
+// A message that was not sent, with its full text: one the hold gave up on,
+// or one the server would not hold. Send again sends the same words as a new
+// message, and Discard throws them away. A file of the message is named, and
+// the person attaches it again if it still matters.
+export function Dropped({
+  message,
+  onSend,
+  onForget,
+}: {
+  message: Held;
+  onSend: (id: string) => void;
+  onForget: (id: string) => void;
+}) {
+  const names = message.attachments?.map((file) => file.name) ?? [];
+  return (
+    <article className="msg msg-person msg-dropped">
+      {names.length > 0 && (
+        <div className="msg-media">
+          {names.map((name) => (
+            <FileChip key={name} name={name} />
+          ))}
+        </div>
+      )}
+      <div className="bubble">{message.text}</div>
+      <div className="held-note dropped-note">
+        <span>Not sent: it waited too long</span>
+        <button
+          type="button"
+          className="retry"
+          onClick={() => onSend(message.id)}
+          aria-label={`Send again: ${message.text}`}
+        >
+          Send again
+        </button>
+        <button
+          type="button"
+          className="retry"
+          onClick={() => onForget(message.id)}
+          aria-label={`Discard the message that was not sent: ${message.text}`}
+        >
+          Discard
         </button>
       </div>
     </article>

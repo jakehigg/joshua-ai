@@ -22,14 +22,16 @@
 //
 // `held` are the messages written while a turn runs. They end the list, each
 // marked as waiting, with a button that takes one back before it goes.
+// `dropped` are the messages that were not sent, after them: each shows its
+// full text, with a button that sends it again and one that throws it away.
 //
 // While the newest row of the thread is on screen, the list says so with
 // `onRead`, so the screen can mark the thread read up to that row.
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Pending } from "../api/client";
+import type { Held as HeldRow, Pending } from "../api/client";
 import type { ChatMessage, HeldMessage } from "./store";
-import { Held, Message, Working } from "./Message";
+import { Dropped, Held, Message, Working } from "./Message";
 import { formatStamp, needsStamp } from "./stamps";
 import { toneOf } from "./tone";
 import type { LoadStatus } from "./useHistory";
@@ -87,6 +89,10 @@ interface Props {
   pending?: Pending | null;
   held?: HeldMessage[];
   onDropHeld?: (id: string) => void;
+  /** The messages that were not sent, with their full text. */
+  dropped?: HeldRow[];
+  onSendDropped?: (id: string) => void;
+  onForgetDropped?: (id: string) => void;
   /** The name of the signed-in person: their own messages take the right. */
   me?: string;
   /** The thread of a shared workspace: several people write in it. */
@@ -113,6 +119,9 @@ export function MessageList({
   pending = null,
   held = [],
   onDropHeld,
+  dropped = [],
+  onSendDropped,
+  onForgetDropped,
   me,
   shared = false,
   onRead,
@@ -310,6 +319,14 @@ export function MessageList({
           )}
           {held.map((m) => (
             <Held key={m.id} message={m} onRemove={(id) => onDropHeld?.(id)} />
+          ))}
+          {dropped.map((m) => (
+            <Dropped
+              key={m.id}
+              message={m}
+              onSend={(id) => onSendDropped?.(id)}
+              onForget={(id) => onForgetDropped?.(id)}
+            />
           ))}
         </div>
       </div>

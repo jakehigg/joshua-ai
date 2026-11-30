@@ -36,9 +36,16 @@ const DOC = { title: "Pumpkin soup", kind: "artifact", status: "draft", updated:
 
 // The hold of the thread, as the viewer's routes answer for it: list, add,
 // take (which empties it and joins the messages, one per line), and remove.
-function holdFake(initial: string[] = []) {
+function holdFake(initial: string[] = [], dropped: { id: string; text: string; at: string }[] = []) {
   let held = initial.map((text, i) => ({ id: `h${i + 1}`, text, at: "2026-01-01T10:00:00Z" }));
   let next = held.length;
+  // What the hold gave up on. Every answer carries it with its full text, and
+  // the server gives each dropped message once.
+  const take = () => {
+    const list = dropped;
+    dropped = [];
+    return list;
+  };
   return {
     texts: () => held.map((m) => m.text),
     handle(url: URL, init?: RequestInit) {
@@ -48,13 +55,13 @@ function holdFake(initial: string[] = []) {
       } else if (url.pathname.endsWith("/held/take")) {
         const text = held.map((m) => m.text).join("\n");
         held = [];
-        return json({ text, held: [] });
+        return json({ text, held: [], dropped: take() });
       } else if (init?.method === "POST") {
         next += 1;
         const { text } = JSON.parse(String(init.body)) as { text: string };
         held = [...held, { id: `h${next}`, text, at: "2026-01-01T10:00:00Z" }];
       }
-      return json({ held });
+      return json({ held, dropped: take() });
     },
   };
 }
@@ -68,10 +75,11 @@ function backend(
   history: (url: URL) => Response | Promise<Response>,
   answer = "the answer",
   held: string[] = [],
+  dropped: { id: string; text: string; at: string }[] = [],
 ) {
   const enc = new TextEncoder();
   let release: () => void = () => undefined;
-  const hold = holdFake(held);
+  const hold = holdFake(held, dropped);
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://test");
     if (url.pathname.endsWith("/history")) return history(url);
@@ -993,5 +1001,24 @@ describe("ChatPage held messages", () => {
     await advance(POLL_MS);
     expect(turnBodies()).toEqual([{ text: "second\nthird\nfourth" }]);
     expect(screen.queryByText(WAITING)).toBeNull();
+  });
+
+  it("gives back the text of a message the hold dropped, and sends it again", async () => {
+    const empty = () => json({ messages: [], nextBefore: null, pending: null });
+    const { turnBodies } = backend(empty, "the answer", [], [
+      { id: "h0", text: "the important thing", at: "2026-01-01T02:00:00Z" },
+    ]);
+    open();
+    await advance(0);
+    // The words of the message are on screen, not only a toast with a count.
+    expect(screen.getByText("the important thing")).toBeTruthy();
+    expect(screen.getByText("A waiting message was not sent — its text is below")).toBeTruthy();
+    expect(turnBodies()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send again: the important thing" }));
+    await advance(0);
+    // One action sends the same words as a new turn.
+    expect(turnBodies()).toEqual([{ text: "the important thing" }]);
+    expect(screen.queryByRole("button", { name: "Send again: the important thing" })).toBeNull();
   });
 });

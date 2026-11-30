@@ -38,31 +38,38 @@ a turn of that thread was still running. The hold lives here and not in the
 page, so a reload or a closed tab never loses a message. ``POST`` adds one,
 ``GET`` lists them, ``DELETE`` takes one back before it goes, and
 ``POST /v1/holds/take`` empties the hold and returns its messages joined in
-order, one per line, for the client to send as one turn. The hold lives in
-memory, as the turns in flight do, so a restart of core clears it.
+order, one per line, for the client to send as one turn. The hold is a table
+of the database (``held_message``), so a restart of core keeps every waiting
+message: a client reads it again, and the next turn of the thread sends it.
 
-A message that waited longer than ``core.hold_max_age_s`` is dropped, and
-every answer of the hold routes carries it in ``dropped``, so the person is
-told that it was not sent. A held message goes with the next turn or it is
-dropped; it never runs hours later on its own.
+A held message waits as long as the turn of its thread runs, however long that
+takes. ``core.hold_max_age_s`` is the age limit of a hold that no running turn
+can take any more, and the end of each turn of a thread starts that clock
+again. A message past the limit is dropped, and every answer of the hold
+routes carries it in ``dropped`` with its full text, once, so the person gets
+the words back and one action sends them again. A held message goes with the
+next turn or it comes back; it is never lost.
 
 A held message carries the files that came with it: channels lands a file
 before it holds the message, and ``POST /v1/holds`` takes the stored
 attachments beside the text. A client reads only the name and the type of
 each, never a stored path. ``POST /v1/holds/take`` answers with a
 ``take_ticket`` when a taken message carried a file, and the next turn sends
-that ticket as ``held_take``. Core keeps the ticket for
-``core.hold_max_age_s``, against the channel and the person of the take, and
-redeems it once: an unknown, a used, or a foreign ticket refuses the turn with
-``unknown_hold_take``. The ticket is the whole path from the browser to a
-stored file, so a turn can never name an attachment of its own.
+that ticket as ``held_take``. Core keeps the ticket in memory for
+``core.hold_max_age_s``, as long as a hold keeps a message, against the
+channel and the person of the take, and redeems it once: an unknown, a used,
+or a foreign ticket refuses the turn with ``unknown_hold_take``. The ticket is
+the whole path from the browser to a stored file, so a turn can never name an
+attachment of its own.
 
 A message that arrives on a channel while a turn of that conversation runs is
 folded in the same way: ``accept`` puts it in the fold of its conversation
 instead of starting a second turn, and the end of the running turn sends
 everything that waited as one turn, in order, one message per line. The fold
 is per sender, so a group thread never puts the words of one person in the
-mouth of another, and it carries the attachments of each folded message.
+mouth of another, and it carries the attachments of each folded message. A
+folded message past the age limit is dropped, and the channel is sent the
+text of each dropped message, so those words come back too.
 
 ``/v1/drafts`` is the other half of a composer: the text a person wrote and
 did not send. ``GET`` reads the draft of one thread and person, and ``POST``
@@ -109,22 +116,34 @@ SEEN_TTL_SECONDS = 900
 TURN_FAILED = FAILED_REPLY
 
 # How many messages one thread may hold, and how long one of them may be.
+# The hold is capped by size, not by time: a message waits as long as the turn
+# of its thread runs.
 HOLD_MAX = 20
 HOLD_MAX_CHARS = 8000
-# How long a message may wait for the running turn, when the settings say
-# nothing. ``core.hold_max_age_s`` is the setting.
-HOLD_MAX_AGE_S = 900.0
+# How long a message may wait once no running turn can take it, when the
+# settings say nothing. ``core.hold_max_age_s`` is the setting.
+HOLD_MAX_AGE_S = 86400.0
 
 # How long a draft is kept, and how long one may be. ``core.draft_max_age_s``
 # is the setting for the age.
 DRAFT_MAX_AGE_S = 604800.0
 DRAFT_MAX_CHARS = 8000
 
-# What a channel is told about a folded message that waited too long.
+# What a channel is told about a folded message that waited too long. The text
+# of each dropped message follows it, so the words are never lost.
 HOLD_DROPPED = (
     "A message that arrived while I was working waited too long, so I did not run it. "
-    "Send it again if it still matters."
+    "Here it is again — send it back to me if it still matters."
 )
+
+
+def dropped_notice(texts: list[str]) -> str:
+    """The line a channel gets for the folded messages that waited too long,
+    with the text of each one quoted under it."""
+    quoted = [
+        "\n".join(f"> {line}" for line in text.splitlines() or [""]) for text in texts if text
+    ]
+    return "\n\n".join([HOLD_DROPPED, *quoted])
 
 
 class SeenCache:
@@ -203,9 +222,18 @@ class HeldMessage:
     id: str
     text: str
     at: str
-    # The monotonic clock when the hold took the message, for the age limit.
-    held_at: float = 0.0
     attachments: list[Attachment] = field(default_factory=list)
+
+    @classmethod
+    def of_row(cls, row: dict[str, Any]) -> HeldMessage:
+        """One message from its ``held_message`` row."""
+        held_at = row["held_at"]
+        return cls(
+            id=row["id"],
+            text=row["text"] or "",
+            at=held_at.isoformat() if hasattr(held_at, "isoformat") else str(held_at),
+            attachments=[Attachment.model_validate(a) for a in row["attachments"] or []],
+        )
 
     def as_json(self) -> dict[str, Any]:
         """The message as a client reads it: the name and the type of each
@@ -221,9 +249,10 @@ class HeldMessage:
 def thread_key(channel: str, person: str) -> str:
     """The key of one thread and one person: the channel and who writes in it.
 
-    It names both of that person's states in the thread, which are kept
-    apart: the hold of what waits for the running turn, and the draft of what
-    is not sent yet.
+    It names the draft of that person's composer in the thread. The hold of
+    the same pair is a row of ``held_message``, named by the channel and the
+    person there, and the two states are kept apart: the hold is what waits
+    for the running turn, the draft what is not sent yet.
     """
     return f"{channel}\n{person}"
 
@@ -231,89 +260,91 @@ def thread_key(channel: str, person: str) -> str:
 class HoldStore:
     """The messages a person wrote while a turn of the same thread ran.
 
+    The hold is in the database (``held_message``), one row per waiting
+    message, with the channel and the person of the thread, the text, the time
+    and the files. A restart of core therefore keeps every waiting message: a
+    client reads the hold again, and the next turn of the thread sends it.
     Every client of a thread sees the same list, so a reload, a second tab, or
     a tab that was closed finds the messages again. ``take`` empties the hold
     and gives back what was in it, in order: the caller sends it as one turn,
     and no two callers can send it twice.
 
-    The hold is bounded in both directions: a thread holds ``max_held``
-    messages, and a message that waited longer than ``max_age_s`` is dropped.
-    ``dropped`` gives the dropped messages of a thread once, so a client that
-    comes back tells the person which messages were not sent.
+    The hold is bounded by size: a thread holds ``max_held`` messages, and
+    ``add`` refuses the next one. It is not bounded by the length of a turn. A
+    message waits as long as a turn of its thread runs, so every call says
+    whether one runs now (``running``), and only a hold that no running turn
+    can take any more ages: ``wake`` starts that clock when the last turn of
+    the thread ends. A message past ``max_age_s`` is dropped, and ``dropped``
+    gives it back with its full text, once, so the person always gets the
+    words of a message that was not sent.
     """
 
     def __init__(
         self,
+        repo: Any,
         max_held: int = HOLD_MAX,
         *,
         max_age_s: float = HOLD_MAX_AGE_S,
-        clock: Callable[[], float] = monotonic,
     ) -> None:
+        self._repo = repo
         self._max = max_held
         self._max_age = max_age_s
-        self._clock = clock
-        self._held: dict[str, list[HeldMessage]] = {}
-        self._dropped: dict[str, list[HeldMessage]] = {}
 
-    def _purge(self, key: str) -> None:
-        """Move what waited past ``max_age_s`` out of the hold of a thread."""
-        held = self._held.get(key)
-        if not held or self._max_age <= 0:
+    async def _purge(self, channel: str, person: str, running: bool) -> None:
+        """Drop what waited past ``max_age_s`` with no turn left to take it.
+
+        A turn of the thread runs: nothing is dropped, however long that turn
+        takes.
+        """
+        if running or self._max_age <= 0:
             return
-        cutoff = self._clock() - self._max_age
-        old = [m for m in held if m.held_at < cutoff]
-        if not old:
-            return
-        self._dropped.setdefault(key, []).extend(old)
-        rest = [m for m in held if m.held_at >= cutoff]
-        if rest:
-            self._held[key] = rest
-        else:
-            self._held.pop(key, None)
+        await self._repo.drop_aged_held_messages(channel, person, self._max_age)
 
-    def list(self, key: str) -> list[HeldMessage]:
-        self._purge(key)
-        return list(self._held.get(key, []))
+    async def list(self, channel: str, person: str, *, running: bool = False) -> list[HeldMessage]:
+        await self._purge(channel, person, running)
+        rows = await self._repo.held_messages(channel, person)
+        return [HeldMessage.of_row(row) for row in rows]
 
-    def add(
-        self, key: str, text: str, attachments: list[Attachment] | None = None
+    async def add(
+        self,
+        channel: str,
+        person: str,
+        text: str,
+        attachments: list[Attachment] | None = None,
+        *,
+        running: bool = False,
     ) -> HeldMessage | None:
         """Hold one message. None when the thread already holds ``max_held``."""
-        self._purge(key)
-        held = self._held.setdefault(key, [])
-        if len(held) >= self._max:
-            return None
-        message = HeldMessage(
-            id=uuid4().hex[:12],
+        await self._purge(channel, person, running)
+        row = await self._repo.hold_message(
+            hold_id=uuid4().hex[:12],
+            channel=channel,
+            person_id=person,
             text=text,
-            at=datetime.now(UTC).isoformat(),
-            held_at=self._clock(),
-            attachments=list(attachments or []),
+            attachments=[a.model_dump(mode="json") for a in attachments or []],
+            max_held=self._max,
         )
-        held.append(message)
-        return message
+        return HeldMessage.of_row(row) if row is not None else None
 
-    def remove(self, key: str, hold_id: str) -> bool:
+    async def remove(self, channel: str, person: str, hold_id: str) -> bool:
         """Take one held message back. False when the hold has no such message."""
-        self._purge(key)
-        held = self._held.get(key, [])
-        for index, message in enumerate(held):
-            if message.id == hold_id:
-                del held[index]
-                if not held:
-                    self._held.pop(key, None)
-                return True
-        return False
+        return bool(await self._repo.delete_held_message(channel, person, hold_id))
 
-    def take(self, key: str) -> list[HeldMessage]:
+    async def take(self, channel: str, person: str, *, running: bool = False) -> list[HeldMessage]:
         """Empty the hold of a thread and return what was in it, in order."""
-        self._purge(key)
-        return self._held.pop(key, [])
+        await self._purge(channel, person, running)
+        rows = await self._repo.take_held_messages(channel, person)
+        return [HeldMessage.of_row(row) for row in rows]
 
-    def dropped(self, key: str) -> list[HeldMessage]:
-        """The messages of a thread that waited too long, once."""
-        self._purge(key)
-        return self._dropped.pop(key, [])
+    async def dropped(self, channel: str, person: str) -> list[HeldMessage]:
+        """The messages of a thread that waited too long, with their text, once."""
+        rows = await self._repo.take_dropped_held_messages(channel, person)
+        return [HeldMessage.of_row(row) for row in rows]
+
+    async def wake(self, channel: str, person: str) -> None:
+        """A turn of the thread has ended: what waited for it starts its age
+        limit now, so a long turn never costs a held message its place."""
+        await self._repo.wake_held_messages(channel, person)
 
 
 def joined(held: list[HeldMessage]) -> str:
@@ -454,6 +485,15 @@ class Resolution:
     pull_only: bool = False
 
 
+def thread_of(resolution: Resolution, event: TurnEvent) -> tuple[str, str]:
+    """The thread of one turn: its channel and the person who wrote it.
+
+    It names the hold that waits for the turn, as the ``/v1/holds`` routes
+    name it.
+    """
+    return event.channel, (resolution.person.id if resolution.person else "")
+
+
 @dataclass
 class FoldedMessage:
     """A channel message that waits for the running turn of its conversation."""
@@ -484,13 +524,16 @@ class TurnService:
         self._events = events
         self._claims = claims if claims is not None else SeenCache()
         self._max_hold_age = float(settings.core.hold_max_age_s)
-        self._holds = HoldStore(max_age_s=self._max_hold_age)
+        self._holds = HoldStore(repo, max_age_s=self._max_hold_age)
         self._takes = TicketStore(max_age_s=self._max_hold_age)
         self._drafts = DraftStore(max_age_s=float(settings.core.draft_max_age_s))
         # The messages of each conversation that wait for its running turn,
         # and how many turns of a conversation run now.
         self._folded: dict[str, list[FoldedMessage]] = {}
         self._active: dict[str, int] = {}
+        # How many turns of each thread — its channel and the person who wrote
+        # the turn — run now. The hold of a thread waits for them.
+        self._turning: dict[tuple[str, str], int] = {}
         self._background: set[asyncio.Task[Any]] = set()
         # The tasks of streamed turns. A task stays here until it ends, so no
         # one drops it while the client is gone.
@@ -630,18 +673,24 @@ class TurnService:
 
     # --- the hold ----------------------------------------------------------
 
-    def _hold_answer(self, key: str, **extra: Any) -> dict[str, Any]:
+    def _thread_running(self, channel: str, person: str) -> bool:
+        """True while a turn of that thread runs: the hold waits for it, and
+        no age limit applies to what waits."""
+        return bool(self._turning.get((channel, person)))
+
+    async def _hold_answer(self, channel: str, person: str, **extra: Any) -> dict[str, Any]:
         """The hold of a thread as a client reads it: what waits, and what the
-        age limit dropped since the last call."""
-        held = [m.as_json() for m in self._holds.list(key)]
-        dropped = [m.as_json() for m in self._holds.dropped(key)]
+        age limit dropped since the last call, each with its full text."""
+        running = self._thread_running(channel, person)
+        held = [m.as_json() for m in await self._holds.list(channel, person, running=running)]
+        dropped = [m.as_json() for m in await self._holds.dropped(channel, person)]
         return {"held": held, "dropped": dropped, **extra}
 
-    def held(self, channel: str, person: str) -> dict[str, Any]:
+    async def held(self, channel: str, person: str) -> dict[str, Any]:
         """The messages a thread holds, oldest first, and the dropped ones."""
-        return self._hold_answer(thread_key(channel, person))
+        return await self._hold_answer(channel, person)
 
-    def hold(
+    async def hold(
         self,
         channel: str,
         person: str,
@@ -650,32 +699,34 @@ class TurnService:
     ) -> dict[str, Any] | None:
         """Hold one message of a thread, with the files channels landed for
         it, or None when the hold is full."""
-        key = thread_key(channel, person)
-        message = self._holds.add(key, text, attachments)
+        message = await self._holds.add(
+            channel, person, text, attachments, running=self._thread_running(channel, person)
+        )
         if message is None:
             return None
-        return self._hold_answer(key, message=message.as_json())
+        return await self._hold_answer(channel, person, message=message.as_json())
 
-    def drop_held(self, channel: str, person: str, hold_id: str) -> dict[str, Any] | None:
+    async def drop_held(self, channel: str, person: str, hold_id: str) -> dict[str, Any] | None:
         """Take one held message back before it goes, or None when it is gone."""
-        key = thread_key(channel, person)
-        if not self._holds.remove(key, hold_id):
+        if not await self._holds.remove(channel, person, hold_id):
             return None
-        return self._hold_answer(key)
+        return await self._hold_answer(channel, person)
 
-    def take_held(self, channel: str, person: str) -> dict[str, Any]:
+    async def take_held(self, channel: str, person: str) -> dict[str, Any]:
         """Empty the hold of a thread: the messages and their text as one turn.
 
         A message that waited past the age limit is not in the text. It is in
-        ``dropped``, so the person is told that it was not sent.
+        ``dropped``, with its full text, so the person gets the words back and
+        one action sends them again.
 
         When a taken message carried a file, the answer also holds the
         ``take_ticket`` of the files. The next turn sends it as ``held_take``,
         and ``stream`` redeems it once.
         """
-        key = thread_key(channel, person)
-        held = self._holds.take(key)
-        dropped = [m.as_json() for m in self._holds.dropped(key)]
+        held = await self._holds.take(
+            channel, person, running=self._thread_running(channel, person)
+        )
+        dropped = [m.as_json() for m in await self._holds.dropped(channel, person)]
         answer: dict[str, Any] = {
             "text": joined(held),
             "held": [m.as_json() for m in held],
@@ -751,7 +802,8 @@ class TurnService:
         """Send what arrived while a turn ran, as the next turn.
 
         A message that waited past ``core.hold_max_age_s`` is dropped instead,
-        and the channel is told, so a message never runs hours late.
+        so a message never runs hours late, and the channel is sent its full
+        text back: the person keeps the words and sends them again.
         """
         if self._active.get(conversation_id):
             return
@@ -760,15 +812,16 @@ class TurnService:
             batch = self._folded.pop(key)
             cutoff = monotonic() - self._max_hold_age if self._max_hold_age > 0 else None
             live = [m for m in batch if cutoff is None or m.held_at >= cutoff]
-            if len(live) < len(batch):
+            old = [m for m in batch if cutoff is not None and m.held_at < cutoff]
+            if old:
                 logger.info(
                     {
                         "message": "folded message dropped: it waited too long",
                         "channel": batch[0].event.channel,
-                        "dropped": len(batch) - len(live),
+                        "dropped": len(old),
                     }
                 )
-                self._tell(batch[0], HOLD_DROPPED)
+                self._tell(batch[0], dropped_notice([m.event.text for m in old]))
             if live:
                 self._begin(live[0].resolution, self._folded_event(live))
 
@@ -783,7 +836,7 @@ class TurnService:
 
     def _begin(self, resolution: Resolution, event: TurnEvent) -> None:
         """Run one turn in the background, counted against its conversation."""
-        self._enter(resolution.conversation.id)
+        self._enter(resolution.conversation.id, thread_of(resolution, event))
         self._watch(asyncio.create_task(self._run_and_deliver(resolution, event)))
 
     def _watch(self, task: asyncio.Task[Any]) -> None:
@@ -791,17 +844,39 @@ class TurnService:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    def _enter(self, conversation_id: str) -> None:
-        """Count one more turn of a conversation, so the next message folds."""
+    def _enter(self, conversation_id: str, thread: tuple[str, str]) -> None:
+        """Count one more turn of a conversation, so the next message folds,
+        and one more turn of its thread, which the hold of that thread waits
+        for."""
         self._active[conversation_id] = self._active.get(conversation_id, 0) + 1
+        self._turning[thread] = self._turning.get(thread, 0) + 1
 
-    def _leave(self, conversation_id: str) -> None:
-        """Count one turn of a conversation out."""
+    def _leave(self, conversation_id: str, thread: tuple[str, str]) -> None:
+        """Count one turn of a conversation out.
+
+        With the last turn of its thread the hold of that thread starts its
+        age limit, because nothing is left to take what waits: until then a
+        held message waits as long as the turn it waits for runs.
+        """
         left = self._active.get(conversation_id, 0) - 1
         if left > 0:
             self._active[conversation_id] = left
         else:
             self._active.pop(conversation_id, None)
+        turning = self._turning.get(thread, 0) - 1
+        if turning > 0:
+            self._turning[thread] = turning
+            return
+        self._turning.pop(thread, None)
+        self._watch(asyncio.create_task(self._wake_hold(thread)))
+
+    async def _wake_hold(self, thread: tuple[str, str]) -> None:
+        """Start the age limit of the hold of a thread, now that no turn of it
+        runs. A write that fails is logged and never fails a turn."""
+        try:
+            await self._holds.wake(*thread)
+        except Exception as exc:  # noqa: BLE001 — the hold never fails a turn
+            logger.warning({"message": "the hold clock was not set", "error": type(exc).__name__})
 
     # --- POST /v1/turns ----------------------------------------------------
 
@@ -853,7 +928,7 @@ class TurnService:
         try:
             await self._deliver_turn(resolution, event)
         finally:
-            self._leave(resolution.conversation.id)
+            self._leave(resolution.conversation.id, thread_of(resolution, event))
             self._flush_fold(resolution.conversation.id)
 
     async def _deliver_turn(self, resolution: Resolution, event: TurnEvent) -> None:
@@ -915,7 +990,8 @@ class TurnService:
         # A message that arrives on a channel while this turn runs folds into
         # the turn that follows it.
         conversation_id = resolution.conversation.id
-        self._enter(conversation_id)
+        thread = thread_of(resolution, event)
+        self._enter(conversation_id, thread)
 
         def put(name: str, data: dict[str, Any]) -> None:
             """Offer one event to the reader. It never raises into the turn."""
@@ -981,7 +1057,7 @@ class TurnService:
                 )
                 put("error", {"message": str(exc)})
             finally:
-                self._leave(conversation_id)
+                self._leave(conversation_id, thread)
                 self._flush_fold(conversation_id)
                 if gone:
                     logger.info(
@@ -1011,9 +1087,12 @@ class TurnService:
         """Await every in-flight background turn. Called on shutdown.
 
         A turn that ends sends what its conversation folded as one more turn,
-        so this waits until no task is left.
+        and starts the age limit of the hold of its thread, so this waits
+        until no task is left. A task that has finished needs no await: it
+        leaves its set on the next turn of the event loop, and waiting on it
+        again would never yield.
         """
-        while tasks := [*self._background, *self._streamed]:
+        while tasks := [t for t in (*self._background, *self._streamed) if not t.done()]:
             await asyncio.gather(*tasks, return_exceptions=True)
         if self._events is not None:
             await self._events.drain()
@@ -1082,7 +1161,7 @@ def build_router() -> APIRouter:
         person: str = Query(min_length=1, max_length=64),
         _identity: str = Depends(require_identity(["channels", "laptop"])),
     ):
-        return JSONResponse(_service(request).held(channel, person))
+        return JSONResponse(await _service(request).held(channel, person))
 
     @router.post("/v1/holds")
     async def post_hold(  # type: ignore[no-untyped-def]
@@ -1093,7 +1172,7 @@ def build_router() -> APIRouter:
         text = body.text.strip()
         if not text:
             return JSONResponse({"reason": "bad_request"}, status_code=400)
-        answer = _service(request).hold(body.channel, body.person, text, body.attachments)
+        answer = await _service(request).hold(body.channel, body.person, text, body.attachments)
         if answer is None:
             return JSONResponse({"reason": "hold_full"}, status_code=429)
         return JSONResponse(answer)
@@ -1104,7 +1183,7 @@ def build_router() -> APIRouter:
         request: Request,
         _identity: str = Depends(require_identity(["channels", "laptop"])),
     ):
-        return JSONResponse(_service(request).take_held(body.channel, body.person))
+        return JSONResponse(await _service(request).take_held(body.channel, body.person))
 
     @router.delete("/v1/holds/{hold_id}")
     async def delete_hold(  # type: ignore[no-untyped-def]
@@ -1114,7 +1193,7 @@ def build_router() -> APIRouter:
         person: str = Query(min_length=1, max_length=64),
         _identity: str = Depends(require_identity(["channels", "laptop"])),
     ):
-        answer = _service(request).drop_held(channel, person, hold_id)
+        answer = await _service(request).drop_held(channel, person, hold_id)
         if answer is None:
             return JSONResponse({"reason": "unknown_hold"}, status_code=404)
         return JSONResponse(answer)

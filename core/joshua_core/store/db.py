@@ -384,6 +384,34 @@ CREATE TABLE IF NOT EXISTS turn_message_seen (
 );
 CREATE INDEX IF NOT EXISTS ix_turn_message_seen_seen_at
     ON turn_message_seen (seen_at);
+
+-- The hold of a chat thread: the messages a person wrote while a turn of that
+-- thread was still running (see joshua_core.turns). The rows are here and not
+-- in the process, so a restart of core keeps every waiting message. `channel`
+-- and `person_id` name the thread, as the `/v1/holds` routes do; `person_id`
+-- references nothing, because a hold is written for the person the route names
+-- and reads no roster. `attachments` holds the files channels landed for the
+-- message, each the JSON of one inbound attachment, so a stored path stays on
+-- the server. `state` is `waiting` while the message waits for a turn, and
+-- `dropped` once the age limit took it: a dropped row keeps its full text
+-- until a client reads it, and that read deletes the row, so the words reach
+-- the person once and are never lost. `waiting_since` is the start of the age
+-- limit: the time of the hold, and the end of each turn of the thread sets it
+-- again, so a message waits as long as the turn it waits for runs.
+CREATE TABLE IF NOT EXISTS held_message (
+    id            TEXT PRIMARY KEY,
+    channel       TEXT NOT NULL,
+    person_id     TEXT NOT NULL,
+    text          TEXT NOT NULL DEFAULT '',
+    attachments   JSONB NOT NULL DEFAULT '[]'::jsonb,
+    state         TEXT NOT NULL DEFAULT 'waiting'
+                  CHECK (state IN ('waiting', 'dropped')),
+    held_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    waiting_since TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- "the hold of this thread, oldest first", for every hold route.
+CREATE INDEX IF NOT EXISTS ix_held_message_thread
+    ON held_message (channel, person_id, state, held_at);
 """
 
 
