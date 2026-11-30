@@ -13,6 +13,7 @@ const SESSION: Session = {
   sections: [{ key: "usage", label: "Usage", path: "/usage" }],
   chat_url: "/chat/alex",
   timezone: "America/New_York",
+  max_file_bytes: 26214400,
 };
 
 const BODY: UsageBody = {

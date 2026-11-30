@@ -43,6 +43,7 @@ function session(id: string, name: string): Session {
     sections: [],
     chat_url: `/chat/${id}`,
     timezone: "America/New_York",
+    max_file_bytes: 26214400,
   };
 }
 

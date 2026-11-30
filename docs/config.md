@@ -158,7 +158,7 @@ The `channels.limits` block sets the caps. The defaults are:
 |---|---|---|
 | `per_handle_per_minute` | 20 | Token bucket per handle. The burst equals the rate. A handle over the rate is refused with `rate_limited`. |
 | `max_text_chars` | 8000 | Text over the cap is truncated to the cap. The message is still allowed. |
-| `max_attachment_bytes` | 26214400 | An attachment over the cap is skipped. The message is still allowed. |
+| `max_attachment_bytes` | 26214400 | An attachment over the cap is skipped. The message is still allowed. It is the upload limit of the web chat too: the composer, the chat route of the viewer, and the `proxy-body-size` of the viewer ingress all follow this one key. |
 
 ### Unknown senders
 
@@ -1220,8 +1220,16 @@ core's open `GET /v1/limits`, with no token (see [limits](#limits)).
 a text file — `.txt`, `.csv`, `.tsv`, `.md`, `.markdown`, or `.json`. The
 paperclip, a paste, and a file dropped on the composer all take the same
 types, with the same size limit, and a file of another type is refused in the
-page with a message. A browser often gives a CSV or a Markdown file an empty
-or an odd MIME type, so the composer reads the extension as well as the type.
+page with a message. The size limit is
+`channels.limits.max_attachment_bytes` (default 25 MiB) and nothing else: the
+session tells the page the limit, and the composer names it when it refuses a
+file; the chat route of the viewer answers `413` over it, so the application
+refuses a larger body and not a proxy; and the Helm chart renders the
+`proxy-body-size` annotation of the viewer ingress from the same key, with a
+small margin for the text and the multipart headers.
+
+A browser often gives a CSV or a Markdown file an empty or an odd MIME type,
+so the composer reads the extension as well as the type.
 Channels decides the real type from the bytes
 ([channels.md](channels.md#attachments)) and keeps the person's filename, so
 the chat screen and the agent both name `books.csv` by that name.

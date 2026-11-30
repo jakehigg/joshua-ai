@@ -6,7 +6,8 @@ and streams the answer back as server-sent events. The body is JSON
 one file, a photo, a PDF, or a text file: the fields ``text`` and ``file``.
 Channels decides the type from the bytes, so this route carries any file it
 is given. The file goes to a temporary file as it arrives and is streamed on
-to channels, so the whole body is never in memory. ``TURN_MAX_BYTES`` caps the text and the file
+to channels, so the whole body is never in memory.
+``channels.limits.max_attachment_bytes`` caps the text and the file
 together, and the 413 answer names the limit. The write checks the ``Origin``
 header, as every write route does.
 
@@ -48,7 +49,7 @@ still running. It lives in core, so a reload or a closed tab never loses one.
 ``GET /api/v1/chat/<person>/held`` lists them (``{held: [{id, text, at,
 attachments}]}``, each attachment ``{name, mime}``), ``POST`` adds one
 (``{"text", "workspace"}`` as JSON, or ``multipart/form-data`` with one
-``file`` part, capped by ``TURN_MAX_BYTES`` as a turn is), ``DELETE
+``file`` part, capped at the size of a turn), ``DELETE
 /api/v1/chat/<person>/held/<id>`` takes one back, and ``POST
 /api/v1/chat/<person>/held/take`` empties the hold and answers with ``text``:
 every held message in order, one per line, which the page then sends as one
@@ -77,7 +78,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import os
 import re
 import time
 from collections.abc import AsyncIterator
@@ -704,7 +704,7 @@ async def hold(request: Request, person: Person) -> JSONResponse:
     message can carry one file, a photo, a PDF, or a text file, as a turn can."""
     if not _origin_ok(request):
         return _json({"error": CROSS_SITE, "reason": "cross_site"}, 403)
-    limit = viewer_channels.ChatSettings.from_env(os.environ).turn_max_bytes
+    limit = viewer_channels.upload_limit()
     try:
         message = await read_hold(request, limit)
     except _Refused as exc:

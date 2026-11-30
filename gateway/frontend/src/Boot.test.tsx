@@ -21,6 +21,7 @@ const SESSION = {
   ],
   chat_url: "/chat/alex",
   timezone: "America/New_York",
+  max_file_bytes: 26214400,
 };
 
 function json(body: unknown, status = 200): Response {

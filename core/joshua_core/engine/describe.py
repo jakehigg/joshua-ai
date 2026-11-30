@@ -56,7 +56,9 @@ logger = get_logger("engine.describe")
 WORKER = "describe-attachment"
 
 # A PDF with no text layer goes to the worker whole, up to this size. A larger
-# one is described from its metadata alone.
+# one is described from its metadata alone. This is a cap on what the model API
+# takes, not on what a person may send, so it is its own constant and does not
+# follow the upload limit, `channels.limits.max_attachment_bytes`.
 MAX_DOCUMENT_BYTES = 8 * 1024 * 1024
 
 SYSTEM_PROMPT = """You look at one file and return a short, factual record of it.

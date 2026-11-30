@@ -303,6 +303,17 @@ Terminate TLS at the ingress, and keep the host on a network you trust: this
 is the interface of one instance for the people of that instance, not a
 service to publish.
 
+The chat of the viewer takes one file per message, and
+`channels.limits.max_attachment_bytes` of your config is the one limit of that
+upload: the composer, the chat route, and this ingress read it. The chart
+renders `nginx.ingress.kubernetes.io/proxy-body-size` from it, with a margin
+of 2 MiB for the text of the message and the multipart headers, so a file over
+the limit is refused by the application with a `413` that names the limit, and
+not by the proxy. An annotation of `viewer.ingress.annotations` wins over the
+rendered one. A config that the chart cannot read, `existingConfigMap`, leaves
+the default of the key here, so set the annotation yourself when that config
+raises the limit.
+
 ## Assignments
 
 The chart can also run the assignments container, which runs long jobs for a
