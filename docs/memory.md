@@ -335,6 +335,15 @@ A skill starts to work after the next index pass
 turn that taught it. To stop a skill, a member sets `triggers: []` or deletes
 the file. A deleted file stops firing on the next pass.
 
+### A skill in a subagent
+
+Joshua can hand a skill to a subagent by name, as the procedure of a side job:
+`subagent(brief: "…", skill: "kettle-research")`. The triggers do not apply
+there, because the subagent gets the page named and not matched, and `for:`
+still holds: a skill the person of the turn may not use is refused. A page
+carries no flag about subagents, and any session can use any skill.
+[subagent.md](subagent.md#a-skill-as-the-procedure) has the rules.
+
 ## The history of a conversation
 
 The agent can read back the messages of the conversation that it is in, with

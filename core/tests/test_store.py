@@ -392,3 +392,20 @@ async def test_transcript_page_leaves_out_a_silent_reply(repo) -> None:
         "a real answer",
         "boom",
     ]
+
+
+async def test_a_subagent_call_out_is_an_inject_row_of_the_thread(repo) -> None:
+    """The thread names the side job it sent, and no block treats it as chat."""
+    await repo.upsert_person("alex", "Alex")
+    await repo.upsert_channel("telegram:dmalex", "telegram", default_person_id="alex")
+    conv = await repo.get_or_create_conversation("telegram:dmalex", "alex")
+
+    await repo.add_subagent_row(conv.id, "Subagent sub-abc123 is running (answer): find out X.")
+
+    page, _ = await repo.transcript_page(conv.id)
+    assert [(r["direction"], r["content"]) for r in page] == [
+        ("inject", "Subagent sub-abc123 is running (answer): find out X.")
+    ]
+    assert page[0]["meta"]["source"] == "subagent"
+    # It is not a row from normal chat, so a workspace block never shows it.
+    assert await repo.unseen_chat_rows(conv.id) == []
