@@ -4,7 +4,8 @@
 the shared ones, one status at a time.
 ``GET /api/v1/documents/{owner}/{slug}`` gives one document as data: its
 frontmatter, its blocks, every line of its body, its comments and its
-versions. The two comment routes write one comment and remove one.
+versions. The three comment routes write one comment, write the body of one
+again, and remove one.
 
 A member reads their own folder and ``shared/``; another member's document is
 404, never 403, and a guest gets 404 on every route.
@@ -169,6 +170,15 @@ def _token(owner: str, slug: str, person: str = "alex") -> str:
 def _add(owner: str, slug: str, *, auth=ALEX, c: TestClient | None = None, **fields) -> Any:
     body = {"csrf": _token(owner, slug, auth.person), **fields}
     return (c or client()).post(f"/api/v1/documents/{owner}/{slug}/comments", json=body, auth=auth)
+
+
+def _edit(
+    owner: str, slug: str, cid: str, *, auth=ALEX, c: TestClient | None = None, **fields
+) -> Any:
+    body = {"csrf": _token(owner, slug, auth.person), **fields}
+    return (c or client()).post(
+        f"/api/v1/documents/{owner}/{slug}/comments/{cid}/edit", json=body, auth=auth
+    )
 
 
 def _remove(owner: str, slug: str, cid: str, *, auth=ALEX, c: TestClient | None = None) -> Any:
@@ -437,6 +447,7 @@ def test_the_comments_of_a_document_say_where_they_are(docs) -> None:
     assert moved["stale"] is True and moved["line_now"] == "- Order the food"
     assert done["resolved_at"] == "2026-11-09T13:00:00+00:00"
     assert done["resolution"] == "done"
+    assert [c["edited_at"] for c in comments] == [None, None, None]
 
 
 # -- the owner rule ---------------------------------------------------------
@@ -489,6 +500,7 @@ def test_every_route_needs_a_sign_in(docs) -> None:
     assert c.get("/api/v1/documents").status_code == 401
     assert c.get("/api/v1/documents/alex/party").status_code == 401
     assert c.post("/api/v1/documents/alex/party/comments", json={}).status_code == 401
+    assert c.post("/api/v1/documents/alex/party/comments/1/edit", json={}).status_code == 401
     assert c.post("/api/v1/documents/alex/party/comments/1/delete", json={}).status_code == 401
 
 
@@ -594,16 +606,107 @@ def test_a_comment_on_another_members_document_is_404(docs) -> None:
     assert not (docs / "mia/secret.comments.jsonl").exists()
 
 
-def test_only_the_author_deletes_an_open_comment(docs) -> None:
+def test_only_the_author_deletes_a_comment(docs) -> None:
+    mine = {"id": 1, "line_no": 1, "line_text": "", "body": "of mia", "author": "mia"}
+    text = json.dumps(mine) + "\n"
+    _write(docs / "shared/meals.comments.jsonl", text)
+    for cid in ("1", "99"):
+        response = _remove("shared", "meals", cid)
+        assert response.status_code == 404
+        assert response.json() == {"error": "not found"}
+    assert (docs / "shared/meals.comments.jsonl").read_text() == text
+
+
+def test_the_author_deletes_a_resolved_comment_with_its_resolution(docs) -> None:
+    done = {
+        "id": 2,
+        "line_no": 1,
+        "line_text": "Monday: soup.",
+        "body": "soup again?",
+        "author": "alex",
+        "resolved_at": "2026-11-09T13:00:00+00:00",
+        "resolution": "Tuesday is pasta.",
+    }
+    _write(docs / "shared/meals.comments.jsonl", json.dumps(done) + "\n")
+    response = _remove("shared", "meals", "2")
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "comments": []}
+    assert (docs / "shared/meals.comments.jsonl").read_text().strip() == ""
+
+
+# -- the edit of a comment --------------------------------------------------
+
+
+@NEEDS_GIT
+def test_the_author_writes_the_body_of_a_comment_again(docs) -> None:
+    added = _add("alex", "party", line_no=5, line_text="- Order the food", body="Pizza").json()
+    cid = added["comments"][0]["id"]
+    response = _edit("alex", "party", cid, body="Pizza and cake")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    (comment,) = body["comments"]
+    # The comment keeps its place and its line, and says that it was edited.
+    assert comment["id"] == cid and comment["line_no"] == 5
+    assert comment["line_text"] == "- Order the food" and comment["body"] == "Pizza and cake"
+    assert comment["created_at"] == NOW.isoformat() and comment["edited_at"] == NOW.isoformat()
+    stored = json.loads((docs / "alex/party.comments.jsonl").read_text())
+    assert stored["body"] == "Pizza and cake" and stored["edited_at"] == NOW.isoformat()
+    assert _git_log(docs)[0] == "Joshua|viewer: edit comment documents/alex/party.md"
+
+
+def test_only_the_author_edits_an_open_comment(docs) -> None:
     mine = {"id": 1, "line_no": 1, "line_text": "", "body": "of mia", "author": "mia"}
     done = {"id": 2, "line_no": 1, "body": "old", "author": "alex", "resolved_at": "x"}
     text = json.dumps(mine) + "\n" + json.dumps(done) + "\n"
     _write(docs / "shared/meals.comments.jsonl", text)
     for cid in ("1", "2", "99"):
-        response = _remove("shared", "meals", cid)
+        response = _edit("shared", "meals", cid, body="mine now")
         assert response.status_code == 404
         assert response.json() == {"error": "not found"}
     assert (docs / "shared/meals.comments.jsonl").read_text() == text
+
+
+@pytest.mark.parametrize(
+    ("fields", "error"),
+    [
+        ({"body": "  "}, "The comment is empty."),
+        ({}, "The comment is empty."),
+        ({"body": "x" * 2001}, "The comment exceeds 2000 characters."),
+    ],
+)
+def test_a_bad_edit_is_refused(docs, fields, error) -> None:
+    text = json.dumps({"id": 1, "line_no": 1, "body": "old", "author": "alex"}) + "\n"
+    _write(docs / "alex/party.comments.jsonl", text)
+    response = _edit("alex", "party", "1", **fields)
+    assert response.status_code == 400
+    assert response.json() == {"error": error}
+    assert (docs / "alex/party.comments.jsonl").read_text() == text
+
+
+def test_an_edit_needs_the_token_of_its_own_page_and_the_origin(docs) -> None:
+    text = json.dumps({"id": 1, "line_no": 1, "body": "old", "author": "alex"}) + "\n"
+    _write(docs / "alex/party.comments.jsonl", text)
+    c = client()
+    path = "/api/v1/documents/alex/party/comments/1/edit"
+    assert c.post(path, json={"body": "new"}, auth=ALEX).status_code == 403
+    for token in ("stale", _token("shared", "meals"), _token("alex", "party", "mia")):
+        response = c.post(path, json={"csrf": token, "body": "new"}, auth=ALEX)
+        assert response.status_code == 403
+        assert response.json() == {"error": "forbidden"}
+    refused = c.post(
+        path,
+        json={"csrf": _token("alex", "party"), "body": "new"},
+        auth=ALEX,
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert refused.status_code == 403
+    assert (docs / "alex/party.comments.jsonl").read_text() == text
+
+
+def test_an_edit_on_another_members_document_is_404(docs) -> None:
+    assert _edit("mia", "secret", "1", body="x").status_code == 404
+    assert _edit("shared", "meals", "1", auth=GUEST, body="x").status_code == 404
 
 
 def test_a_comment_with_no_repository_is_stored_with_no_commit(data) -> None:

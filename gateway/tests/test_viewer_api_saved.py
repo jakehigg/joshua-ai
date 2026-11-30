@@ -4,8 +4,8 @@
 who signed in, and ``GET /api/v1/assignments/saved/{id}`` gives one: its
 definition as properties and blocks, its runs, and the comments on its
 definition. A saved assignment takes a comment on its definition only, which
-``targets`` says, and the two comment routes write one comment and remove
-one.
+``targets`` says, and the three comment routes write one comment, write the
+body of one again, and remove one.
 
 A MockTransport stands in for the assignments manager, so no network is
 needed, and the clock is fixed. With ``ASSIGNMENTS_URL`` or
@@ -123,9 +123,9 @@ class FakeManager:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.method in ("POST", "DELETE"):
-            if self.write in (201, 204):
-                return httpx.Response(self.write, json={} if self.write == 201 else None)
+        if request.method in ("POST", "PATCH", "DELETE"):
+            if self.write in (200, 201, 204):
+                return httpx.Response(self.write, json=None if self.write == 204 else {})
             return httpx.Response(self.write, json={"error": self.error})
         if self.status != 200:
             return httpx.Response(self.status, json={"error": "no"})
@@ -412,6 +412,7 @@ def test_a_comment_write_needs_a_sign_in(data, monkeypatch) -> None:
     manager = _with(monkeypatch, FakeManager({}))
     paths = (
         "/api/v1/assignments/saved/3/comments",
+        "/api/v1/assignments/saved/3/comments/1/edit",
         "/api/v1/assignments/saved/3/comments/1/delete",
     )
     for path in paths:
@@ -452,6 +453,44 @@ def test_a_comment_when_the_manager_does_not_answer(data, monkeypatch) -> None:
     response = _add(line_no=1, line_text="x", body="y")
     assert response.status_code == 400
     assert response.json()["error"] == "the manager did not answer"
+
+
+def test_an_edit_goes_to_the_manager(data, monkeypatch) -> None:
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    response = client().post(
+        "/api/v1/assignments/saved/3/comments/11/edit",
+        json={"csrf": _token(), "body": "Use opus."},
+        auth=ALEX,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "anchor": "definition"}
+    [sent] = [r for r in manager.requests if r.method == "PATCH"]
+    assert sent.url.path == "/v1/saved/3/comments/11"
+    assert sent.url.params["person"] == "alex"
+    assert json.loads(sent.content) == {"body": "Use opus."}
+
+
+def test_an_edit_of_another_person_is_404(data, monkeypatch) -> None:
+    _with(monkeypatch, FakeManager({}, write=404, error="not found"))
+    response = client().post(
+        "/api/v1/assignments/saved/3/comments/11/edit",
+        json={"csrf": _token(), "body": "mine now"},
+        auth=ALEX,
+    )
+    assert response.status_code == 404
+
+
+def test_an_edit_needs_the_token_and_the_manager(data, monkeypatch) -> None:
+    path = "/api/v1/assignments/saved/3/comments/11/edit"
+    body = {"csrf": _token(), "body": "x"}
+    assert client().post(path, json=body, auth=ALEX).status_code == 404
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    assert client().post(path, json={"csrf": "nope", "body": "x"}, auth=ALEX).status_code == 403
+    refused = client().post(
+        path, json=body, headers={"Origin": "https://elsewhere.example"}, auth=ALEX
+    )
+    assert refused.status_code == 403
+    assert manager.requests == []
 
 
 def test_a_delete_goes_to_the_manager(data, monkeypatch) -> None:

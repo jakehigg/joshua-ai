@@ -78,6 +78,7 @@ async def test_a_comment_round_trip(app, parents, kind) -> None:
         "line_now",
         "body",
         "created_at",
+        "edited_at",
         "resolved_at",
         "resolution",
         "applied",
@@ -240,13 +241,93 @@ async def test_the_author_deletes_an_open_comment(app, store, parents, kind) -> 
     assert again.status_code == 404
 
 
-async def test_a_resolved_comment_cannot_be_deleted(app, store, parents) -> None:
+async def test_a_resolved_comment_is_deleted_with_its_resolution(app, store, parents) -> None:
     base, lines = parents["saved"]
     cid = (await post(app, base, 1, lines[0])).json()["id"]
     await store.resolve_comment("alex", cid, "Done.")
     response = await request(app, "DELETE", f"{base}/comments/{cid}", person="alex")
+    assert response.status_code == 204
+    assert store.comment_rows == {}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_the_author_writes_the_body_of_a_comment_again(app, store, parents, kind) -> None:
+    base, lines = parents[kind]
+    created = (await post(app, base, 2, lines[1])).json()
+    response = await request(
+        app,
+        "PATCH",
+        f"{base}/comments/{created['id']}",
+        json={"body": "  Say it shorter.  "},
+        person="alex",
+    )
+    assert response.status_code == 200
+    body = response.json()
+    # The comment keeps its place: its id, its target, its line and its text.
+    assert body["id"] == created["id"] and body["target"] == created["target"]
+    assert body["line_no"] == created["line_no"] and body["line_text"] == created["line_text"]
+    assert body["created_at"] == created["created_at"]
+    assert body["body"] == "Say it shorter." and body["edited_at"] is not None
+    [item] = (await request(app, "GET", f"{base}/comments", person="alex")).json()["items"]
+    assert item == body
+
+
+async def test_a_resolved_comment_takes_no_edit(app, store, parents) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    await store.resolve_comment("alex", cid, "Done.")
+    response = await request(
+        app, "PATCH", f"{base}/comments/{cid}", json={"body": "x"}, person="alex"
+    )
     assert response.status_code == 409
-    assert cid in store.comment_rows
+    assert response.json()["error"] == "a resolved comment takes no edit"
+    assert store.comment_rows[cid]["body"] == "Delete this line."
+
+
+@pytest.mark.parametrize(
+    ("json_body", "text"),
+    [
+        ({"body": "   "}, "body is the text of the comment"),
+        ({}, "body is the text of the comment"),
+        ({"body": "x" * 2001}, "body is at most 2000 characters"),
+        ([], "the body is an object with body"),
+    ],
+)
+async def test_a_bad_edit_is_refused(app, store, parents, json_body, text) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    response = await request(app, "PATCH", f"{base}/comments/{cid}", json=json_body, person="alex")
+    assert response.status_code == 400
+    assert response.json()["error"] == text
+    assert store.comment_rows[cid]["edited_at"] is None
+
+
+async def test_a_comment_is_edited_only_through_its_own_parent(app, store, parents) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    other, _ = parents["assignment"]
+    response = await request(
+        app, "PATCH", f"{other}/comments/{cid}", json={"body": "x"}, person="alex"
+    )
+    assert response.status_code == 404
+    assert store.comment_rows[cid]["body"] == "Delete this line."
+
+
+async def test_a_comment_of_another_person_cannot_be_edited(app, store, parents) -> None:
+    theirs = await saved(person="mia", name="docs")
+    row = await store.add_comment(
+        "mia",
+        Parent("saved", theirs["id"]),
+        target="definition",
+        line_no=1,
+        line_text="x",
+        body="y",
+    )
+    base, _ = parents["saved"]
+    for path in (f"/v1/saved/{theirs['id']}/comments/{row['id']}", f"{base}/comments/{row['id']}"):
+        response = await request(app, "PATCH", path, json={"body": "mine now"}, person="alex")
+        assert response.status_code == 404
+    assert store.comment_rows[row["id"]]["body"] == "y"
 
 
 async def test_a_comment_is_deleted_only_through_its_own_parent(app, store, parents) -> None:
