@@ -6,6 +6,15 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A comment takes an edit, and a resolved comment takes a delete.** `Edit`
+  on your own open comment opens it with the text you wrote: write it again
+  and the comment keeps its place, its line and its id, and says `edited`, so
+  Joshua reads the body as it is now. `Delete` now also removes your own
+  resolved comment, and the resolution of Joshua goes with it, while the
+  versions of the document still hold what happened. A comment of another
+  person shows neither control, and the viewer refuses a request for one. The
+  comments on a definition, a plan, or a report of an assignment take the same
+  two controls. See [documents.md](documents.md#comments).
 - **Joshua can hand a side job to a subagent.** A subagent is one
   short-lived session for one errand of a turn: research a product, summarise
   a long page, write one document. It holds the brief Joshua writes and

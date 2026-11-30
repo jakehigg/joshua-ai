@@ -1143,13 +1143,17 @@ one exact line.
 
 A comment names one line of the YAML: the first line of the field or the
 block, or the line that you chose in `Source`. An open comment shows under
-the field or the block that holds its line, with its age and a `Delete`
-button. When its line is not the first line of the block, the comment also
-shows that line. Only the open comments that you wrote have the button. When the line changed
-after you wrote the comment, the comment has a `line changed` mark and shows
-the line as it was. A resolved comment moves to the `resolved` group under
-the definition, with the line from Joshua. The head of the definition gives
-the count of open comments, such as `3 comments for Joshua`.
+the field or the block that holds its line, with its age, an `Edit` button
+and a `Delete` button. When its line is not the first line of the block, the
+comment also shows that line. Only the comments that you wrote have the two
+buttons. `Edit` opens the comment with the text you wrote: write it again
+and click `Save`, and the comment keeps its place and its line and says
+`edited`. When the line changed after you wrote the comment, the comment has
+a `line changed` mark and shows the line as it was. A resolved comment moves
+to the `resolved` group under the definition, with the line from Joshua; it
+takes no edit, and `Delete` on it removes the resolution with it. The head of
+the definition gives the count of open comments, such as
+`3 comments for Joshua`.
 
 The viewer sends each comment to the assignments container as the person who
 signed in. The form needs no script. A comment is text: the page escapes it.
@@ -1264,9 +1268,14 @@ comments file beside the document, `<slug>.comments.jsonl`, with you as its
 `viewer: comment documents/<owner>/<slug>.md`. A comment names one line of
 the body, from 1 at the first line after the frontmatter, so a change of the
 frontmatter never moves a comment. Line 0 is the document as a whole, and
-its `line_text` is the `title:` line. `Delete` removes your own open
-comment from the file, with one more commit. You cannot delete a comment of
-another person or a resolved comment. Tell Joshua that you left comments:
+its `line_text` is the `title:` line. `Edit` writes the body of your own open
+comment again, which keeps its id, its line and its `line_text`, sets
+`edited_at`, and commits one
+`viewer: edit comment documents/<owner>/<slug>.md`. `Delete` removes your own
+comment, open or resolved, from the file, with one more commit; a resolved
+comment holds the resolution of Joshua, so the resolution goes with it, and
+the versions of the document still hold what happened. You can neither edit
+nor delete a comment of another person. Tell Joshua that you left comments:
 Joshua reads them, changes the document, and resolves each one. The form has
 the same CSRF token and `Origin` check as each other form of the viewer.
 
