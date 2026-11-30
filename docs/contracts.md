@@ -699,15 +699,24 @@ oldest first, `DELETE` takes one back before it goes, and `POST
 held message in order, one per line. The caller then sends that text as one
 turn, so the waiting messages are one turn and never several. Because `take`
 empties the hold as it reads it, two screens never send the same message
-twice. The hold is in memory, as the turns in flight are, so a restart of
-core clears it.
+twice. The hold is a table of core's database (`held_message`), with the
+channel, the person, the text, the time and the files of each waiting
+message, so a restart of core keeps every one of them: a client reads the
+hold again, and the next turn of the thread sends it.
 
-A message waits at most `core.hold_max_age_s` (default 900 seconds). Core
-drops a message that waited longer, so a page that was away all night never
-sends it as if it had just been written. Every hold answer carries `dropped`,
-the messages the limit took since the last call, each in the shape of a held
-one. A reader sees each dropped message once, and the viewer tells the person
-that it was not sent. `0` turns the limit off.
+A held message waits as long as the turn of its thread runs, however long
+that turn takes. `core.hold_max_age_s` (default 86400 seconds, one day) is
+the age limit of a hold that no running turn can take any more, and the end
+of each turn of a thread starts that limit again, so a turn of hours never
+costs a waiting message its place. A message past the limit is dropped, so a
+page that was away for a day never sends it as if it had just been written.
+Every hold answer carries `dropped`, the messages the limit took since the
+last call, each in the shape of a held one and with its full text. A reader
+sees each dropped message once and gives the words back to the person: the
+viewer shows the text as a row with a Send again action. `0` turns the limit
+off. The hold itself is capped by size and not by time: a thread holds 20
+messages of 8000 characters each, and `POST` refuses the next one with `429
+{"reason": "hold_full"}`.
 
 Channels passes these through as `/v1/cli/held` for the person of the body
 or the query, and the viewer as `/api/v1/chat/<person>/held`.
@@ -731,7 +740,8 @@ The take releases the files against a **ticket**. `POST /v1/holds/take`
 answers with `take_ticket` when a taken message carried a file, and the caller
 sends that ticket back as the `held_take` of the turn it then sends (the
 viewer as `heldTake`). Core keeps the ticket in memory for
-`core.hold_max_age_s`, with the channel, the person, and the released files,
+`core.hold_max_age_s`, as long as a hold keeps a message, with the channel,
+the person, and the released files,
 and puts the files on the turn when the ticket matches. A ticket is good for
 one turn: an unknown, a used, or a foreign ticket is refused with `400
 {"reason": "unknown_hold_take"}`, and that turn does not run. The browser
@@ -744,7 +754,8 @@ of that conversation runs joins the next turn, one message per line, and
 answers `202 {"accepted": true, "folded": true}`. The fold is per
 conversation and per sender, so a group thread never mixes two people. A
 folded message older than `core.hold_max_age_s` is dropped, and core says so
-on the channel. `channels.imessage.coalesce_window_s` still merges a burst
+on the channel with the full text of each dropped message quoted under the
+line, so those words come back to the person too. `channels.imessage.coalesce_window_s` still merges a burst
 that arrives before a turn starts.
 
 ### The draft of a composer
@@ -762,7 +773,7 @@ the length of a message.
 
 A draft that was not touched for `core.draft_max_age_s` (default 604800
 seconds, seven days) is dropped, so old drafts do not grow without limit. The
-store is in memory, as the hold is, so a restart of core clears it.
+store is in memory, so a restart of core clears it.
 
 Channels passes these through as `/v1/cli/draft`, and the viewer as
 `/api/v1/chat/<person>/draft`. The viewer's composer saves a short time after
