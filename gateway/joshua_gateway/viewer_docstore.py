@@ -467,6 +467,13 @@ def add_comment(
     return comment_id
 
 
+def _rewrite(path: Path, lines: list[str]) -> None:
+    """Replace the comments file at ``path`` with ``lines``, in one move."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text("\n".join(lines), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def edit_comment(
     base: Path,
     doc: Document,
@@ -535,13 +542,6 @@ def delete_comment(base: Path, doc: Document, *, author: str, comment_id: str) -
     _rewrite(path, kept)
     commit(base, [path], f"viewer: comment {doc.tool_path}")
     return True
-
-
-def _rewrite(path: Path, lines: list[str]) -> None:
-    """Replace the comments file at ``path`` with ``lines``, in one move."""
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text("\n".join(lines), encoding="utf-8")
-    os.replace(tmp, path)
 
 
 # -- git --------------------------------------------------------------------
