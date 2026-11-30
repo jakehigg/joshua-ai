@@ -223,6 +223,9 @@ CREATE TABLE IF NOT EXISTS workspaces (
     title       TEXT NOT NULL,
     owner       TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
     goal        TEXT NOT NULL DEFAULT '',
+    -- The notes a workspace held before they became a document. The notes of a
+    -- workspace are the body of `documents/<owner>/ws-<slug>-notes.md`, and
+    -- only the migration of joshua_core.workspace_notes reads this column.
     notes       TEXT NOT NULL DEFAULT '',
     servers     JSONB NOT NULL DEFAULT '[]'::jsonb,
     model       TEXT,
@@ -295,6 +298,10 @@ CREATE TABLE IF NOT EXISTS workspace_items (
 -- Adding an item again updates the row.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_workspace_items_ref
     ON workspace_items (workspace_id, kind, ref);
+-- What an item is to its workspace, when it is not just a link: `notes` marks
+-- the notes document of the workspace (joshua_core.workspace_notes). NULL for
+-- every other item, which is every item from before the column.
+ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS role TEXT;
 
 -- When Joshua may reach one person of one workspace (see store/notify.py).
 -- `mode`: 'off' never, 'decide' when the thread needs them, 'all' on every

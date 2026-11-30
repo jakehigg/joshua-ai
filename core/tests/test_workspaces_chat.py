@@ -26,6 +26,7 @@ from joshua_core.memory.sources.workspaces import (
     workspace_id_of_uri,
 )
 from joshua_core.store.models import Channel, Conversation
+from joshua_core.workspace_notes import write_notes
 from test_workspaces_engine import WS_ID, WsRepo, _channel, _item, _text, _ws
 
 OTHER_ID = "22222222-2222-2222-2222-222222222222"
@@ -512,11 +513,14 @@ class _SourceRepo(WsRepo):
         return [w for w in rows if status is None or w.status == status]
 
 
-async def test_the_source_has_one_record_per_active_workspace() -> None:
+async def test_the_source_has_one_record_per_active_workspace(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("JOSHUA_DATA_DIR", str(tmp_path))
     repo = _SourceRepo(
-        _ws(notes="Budget 20k"),
+        _ws(),
         [_item(title="Roof quote"), _item(ref="b", title="Panel spec")],
     )
+    # The notes of the record are the body of the notes document.
+    write_notes(_ws(), "Budget 20k", tmp_path)
     repo.others = [_other(status="paused")]
     source = WorkspacesSource(repo)
     docs = [d async for d in source.list_documents()]

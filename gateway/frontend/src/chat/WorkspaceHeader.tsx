@@ -1,6 +1,8 @@
 // The header of a workspace: its title and goal, and an edit drawer for the
-// goal, the notes, the servers, the model, the writing style, the notify
-// setting and the status (pause, resume, archive). The notify setting says when Joshua writes to the
+// goal, the servers, the model, the writing style, the notify setting and the
+// status (pause, resume, archive). The notes are a document, the pinned first
+// item of the workspace, so the drawer holds no notes field and links to that
+// document instead. The notify setting says when Joshua writes to the
 // phone. Whether a device hears that is the device's own setting, one person's
 // and not one workspace's, so it is on the Profile page and the drawer points
 // there. A shared workspace adds "When Joshua may reach you
@@ -107,7 +109,6 @@ function EditDrawer({
   const [options, setOptions] = useState<Options | null>(null);
   const [title, setTitle] = useState(workspace.title);
   const [goal, setGoal] = useState(workspace.goal);
-  const [notes, setNotes] = useState(workspace.notes);
   const [model, setModel] = useState(workspace.model ?? "");
   const [notify, setNotify] = useState<Notify>(workspace.notify);
   const [style, setStyle] = useState<Style>(workspace.style);
@@ -137,7 +138,7 @@ function EditDrawer({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (title.trim() === "") return;
-    save({ title: title.trim(), goal, notes, model, notify, style, servers }, true);
+    save({ title: title.trim(), goal, model, notify, style, servers }, true);
   };
 
   const setStatus = (status: WorkspaceStatus) => save({ status }, true);
@@ -166,10 +167,10 @@ function EditDrawer({
           Goal
         </label>
         <GrowTextarea id="ws-e-goal" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} />
-        <label className="j-field-label" htmlFor="ws-e-notes">
-          Notes
-        </label>
-        <GrowTextarea id="ws-e-notes" className="ws-notes" rows={12} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <p className="ws-link j-meta">
+          The notes of this workspace are a document:{" "}
+          <a href={workspace.notes_url}>Workspace notes</a>. Joshua reads them on every turn.
+        </p>
         <label className="j-field-label" htmlFor="ws-e-model">
           Model
         </label>

@@ -68,8 +68,11 @@ FROM_CHAT_SOURCE = "normal_chat"
 # The ``meta.source`` of the row that holds the text of a push notification,
 # written into the conversation the notification came from.
 NOTIFICATION_SOURCE = "notification"
-# The columns that ``update_workspace`` may change.
-WORKSPACE_FIELDS = ("title", "goal", "notes", "servers", "model", "notify", "style", "status")
+# The columns that ``update_workspace`` may change. The notes are not one of
+# them: they live in the notes document (``joshua_core.workspace_notes``), and
+# the ``notes`` column holds only what a workspace had before that document,
+# which the migration copies into it.
+WORKSPACE_FIELDS = ("title", "goal", "servers", "model", "notify", "style", "status")
 _SLUG_MAX = 48
 # The namespace of a shared workspace in a link and in a ref: a shared one is
 # ``shared/<slug>``, a personal one ``<owner>/<slug>``. No person may hold this
@@ -194,6 +197,7 @@ def _workspace_item(row: dict[str, Any]) -> WorkspaceItem:
         added_at=row.get("added_at"),
         pinned=bool(row.get("pinned")),
         seen=bool(row.get("seen", True)),
+        role=row.get("role") or None,
     )
 
 
@@ -1699,21 +1703,30 @@ class Repo:
         added_by: str = "agent",
         seen: bool = True,
         rename: bool = True,
+        pinned: bool = False,
+        role: str | None = None,
     ) -> WorkspaceItem:
         """Add an item. An item with the same kind and ref gets the new title
-        and url, and keeps its pin. With ``rename`` false it keeps its title."""
+        and url, and keeps its pin. With ``rename`` false it keeps its title.
+
+        ``pinned`` pins a new item, and ``role`` says what it is to the
+        workspace (``notes`` for the notes document). An item that is already
+        there keeps the pin the person gave it, and takes the role again, so
+        the notes document stays the notes document."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
-                INSERT INTO workspace_items (workspace_id, kind, ref, title, url, added_by, seen)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                INSERT INTO workspace_items
+                    (workspace_id, kind, ref, title, url, added_by, seen, pinned, role)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (workspace_id, kind, ref) DO UPDATE SET
                     title = CASE WHEN %s THEN EXCLUDED.title ELSE workspace_items.title END,
                     url = COALESCE(EXCLUDED.url, workspace_items.url),
-                    seen = workspace_items.seen AND EXCLUDED.seen
+                    seen = workspace_items.seen AND EXCLUDED.seen,
+                    role = COALESCE(EXCLUDED.role, workspace_items.role)
                 RETURNING *
                 """,
-                (workspace_id, kind, ref, title, url, added_by, seen, rename),
+                (workspace_id, kind, ref, title, url, added_by, seen, pinned, role, rename),
             )
             row = await cur.fetchone()
             await conn.execute(

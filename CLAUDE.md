@@ -232,6 +232,7 @@ One volume mounts at `/data` in all three containers:
 /data/documents/<id>/<slug>.md                   a member's document; gateway writes it for that member
 /data/documents/shared/<slug>.md                 a document for every member; gateway writes it
 /data/documents/<owner>/<slug>.comments.jsonl    the comments on a document
+/data/documents/<owner>/ws-<slug>-notes.md       the notes of a workspace; core writes it
 /data/documents/.git                             the documents' own git repository; gateway writes it
 ```
 

@@ -24,6 +24,7 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     owner: "alex",
     goal: "Pick an installer",
     notes: "",
+    notes_url: "/documents/alex/ws-solar-notes",
     servers: ["tasks"],
     model: null,
     notify: "none",
@@ -599,7 +600,11 @@ describe("the workspace header", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     await screen.findByText("Tasks and projects");
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Solar 2" } });
-    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "stay under budget" } });
+    // The notes are a document, so the drawer links to it and holds no field.
+    expect(screen.queryByLabelText("Notes")).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Workspace notes" }).getAttribute("href"),
+    ).toBe("/documents/alex/ws-solar-notes");
     fireEvent.change(screen.getByLabelText("Messages to your phone"), {
       target: { value: "questions" },
     });
@@ -609,7 +614,6 @@ describe("the workspace header", () => {
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
       title: "Solar 2",
       goal: "Pick an installer",
-      notes: "stay under budget",
       model: "",
       notify: "questions",
       style: "none",

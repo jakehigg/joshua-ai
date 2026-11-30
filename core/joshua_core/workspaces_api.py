@@ -21,7 +21,8 @@ checked before the body is read. A ``person`` that is not a member of
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
   ``servers``, ``notify``, ``style``, ``members``). The slug comes from the
   title. The create also makes the channel ``workspace:<id>`` and its
-  conversation.
+  conversation, writes the notes document of the workspace, and pins that
+  document as the first item (``role`` ``notes``).
   ``members`` makes it a shared workspace: one thread that the owner and the
   members write in. The slug of a shared workspace is one for everyone, so a
   taken one answers 409 and names it. The people are set here and never
@@ -29,7 +30,11 @@ checked before the body is read. A ``person`` that is not a member of
   namespace of a shared workspace, so an owner or a member of that id is 422.
 - ``GET`` and ``PATCH /v1/workspaces/{slug}`` read and change one (``title``,
   ``goal``, ``notes``, ``servers``, ``model``, ``notify``, ``style``,
-  ``status``). ``{slug}`` may also be the id, or a two-segment ref:
+  ``status``). ``notes`` is the body of the notes document of the workspace
+  (``workspace_notes.py``), which the answer also names as ``notes_url``: a
+  read gives that body and a write replaces it, with every section, so the
+  person changes a rule here. ``workspaces.notes_max_chars`` is the limit, and
+  longer notes are 422. ``{slug}`` may also be the id, or a two-segment ref:
   ``shared/<slug>`` for a shared workspace and ``<owner>/<slug>`` for the
   workspace of a person. A ref with a slash is taken in the path and
   URL-encoded alike.
@@ -95,6 +100,7 @@ from joshua_core.store.models import (
 )
 from joshua_core.store.notify import NOTIFY_MODES, default_mode
 from joshua_core.store.repo import SHARED_NAMESPACE, SlugTaken
+from joshua_core.workspace_notes import ensure_notes, notes_url, read_notes, write_notes
 
 logger = get_logger("workspaces_api")
 
@@ -238,13 +244,16 @@ def _iso(value: Any) -> str | None:
 
 
 def workspace_json(workspace: Workspace) -> dict[str, Any]:
+    """One workspace as the viewer reads it. ``notes`` is the body of the notes
+    document of the workspace, and ``notes_url`` the page that opens it."""
     return {
         "id": workspace.id,
         "slug": workspace.slug,
         "title": workspace.title,
         "owner": workspace.owner,
         "goal": workspace.goal,
-        "notes": workspace.notes,
+        "notes": read_notes(workspace),
+        "notes_url": notes_url(workspace),
         "servers": list(workspace.servers),
         "model": workspace.model,
         "notify": workspace.notify,
@@ -270,6 +279,7 @@ def item_json(item: WorkspaceItem) -> dict[str, Any]:
         "added_at": _iso(item.added_at),
         "pinned": item.pinned,
         "seen": item.seen,
+        "role": item.role,
     }
 
 
@@ -501,6 +511,9 @@ def build_workspaces_router() -> APIRouter:
             # The slug of a shared workspace is one for everyone, and no number
             # is added: the person picks another title.
             return JSONResponse({"error": str(taken), "slug": taken.slug}, status_code=409)
+        # The notes of the workspace are a document, and it is the first item
+        # of the panel, so the workspace has both from its first turn.
+        await ensure_notes(request.app.state.ctx.repo, workspace)
         logger.info({"message": "workspace created", "workspace": workspace.id})
         return JSONResponse(workspace_json(workspace), status_code=201)
 
@@ -746,8 +759,12 @@ def build_workspaces_router() -> APIRouter:
         for name in ("goal", "notes", "notify", "style", "status", "servers"):
             if name in fields and fields[name] is None:
                 fields.pop(name)
+        # The notes are a document, not a column, so they are written to the
+        # file and not sent on to the row. This is the path of the person, who
+        # writes every section, the rules among them.
+        notes = fields.pop("notes", None)
         limit = settings.workspaces.notes_max_chars
-        if len(fields.get("notes") or "") > limit:
+        if len(notes or "") > limit:
             return JSONResponse(
                 {
                     "error": "invalid request",
@@ -768,6 +785,8 @@ def build_workspaces_router() -> APIRouter:
         for name in ("title", "goal"):
             if name in fields:
                 fields[name] = fields[name].strip()
+        if notes is not None:
+            write_notes(workspace, notes)
         updated = await request.app.state.ctx.repo.update_workspace(workspace.id, **fields)
         if updated is None:
             return _not_found()

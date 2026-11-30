@@ -21,6 +21,7 @@ const SHARED: Workspace = {
   owner: "alex",
   goal: "Feed eleven people",
   notes: "",
+  notes_url: "/documents/shared/ws-thanksgiving-notes",
   servers: [],
   model: null,
   notify: "none",

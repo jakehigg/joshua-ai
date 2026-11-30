@@ -108,6 +108,18 @@ with the images and the packaged chart, are at
   with a `413` and not by the proxy. An operator who sets the annotation
   themselves keeps their own value. See
   [config.md](config.md#limits).
+- **The notes of a workspace are a document.** They live in
+  `documents/<owner or shared>/ws-<slug>-notes.md`, the first item of the
+  workspace, pinned at the top of the item panel. A click opens them as a
+  document, where the `+` of a line leaves a comment; an open comment stands
+  in the workspace block, so Joshua answers it on the next turn and resolves
+  it when the notes are changed. The edit drawer of the workspace links to the
+  document instead of holding a Notes field, and the first start after the
+  upgrade copies the notes of each workspace into its document. The `## Rules`
+  section is append-only for Joshua: his tools may add a rule, and a call that
+  drops or changes one is refused and told to ask the person. The limit stays
+  `workspaces.notes_max_chars`. See
+  [workspaces.md](workspaces.md#the-notes).
 
 ## 0.4.3 - 2026-11-27
 

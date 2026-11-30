@@ -25,6 +25,7 @@ from joshua_core.transcript_api import build_transcript_router
 from joshua_core.turns import TurnService
 from joshua_core.turns import build_router as build_turns_router
 from joshua_core.usage_api import build_usage_router
+from joshua_core.workspace_notes import notes_path, notes_url, read_notes, write_notes
 from joshua_core.workspaces_api import build_workspaces_router
 from joshua_shared import config as config_module
 
@@ -72,7 +73,10 @@ workspaces:
 
 
 @pytest.fixture(autouse=True)
-def _tokens(monkeypatch: pytest.MonkeyPatch) -> None:
+def _tokens(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    # The notes of a workspace are a document on the volume, so every route
+    # that reads or writes them works in a volume of this test.
+    monkeypatch.setenv("JOSHUA_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("JOSHUA_TOKEN_VIEWER", VIEWER)
     monkeypatch.setenv("JOSHUA_TOKEN_MCP", MCP)
     monkeypatch.setenv("JOSHUA_TOKEN_CHANNELS", CHANNELS)
@@ -654,7 +658,11 @@ async def test_a_shared_workspace_is_made_once_and_reaches_every_person(client, 
     )
     assert item.status_code == 200
     listed = await client.get("/v1/workspaces/shared/thanksgiving/items", params=mia, headers=_h())
-    assert [i["id"] for i in listed.json()["items"]] == [item.json()["id"]]
+    # The notes document of the workspace is the pinned first item, and this
+    # link is the second.
+    rows = listed.json()["items"]
+    assert [i["role"] for i in rows] == ["notes", None]
+    assert [i["id"] for i in rows if i["role"] is None] == [item.json()["id"]]
 
     # A new title leaves the channel shared, and no patch carries the people.
     patched = await client.patch(
@@ -981,7 +989,7 @@ async def test_item_routes(client) -> None:
         await client.patch(f"{base}/nope", params=params, headers=_h(), json={"pinned": True})
     ).status_code == 404
     listing = (await client.get(base, params=params, headers=_h())).json()["items"]
-    assert [i["ref"] for i in listing] == ["quote", "rel"]
+    assert [i["ref"] for i in listing if i["role"] is None] == ["quote", "rel"]
     assert (
         await client.delete(f"{base}/{item['id']}", params=params, headers=_h())
     ).status_code == 204
@@ -990,9 +998,34 @@ async def test_item_routes(client) -> None:
     ).status_code == 404
 
 
+async def test_a_create_writes_the_notes_document_and_pins_it_first(client, seeded) -> None:
+    made = await _create(client)
+    workspace = await seeded.get_workspace(made["id"])
+    assert made["notes"] == "" and made["notes_url"] == notes_url(workspace)
+
+    items = await seeded.list_workspace_items(made["id"])
+    first = items[0]
+    assert (first.kind, first.role, first.pinned) == ("document", "notes", True)
+    assert first.ref == notes_path(workspace) and first.url == notes_url(workspace)
+
+    # The person writes every section of the notes, the rules among them.
+    patched = await client.patch(
+        f"/v1/workspaces/{made['slug']}",
+        params={"person": "alex"},
+        headers=_h(),
+        json={"notes": "## Rules\n\n- no calls before nine"},
+    )
+    assert patched.status_code == 200
+    assert "- no calls before nine" in patched.json()["notes"]
+    assert read_notes(workspace) == "## Rules\n\n- no calls before nine"
+    # The write goes to the document and leaves no second item behind.
+    assert len(await seeded.list_workspace_items(made["id"])) == 1
+
+
 async def test_the_block_route_gives_the_block_text_and_marks_nothing(client, seeded) -> None:
     made = await _create(client, goal="Go solar")
-    await seeded.update_workspace(made["id"], notes="Stay under budget")
+    workspace = await seeded.get_workspace(made["id"])
+    write_notes(workspace, "Stay under budget")
     await seeded.add_workspace_item(made["id"], "plan", "p1", "Roof plan", seen=False)
 
     resp = await client.get(
@@ -1215,7 +1248,8 @@ async def test_the_gateway_records_an_item_by_id_with_no_person(client, seeded) 
     assert again.json()["id"] == item["id"] and again.json()["title"] == "The plan"
     renamed = await client.post(path, headers=_h(GATEWAY), json={**body, "title": "New name"})
     assert renamed.json()["title"] == "New name"
-    assert len(await seeded.list_workspace_items(made["id"])) == 1
+    # This document and the notes document the create pinned.
+    assert len(await seeded.list_workspace_items(made["id"])) == 2
 
     # A new item with no title shows its ref.
     bare = await client.post(

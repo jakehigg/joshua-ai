@@ -62,7 +62,9 @@ may write comes from their role, never from the path. See `security.md`.
 - core writes `wiki/journal/`, `wiki/people/`, `wiki/joshua-docs/`,
   `wiki/attachments/`, and `inbox/sessions/`. Core also writes the metadata
   file of an attachment, and renames an attachment after the description.
-  Core never writes the bytes of a file that a person sent.
+  Core never writes the bytes of a file that a person sent. Core writes one
+  document: the notes of a workspace, at
+  `documents/<owner or shared>/ws-<slug>-notes.md`.
 - gateway (files MCP) writes the rest of `wiki/` for a member, and
   `wiki/people/<id>.md` for that person. The `<id>` must be a person on the
   roster, so a write makes no page beside a real one. `save_attachment` copies
@@ -169,6 +171,11 @@ line, in the same repository. `trash_document` moves both to
 `.trash/<UTC timestamp>/<owner>/`, which the repository ignores, so git
 records the removal only. [config.md](config.md#the-documents-mcp) has the
 frontmatter and the comment fields.
+
+`ws-<slug>-notes.md` is the notes of a workspace, the one document core
+writes. It is a document like any other: the agent reads it and resolves its
+comments with the `documents` server, and a person opens it in the viewer.
+[workspaces.md](workspaces.md#the-notes) has the design.
 
 ## Attachments
 
