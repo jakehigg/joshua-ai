@@ -41,24 +41,46 @@ function sse(event: string, data: unknown) {
 function holdFake(initial: string[] = []) {
   let held = initial.map((text, i) => ({ id: `h${i + 1}`, text, at: "2026-01-01T10:00:00Z" }));
   let next = held.length;
+  // The messages the hold gave up on. Every answer carries them, with their
+  // full text, and the server gives each one once.
+  let dropped: { id: string; text: string; at: string }[] = [];
+  // The reason a write is refused, as a full hold is.
+  let refusal: string | null = null;
   const answer = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  const take = () => {
+    const list = dropped;
+    dropped = [];
+    return list;
+  };
   return {
     texts: () => held.map((m) => m.text),
+    drop: (message: { id: string; text: string; at: string }) => {
+      dropped = [...dropped, message];
+    },
+    refuse: (reason: string) => {
+      refusal = reason;
+    },
     handle(url: URL, init?: RequestInit) {
+      if (init?.method === "POST" && refusal) {
+        return new Response(JSON.stringify({ error: refusal }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (init?.method === "DELETE") {
         const id = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
         held = held.filter((m) => m.id !== id);
       } else if (url.pathname.endsWith("/held/take")) {
         const text = held.map((m) => m.text).join("\n");
         held = [];
-        return answer({ text, held: [] });
+        return answer({ text, held: [], dropped: take() });
       } else if (init?.method === "POST") {
         next += 1;
         const { text } = JSON.parse(String(init.body)) as { text: string };
         held = [...held, { id: `h${next}`, text, at: "2026-01-01T10:00:00Z" }];
       }
-      return answer({ held });
+      return answer({ held, dropped: take() });
     },
   };
 }
@@ -687,22 +709,52 @@ describe("useTurn", () => {
       await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
     });
 
-    it("says that a waiting message was dropped because it waited too long", async () => {
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          async () =>
-            new Response(
-              JSON.stringify({ held: [], dropped: [{ id: "h0", text: "all night", at: "2026-01-01T02:00:00Z" }] }),
-              { status: 200, headers: { "Content-Type": "application/json" } },
-            ),
-        ),
-      );
+    it("gives a dropped message back with its text, and sends it again", async () => {
+      const turnBody = async () =>
+        new Response(stream([sse("done", { turn_id: "t1", text: "ok", tools: [] })]).body, { status: 200 });
+      const fetch = fakeFetch(turnBody);
+      fetch.hold.drop({ id: "h0", text: "the important thing", at: "2026-01-01T02:00:00Z" });
       const { hook, onRefused } = setup();
       await waitFor(() =>
-        expect(onRefused).toHaveBeenCalledWith("A waiting message waited too long and was not sent"),
+        expect(onRefused).toHaveBeenCalledWith("A waiting message was not sent — its text is below"),
       );
+      // The words are on screen, not only a count in a toast.
+      expect(hook.result.current.turn.dropped.map((m) => m.text)).toEqual(["the important thing"]);
       expect(hook.result.current.turn.held).toEqual([]);
+      act(() => hook.result.current.turn.sendDropped("h0"));
+      await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
+      expect(hook.result.current.turn.dropped).toEqual([]);
+      expect(turnCalls(fetch)[0]?.[1]).toMatchObject({
+        body: JSON.stringify({ text: "the important thing" }),
+      });
+    });
+
+    it("throws a dropped message away when the person says so", async () => {
+      const fetch = fakeFetch(new Response(null, { status: 200 }));
+      fetch.hold.drop({ id: "h0", text: "never mind", at: "2026-01-01T02:00:00Z" });
+      const { hook } = setup();
+      await waitFor(() => expect(hook.result.current.turn.dropped).toHaveLength(1));
+      act(() => hook.result.current.turn.forgetDropped("h0"));
+      expect(hook.result.current.turn.dropped).toEqual([]);
+      expect(turnCalls(fetch)).toHaveLength(0);
+    });
+
+    it("gives the text back when the server will not hold the message", async () => {
+      const s = stream([], { hold: true });
+      const fetch = fakeFetch(new Response(s.body, { status: 200 }));
+      fetch.hold.refuse("hold_full");
+      const { hook, onRefused } = setup();
+      act(() => {
+        hook.result.current.turn.send("first");
+      });
+      act(() => {
+        hook.result.current.turn.send("one too many");
+      });
+      await waitFor(() => expect(hook.result.current.turn.dropped.map((m) => m.text)).toEqual(["one too many"]));
+      expect(hook.result.current.turn.held).toEqual([]);
+      expect(onRefused).toHaveBeenCalled();
+      s.release();
+      await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
     });
 
     it("holds a message that carries a file, with the upload toast of a turn", async () => {
