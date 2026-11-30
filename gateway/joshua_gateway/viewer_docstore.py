@@ -11,18 +11,20 @@ commit.
 The comments of a document are in the comments file beside it,
 ``<slug>.comments.jsonl``: one JSON object a line, with ``id``,
 ``line_no``, ``line_text``, ``body``, ``author``, ``created_at``,
-``resolved_at``, and ``resolution``. ``line_no`` is a line of the body, from
-1 at the first line after the closing ``---`` of the frontmatter, so a change
-of the frontmatter never moves a comment. ``line_no`` 0 is the document as a
-whole, and its ``line_text`` is the ``title:`` line. ``stale`` is not stored:
-it is true when that line is no longer ``line_text``.
+``edited_at``, ``resolved_at``, and ``resolution``. ``line_no`` is a line of
+the body, from 1 at the first line after the closing ``---`` of the
+frontmatter, so a change of the frontmatter never moves a comment.
+``line_no`` 0 is the document as a whole, and its ``line_text`` is the
+``title:`` line. ``edited_at`` is the time its author last wrote its body
+again, and it is not there until then. ``stale`` is not stored: it is true
+when that line is no longer ``line_text``.
 
 A member reads their own folder and ``shared/``, and no other member's
 folder. :func:`find` refuses an owner or a slug that is not of the allowed
 form, an owner that is not allowed, and a path that leaves the folder of the
-owner. The viewer writes one thing here: a comment, added or deleted by its
-author, in the comments file, and each write is one commit with the author
-Joshua. Nothing here creates the root.
+owner. The viewer writes one thing here: a comment in the comments file,
+which its author adds, edits, and deletes, and each write is one commit with
+the author Joshua. Nothing here creates the root.
 """
 
 from __future__ import annotations
@@ -359,6 +361,7 @@ class DocComment:
     body: str = ""
     author: str = ""
     created_at: str | None = None
+    edited_at: str | None = None
     resolved_at: str | None = None
     resolution: str | None = None
     stale: bool = False
@@ -392,6 +395,7 @@ def _parse_comment(line: str, doc: Document) -> DocComment | None:
         body=_text(data.get("body")),
         author=_text(data.get("author")),
         created_at=_iso(data.get("created_at")),
+        edited_at=_iso(data.get("edited_at")),
         resolved_at=_iso(data.get("resolved_at")) or (_text(data.get("resolved_at")) or None),
         resolution=_text(data.get("resolution")) or None,
         stale=current != line_text,
@@ -463,9 +467,51 @@ def add_comment(
     return comment_id
 
 
+def edit_comment(
+    base: Path,
+    doc: Document,
+    *,
+    author: str,
+    comment_id: str,
+    body: str,
+    now: datetime,
+) -> bool:
+    """Write ``body`` into the open comment ``comment_id`` of ``author`` and
+    commit it. The comment keeps its id, its line, and its ``line_text``, so
+    it keeps its place in the page, and it gets ``edited_at``. False when
+    there is no such open comment of theirs."""
+    path = comments_path(doc)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    out: list[str] = []
+    edited = False
+    for line in raw.split("\n"):
+        comment = _parse_comment(line, doc) if line.strip() else None
+        if (
+            not edited
+            and comment is not None
+            and str(comment.id) == comment_id
+            and comment.author == author
+            and comment.resolved_at is None
+        ):
+            record = {**comment.raw, "body": body, "edited_at": now.astimezone(UTC).isoformat()}
+            line = json.dumps(record, ensure_ascii=False)
+            edited = True
+        out.append(line)
+    if not edited:
+        return False
+    _rewrite(path, out)
+    commit(base, [path], f"viewer: edit comment {doc.tool_path}")
+    return True
+
+
 def delete_comment(base: Path, doc: Document, *, author: str, comment_id: str) -> bool:
-    """Remove the open comment ``comment_id`` of ``author`` from the comments
-    file and commit it. False when there is no such open comment of theirs."""
+    """Remove the comment ``comment_id`` of ``author`` from the comments file
+    and commit it. A resolved comment goes with its resolution, because both
+    are that one line of the file, and the versions of the repository hold
+    what happened. False when there is no such comment of theirs."""
     path = comments_path(doc)
     try:
         raw = path.read_text(encoding="utf-8")
@@ -480,18 +526,22 @@ def delete_comment(base: Path, doc: Document, *, author: str, comment_id: str) -
             and comment is not None
             and str(comment.id) == comment_id
             and comment.author == author
-            and comment.resolved_at is None
         ):
             removed = True
             continue
         kept.append(line)
     if not removed:
         return False
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text("\n".join(kept), encoding="utf-8")
-    os.replace(tmp, path)
+    _rewrite(path, kept)
     commit(base, [path], f"viewer: comment {doc.tool_path}")
     return True
+
+
+def _rewrite(path: Path, lines: list[str]) -> None:
+    """Replace the comments file at ``path`` with ``lines``, in one move."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text("\n".join(lines), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 # -- git --------------------------------------------------------------------

@@ -631,13 +631,14 @@ mcp.custom_route(
 )(_read_route("assignment_comments"))
 mcp.custom_route(
     f"{READ_PREFIX}assignments/{{assignment_id:int}}/comments/{{comment_id:int}}",
-    methods=["DELETE"],
+    methods=["PATCH", "DELETE"],
 )(_read_route("assignment_comment"))
 mcp.custom_route(f"{READ_PREFIX}saved/{{saved_id:int}}/comments", methods=["GET", "POST"])(
     _read_route("saved_comments")
 )
 mcp.custom_route(
-    f"{READ_PREFIX}saved/{{saved_id:int}}/comments/{{comment_id:int}}", methods=["DELETE"]
+    f"{READ_PREFIX}saved/{{saved_id:int}}/comments/{{comment_id:int}}",
+    methods=["PATCH", "DELETE"],
 )(_read_route("saved_comment"))
 
 

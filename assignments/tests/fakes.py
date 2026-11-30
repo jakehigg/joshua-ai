@@ -276,6 +276,7 @@ class FakeStore:
             "line_text": line_text,
             "body": body,
             "created_at": self.clock(),
+            "edited_at": None,
             "resolved_at": None,
             "resolution": None,
             "applied": None,
@@ -300,7 +301,9 @@ class FakeStore:
         row = self.comment_rows.get(comment_id)
         return copy.deepcopy(row) if row and row["person_id"] == person_id else None
 
-    async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool:
+    async def edit_comment(
+        self, person_id: str, parent: Parent, comment_id: int, body: str
+    ) -> dict[str, Any] | None:
         row = self.comment_rows.get(comment_id)
         if (
             row is None
@@ -308,6 +311,13 @@ class FakeStore:
             or row[parent.column] != parent.id
             or row["resolved_at"] is not None
         ):
+            return None
+        row.update(body=body, edited_at=self.clock())
+        return copy.deepcopy(row)
+
+    async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool:
+        row = self.comment_rows.get(comment_id)
+        if row is None or row["person_id"] != person_id or row[parent.column] != parent.id:
             return False
         del self.comment_rows[comment_id]
         return True

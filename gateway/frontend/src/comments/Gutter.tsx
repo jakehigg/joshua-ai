@@ -15,6 +15,8 @@
  *   the card says so;
  * - the comments that no unit took show under one label at the end;
  * - the resolved comments are folded;
+ * - a person edits their own open comment and deletes their own comment,
+ *   open or resolved, and the card of another person has no control;
  * - with no `csrf` the gutter is read-only: it shows the cards and no "+".
  *
  * The form posts JSON to `<url>/comments`: a document
@@ -35,10 +37,7 @@ import { useMemo, useState, type ReactNode } from "react";
 
 import { ApiError, postJson } from "../api/client";
 import ErrorLine from "../ui/ErrorLine";
-import CommentCard, { type DocComment } from "./CommentCard";
-
-/** The longest comment, in characters: `viewer_comments.MAX_COMMENT`. */
-export const MAX_COMMENT = 2000;
+import CommentCard, { MAX_COMMENT, type DocComment } from "./CommentCard";
 
 /** The lines one unit of the page holds, both from 1. Line 0 is the head. */
 export interface Span {
@@ -61,7 +60,7 @@ export interface Gutter {
   prefix: string;
   /** The token of a write, or null when the gutter is read-only. */
   csrf: string | null;
-  /** The person who signed in: only their own open comment has a Delete. */
+  /** The person who signed in: only their own comment has Edit and Delete. */
   person: string;
   /** The open comments of each unit, by the first line of the unit. */
   cards: Map<number, DocComment[]>;
@@ -80,6 +79,8 @@ export interface Gutter {
   error: string;
   busy: boolean;
   add: (lineNo: number, lineText: string, body: string) => Promise<void>;
+  /** Write the body of one open comment again. True when the viewer took it. */
+  edit: (id: string, body: string) => Promise<boolean>;
   remove: (id: string) => Promise<void>;
 }
 
@@ -196,6 +197,18 @@ export function useGutter({
         setOpenForm(null);
       }
     },
+    async edit(id: string, body: string): Promise<boolean> {
+      const answer = await write(
+        `${url}/comments/${encodeURIComponent(id)}/edit`,
+        { ...fields, csrf, body },
+        "the comment was not changed",
+      );
+      if (answer === null) {
+        return false;
+      }
+      took(answer);
+      return true;
+    },
     async remove(id: string): Promise<void> {
       const answer = await write(
         `${url}/comments/${encodeURIComponent(id)}/delete`,
@@ -291,23 +304,55 @@ export function Plus({
   );
 }
 
+/** True when the gutter writes and ``comment`` is the person's own. */
+function own(gutter: Gutter, comment: DocComment): boolean {
+  return gutter.csrf !== null && comment.author === gutter.person;
+}
+
 /** The cards of one unit: the open comments the gutter placed on it. */
 export function Cards({ gutter, unit }: { gutter: Gutter; unit: Span }) {
   const mine = gutter.cards.get(unit.first) ?? [];
   return (
     <>
       {mine.map((comment) => (
-        <CommentCard
+        <GutterCard
           key={comment.id}
+          gutter={gutter}
           comment={comment}
           quote={comment.line_no !== unit.first}
-          canDelete={gutter.csrf !== null && comment.author === gutter.person}
-          onDelete={(id) => {
-            void gutter.remove(id);
-          }}
         />
       ))}
     </>
+  );
+}
+
+/**
+ * One card of the gutter, with the controls of the person's own comment:
+ * `Edit` while it is open, and `Delete` while it is open or resolved.
+ */
+function GutterCard({
+  gutter,
+  comment,
+  quote = false,
+}: {
+  gutter: Gutter;
+  comment: DocComment;
+  quote?: boolean;
+}) {
+  const mine = own(gutter, comment);
+  return (
+    <CommentCard
+      comment={comment}
+      quote={quote}
+      canEdit={mine}
+      canDelete={mine}
+      busy={gutter.busy}
+      error={gutter.error}
+      onEdit={(id, body) => gutter.edit(id, body)}
+      onDelete={(id) => {
+        void gutter.remove(id);
+      }}
+    />
   );
 }
 
@@ -361,20 +406,16 @@ export function Orphans({ gutter }: { gutter: Gutter }) {
     <div className="a-orphans">
       <p className="j-label">On lines that are gone</p>
       {gutter.orphans.map((comment) => (
-        <CommentCard
-          key={comment.id}
-          comment={comment}
-          canDelete={gutter.csrf !== null && comment.author === gutter.person}
-          onDelete={(id) => {
-            void gutter.remove(id);
-          }}
-        />
+        <GutterCard key={comment.id} gutter={gutter} comment={comment} />
       ))}
     </div>
   );
 }
 
-/** The resolved comments, folded, each with the resolution of Joshua. */
+/**
+ * The resolved comments, folded, each with the resolution of Joshua. A person
+ * deletes their own, and the resolution goes with it.
+ */
 export function Resolved({ gutter }: { gutter: Gutter }) {
   if (gutter.resolved.length === 0) {
     return null;
@@ -385,7 +426,7 @@ export function Resolved({ gutter }: { gutter: Gutter }) {
       <ul className="a-resolved-list">
         {gutter.resolved.map((comment) => (
           <li key={comment.id}>
-            <CommentCard comment={comment} />
+            <GutterCard gutter={gutter} comment={comment} />
           </li>
         ))}
       </ul>

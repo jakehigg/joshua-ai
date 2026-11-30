@@ -8,8 +8,10 @@
   versions. ``?rev=`` gives an older version, which is read-only.
 - ``POST /api/v1/documents/{owner}/{slug}/comments`` adds one comment of the
   person on a line of the body.
+- ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/edit`` writes the
+  body of their own open comment again, on the same line.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/delete`` removes
-  their own open comment.
+  their own comment, open or resolved.
 
 A member reads their own folder and ``shared/``, and no other member's
 folder; a guest gets no documents at all. ``viewer._document`` calls
@@ -104,6 +106,7 @@ def _comment(comment: docstore.DocComment, doc: docstore.Document) -> dict[str, 
         "body": comment.body,
         "author": comment.author,
         "created_at": comment.created_at,
+        "edited_at": comment.edited_at,
         "resolved_at": comment.resolved_at,
         "resolution": comment.resolution,
     }
@@ -281,6 +284,17 @@ def _line_no(fields: dict[str, Any]) -> int:
         return -1
 
 
+def _body(fields: dict[str, Any]) -> str | JSONResponse:
+    """The text of a comment, or the refusal that the page shows. An empty
+    comment and one over ``MAX_COMMENT`` characters are each 400."""
+    body = _field(fields, "body").strip()
+    if not body:
+        return _bad("The comment is empty.")
+    if len(body) > comments_mod.MAX_COMMENT:
+        return _bad(f"The comment exceeds {comments_mod.MAX_COMMENT} characters.")
+    return body
+
+
 async def add_comment(request: Request, person: Person) -> JSONResponse:
     """Add one comment of the person on a line of a document, in one commit.
 
@@ -305,11 +319,9 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
     anchor = doc.line(line_no)
     if anchor is None:
         return _bad("The line is not in the document.")
-    body = _field(fields, "body").strip()
-    if not body:
-        return _bad("The comment is empty.")
-    if len(body) > comments_mod.MAX_COMMENT:
-        return _bad(f"The comment exceeds {comments_mod.MAX_COMMENT} characters.")
+    body = _body(fields)
+    if isinstance(body, JSONResponse):
+        return body
     docstore.add_comment(
         docstore.root(),
         doc,
@@ -319,13 +331,50 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
         body=body,
         now=viewer._now(UTC),
     )
-    logger.info({"message": "viewer comment", "kind": "document", "delete": False})
+    logger.info({"message": "viewer comment", "kind": "document", "write": "add"})
     return _answer({"ok": True, "anchor": f"L{line_no}", "comments": _comments(doc)})
 
 
+async def edit_comment(request: Request, person: Person) -> JSONResponse:
+    """Write the body of one open comment of the person again, in one commit.
+
+    The comment keeps its id, its line, and its ``line_text``, so it keeps
+    its place in the page, and it gets ``edited_at``. The checks are those of
+    every write, and a comment that is not their own open comment is 404.
+    """
+    from joshua_gateway import viewer  # ``viewer`` imports this package
+
+    doc = viewer._document(request, person)
+    if doc is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    if not _csrf_valid(person.id, comments_scope(doc.url), _field(fields, "csrf")):
+        return _refused(403)
+    if not _origin_ok(request):
+        return _refused(403)
+    body = _body(fields)
+    if isinstance(body, JSONResponse):
+        return body
+    cid = str(request.path_params["cid"])
+    written = docstore.edit_comment(
+        docstore.root(),
+        doc,
+        author=person.id,
+        comment_id=cid,
+        body=body,
+        now=viewer._now(UTC),
+    )
+    if not written:
+        return _not_found()
+    logger.info({"message": "viewer comment", "kind": "document", "write": "edit"})
+    return _answer({"ok": True, "comments": _comments(doc)})
+
+
 async def delete_comment(request: Request, person: Person) -> JSONResponse:
-    """Remove one open comment of the person, in one commit. A comment that
-    is not their own open comment is 404."""
+    """Remove one comment of the person, in one commit. A resolved comment
+    goes with the resolution of Joshua. A comment of another person is 404."""
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
     doc = viewer._document(request, person)
@@ -341,5 +390,5 @@ async def delete_comment(request: Request, person: Person) -> JSONResponse:
     cid = str(request.path_params["cid"])
     if not docstore.delete_comment(docstore.root(), doc, author=person.id, comment_id=cid):
         return _not_found()
-    logger.info({"message": "viewer comment", "kind": "document", "delete": True})
+    logger.info({"message": "viewer comment", "kind": "document", "write": "delete"})
     return _answer({"ok": True, "comments": _comments(doc)})
