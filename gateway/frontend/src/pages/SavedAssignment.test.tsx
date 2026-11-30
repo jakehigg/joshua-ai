@@ -111,6 +111,7 @@ const DATA: SavedData = {
       body: "Use opus.",
       author: "alex",
       created_at: "2026-11-09T14:50:00+00:00",
+      edited_at: null,
       resolved_at: null,
       resolution: null,
     },

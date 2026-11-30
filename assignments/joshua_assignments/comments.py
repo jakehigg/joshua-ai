@@ -9,7 +9,8 @@ with ``assignment_comments``, applies them, and resolves each comment with
 ``resolve_comment``.
 
 A comment is ``stale`` when the line at its ``line_no`` in its target now is
-not its ``line_text``: the text changed after the comment.
+not its ``line_text``: the text changed after the comment. ``edited_at`` is
+set when the author wrote the body again, on the same line.
 
 A comment body is text from a person. It is data: nothing here runs it, and
 every reader escapes it. Each function is pure.
@@ -112,6 +113,7 @@ def comment_view(row: dict[str, Any], lines: Mapping[str, list[str]]) -> dict[st
         "line_now": now,
         "body": row["body"],
         "created_at": _iso(row.get("created_at")),
+        "edited_at": _iso(row.get("edited_at")),
         "resolved_at": _iso(row.get("resolved_at")),
         "resolution": row.get("resolution"),
         "applied": list(row.get("applied") or []),
@@ -121,6 +123,17 @@ def comment_view(row: dict[str, Any], lines: Mapping[str, list[str]]) -> dict[st
 
 def is_open(row: dict[str, Any]) -> bool:
     return row.get("resolved_at") is None
+
+
+def comment_body(raw: Any) -> str:
+    """``raw`` as the text of a comment: 1 to :data:`MAX_COMMENT_BODY`
+    characters, trimmed. Raises CommentRefused."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise CommentRefused("body is the text of the comment")
+    body = raw.replace("\r\n", "\n").strip()
+    if len(body) > MAX_COMMENT_BODY:
+        raise CommentRefused(f"body is at most {MAX_COMMENT_BODY} characters")
+    return body
 
 
 def new_comment(raw: Any, lines: Mapping[str, list[str]]) -> dict[str, Any]:
@@ -150,12 +163,7 @@ def new_comment(raw: Any, lines: Mapping[str, list[str]]) -> dict[str, Any]:
     line_text = raw.get("line_text")
     if not isinstance(line_text, str) or len(line_text) > MAX_LINE_TEXT:
         raise CommentRefused("line_text is the text of the line")
-    body = raw.get("body")
-    if not isinstance(body, str) or not body.strip():
-        raise CommentRefused("body is the text of the comment")
-    body = body.replace("\r\n", "\n").strip()
-    if len(body) > MAX_COMMENT_BODY:
-        raise CommentRefused(f"body is at most {MAX_COMMENT_BODY} characters")
+    body = comment_body(raw.get("body"))
     return {"target": target, "line_no": line_no, "line_text": line_text, "body": body}
 
 

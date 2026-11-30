@@ -348,14 +348,20 @@ async def test_comments_on_a_saved_assignment_and_a_run(store) -> None:
     ]
     assert await store.open_comment_counts("alex", [saved["id"]]) == {saved["id"]: 1}
 
-    assert await store.delete_comment("alex", on_saved, first["id"]) is False
+    assert await store.delete_comment("mia", on_saved, first["id"]) is False
+    assert await store.delete_comment("alex", on_run, first["id"]) is False
+    assert await store.delete_comment("alex", on_saved, first["id"]) is True
+    assert await store.get_comment("alex", first["id"]) is None
+    assert [c["id"] for c in await store.comments("alex", on_saved)] == [second["id"]]
+    assert await store.open_comment_counts("alex", [saved["id"]]) == {saved["id"]: 1}
     assert await store.delete_comment("mia", on_saved, second["id"]) is False
-    assert await store.delete_comment("alex", on_run, second["id"]) is False
-    assert await store.delete_comment("alex", on_saved, second["id"]) is True
 
     assert await store.delete_saved("alex", "docs")
-    assert await store.get_comment("alex", first["id"]) is None
-    assert len(await store.comments("alex", on_run)) == 1
+    assert await store.get_comment("alex", second["id"]) is None
+    assert await store.open_comment_counts("alex", [saved["id"]]) == {}
+    assert [c["id"] for c in await store.comments("alex", on_run)] == [third["id"]]
+    assert await store.delete_comment("alex", on_run, third["id"]) is True
+    assert await store.comments("alex", on_run) == []
 
 
 async def test_the_unsent_comments_on_a_plan_or_a_report(store) -> None:

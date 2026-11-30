@@ -11,8 +11,9 @@ A person reads an assignment here and tells Joshua what to change. The one
 write is a comment on a line of a text of the assignment, its ``target``: the
 definition, the plan, or the report. The viewer sends the comment to the
 manager as the person who signed in (``POST /v1/assignments/{id}/comments``
-or ``POST /v1/saved/{id}/comments``), and the author of an open comment
-deletes it. Joshua reads the comments, changes the spec, and resolves them.
+or ``POST /v1/saved/{id}/comments``). The author edits their open comment
+(``PATCH``), and deletes their comment, open or resolved (``DELETE``).
+Joshua reads the comments, changes the spec, and resolves them.
 The line numbers count the lines of the ``definition``, ``plan`` or
 ``report`` text of the manager, so a comment shows under the field or the
 block that holds its line.
@@ -193,6 +194,7 @@ class Comment(_Model):
     line_now: str | None = None
     body: str = ""
     created_at: str | None = None
+    edited_at: str | None = None
     resolved_at: str | None = None
     resolution: str | None = None
     applied: list[str] = Field(default_factory=list)
@@ -265,6 +267,10 @@ NOT_FOUND: Final = NotFound()
 # What a comment belongs to, and the path of its parent in the read API.
 KINDS = {"assignment": LIST_PATH, "saved": SAVED_PATH}
 
+# What the manager answers to a write it took: 201 a new comment, 200 an
+# edited one, 204 a deleted one.
+WRITTEN = (200, 201, 204)
+
 
 @dataclass(frozen=True)
 class Written:
@@ -275,7 +281,7 @@ class Written:
 
     @property
     def ok(self) -> bool:
-        return self.status in (201, 204)
+        return self.status in WRITTEN
 
 
 class AssignmentsClient:
@@ -356,15 +362,15 @@ class AssignmentsClient:
         params = {"person": person}
         try:
             async with self._client() as client:
-                if method == "POST":
-                    response = await client.post_json(path, json=body, params=params)
-                else:
+                if method == "DELETE":
                     response = await client.delete(path, params=params)
+                else:
+                    response = await client.request(method, path, json=body, params=params)
         except httpx.HTTPError as exc:
             logger.warning({"message": "comment write failed", "error": type(exc).__name__})
             return None
         error = ""
-        if response.status_code not in (201, 204):
+        if response.status_code not in WRITTEN:
             logger.warning({"message": "comment write refused", "status": response.status_code})
             try:
                 error = str(response.json().get("error") or "")
@@ -391,10 +397,19 @@ class AssignmentsClient:
             fields["target"] = target
         return await self._write("POST", path, person, fields)
 
+    async def edit_comment(
+        self, person: str, kind: str, parent_id: int, comment_id: int, *, body: str
+    ) -> Written | None:
+        """Write ``body`` into an open comment of ``person``. The comment keeps
+        its target, its line, and its ``line_text``, and gets ``edited_at``."""
+        return await self._write(
+            "PATCH", f"{KINDS[kind]}/{parent_id}/comments/{comment_id}", person, {"body": body}
+        )
+
     async def delete_comment(
         self, person: str, kind: str, parent_id: int, comment_id: int
     ) -> Written | None:
-        """Delete an open comment of ``person``."""
+        """Delete a comment of ``person``. A resolved one goes with its resolution."""
         return await self._write(
             "DELETE", f"{KINDS[kind]}/{parent_id}/comments/{comment_id}", person
         )

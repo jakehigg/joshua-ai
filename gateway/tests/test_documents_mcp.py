@@ -852,7 +852,7 @@ async def test_comments_read_stale_and_resolve(gateway, data_root):
         comments_file = docs(data_root) / "alex" / "p.comments.jsonl"
         rows = [
             _comment(1, 2, "Buy milk"),
-            _comment(2, 3, "Buy bread"),
+            _comment(2, 3, "Buy bread", edited_at=STAMP),
             _comment(3, 9, "gone"),
             _comment(4, 1, "# Plan", resolved_at=STAMP, resolution="done"),
         ]
@@ -888,6 +888,9 @@ async def test_comments_read_stale_and_resolve(gateway, data_root):
     assert [c["stale"] for c in listed["comments"]] == [False, True, True]
     assert [c["line_now"] for c in listed["comments"]] == ["Buy milk", "Buy eggs", None]
     assert listed["open"] == 3 and listed["stale"] == 2
+    # ``edited_at`` is there for the comment whose author wrote the body again.
+    assert "edited_at" not in listed["comments"][0]
+    assert listed["comments"][1]["edited_at"] == STAMP
     assert len(everything["comments"]) == 4
     assert count == 3
     assert resolved.is_error is False and as_json(resolved)["open"] == 2

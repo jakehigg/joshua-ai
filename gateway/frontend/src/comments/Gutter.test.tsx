@@ -25,6 +25,7 @@ const COMMENT: DocComment = {
   body: "Say how much food.",
   author: "alex",
   created_at: "2026-11-09T12:00:00+00:00",
+  edited_at: null,
   resolved_at: null,
   resolution: null,
 };
@@ -306,5 +307,54 @@ describe("the delete of a comment", () => {
 
     expect(cards(3)).toEqual(["Say how much food."]);
     expect(screen.queryByText("Delete")).toBeNull();
+  });
+
+  it("deletes a resolved comment of the person", async () => {
+    const resolved = one({
+      id: "7",
+      line_no: 3,
+      resolved_at: "2026-11-09T14:00:00+00:00",
+      resolution: "Done.",
+    });
+    const sent = stubWrite(json({ ok: true, comments: [] }));
+
+    page({ comments: [resolved] });
+    fireEvent.click(screen.getByText("Delete"));
+
+    await vi.waitFor(() => {
+      expect(document.querySelector("details.a-resolved")).toBeNull();
+    });
+    expect(sent).toEqual([
+      { path: "/api/v1/documents/alex/party/comments/7/delete", body: { csrf: "a-token" } },
+    ]);
+  });
+});
+
+describe("the edit of a comment", () => {
+  it("posts the body and the token to the address of the comment", async () => {
+    const edited = one({ id: "7", line_no: 3, body: "Say how much cake." });
+    const sent = stubWrite(json({ ok: true, comments: [edited] }));
+
+    page({ comments: [one({ id: "7", line_no: 3 })] });
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(document.querySelector("textarea") as HTMLTextAreaElement, {
+      target: { value: "Say how much cake." },
+    });
+    fireEvent.submit(document.querySelector(".a-comment-form") as HTMLFormElement);
+
+    await screen.findByText("Say how much cake.");
+    expect(sent).toEqual([
+      {
+        path: "/api/v1/documents/alex/party/comments/7/edit",
+        body: { csrf: "a-token", body: "Say how much cake." },
+      },
+    ]);
+    expect(cards(3)).toEqual(["Say how much cake."]);
+  });
+
+  it("gives no Edit on a comment of somebody else", () => {
+    page({ comments: [one({ line_no: 3, author: "mia" })] });
+
+    expect(screen.queryByText("Edit")).toBeNull();
   });
 });

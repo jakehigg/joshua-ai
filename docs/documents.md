@@ -140,7 +140,17 @@ the `resolved` fold of the page, with that line.
 A comment names the line where you put it, and keeps the text of that line.
 When the line changes after your comment, the comment shows a
 `line changed` mark and the line as it was, and Joshua compares the two
-first. You can delete your own open comment. A resolved comment stays.
+first.
+
+`Edit` on your own open comment opens it with the text you wrote. Write it
+again and click `Save`: the comment keeps its place, its line and its id,
+and it says `edited`, so Joshua knows the text changed after it was
+written. `Delete` removes your own comment, open or resolved, and a resolved
+comment goes with the resolution of Joshua. The comment of another person
+shows no `Edit` and no `Delete`, and the viewer refuses a request for one.
+
+The comments on a definition, a plan, or a report of an assignment take the
+same two controls, with the same rules.
 
 The comments of `<slug>.md` are in `<slug>.comments.jsonl` beside it, in the
 same history as the document.

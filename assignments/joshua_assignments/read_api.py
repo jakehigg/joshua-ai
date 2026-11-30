@@ -3,13 +3,16 @@
 ``GET /v1/assignments``, ``GET /v1/assignments/{id}``, ``GET /v1/saved``, and
 ``GET /v1/saved/{id}`` read the store. The comment routes
 (``/v1/assignments/{id}/comments`` and ``/v1/saved/{id}/comments``) read the
-comments, add one, and delete one: the only writes here. A comment of a run
-has a ``target``: its definition, its plan, or its report. A saved
+comments, add one, edit one, and delete one: the only writes here. A comment
+of a run has a ``target``: its definition, its plan, or its report. A saved
 assignment has a definition only. A new comment on the plan or the report of
 a run that ended goes to the person's conversation as an event
 (:meth:`Manager.comment_added`). A
 comment is written as the person that ``person`` names, on a row of that
-person only, and only its author deletes it, while it is open. A caller sends its own fleet token,
+person only, and only its author changes it: an edit while it is open
+(``PATCH .../comments/{comment_id}``, which keeps the line and sets
+``edited_at``), and a delete while it is open or after Joshua resolved it,
+which takes the resolution with it. A caller sends its own fleet token,
 ``Authorization: Bearer <token>``. The bearer must be the
 ``JOSHUA_TOKEN_<NAME>`` of an identity in ``assignments.read_callers``
 (default ``viewer``): the middleware of ``server`` checks it, and a missing
@@ -46,6 +49,7 @@ from joshua_assignments import inbox
 from joshua_assignments.comments import (
     MAX_OPEN_COMMENTS,
     CommentRefused,
+    comment_body,
     comment_view,
     is_open,
     new_comment,
@@ -362,18 +366,39 @@ class ReadApi:
             await self.manager.comment_added(row, comment)
         return JSONResponse(comment_view(comment, lines), status_code=201)
 
-    async def _delete_comment(self, request: Request, kind: str) -> Response:
+    async def _one_comment(self, request: Request, kind: str) -> Response:
+        """Edit (``PATCH``) or delete (``DELETE``) one comment of the person.
+
+        An edit takes the body alone: the comment keeps its target, its line,
+        and its ``line_text``, and gets ``edited_at``. A resolved comment
+        takes no edit, and a delete of one takes the resolution with it."""
         found = await self._parent(request, kind, write=True)
         if isinstance(found, JSONResponse):
             return found
-        person, parent, _ = found
+        person, parent, row_parent = found
         store = self.manager.store
         comment_id = int(request.path_params["comment_id"])
         row = await store.get_comment(person, comment_id)
         if row is None or row.get(parent.column) != parent.id:
             return _not_found()
-        if not is_open(row):
-            return _error(409, "a resolved comment stays")
+        if request.method == "PATCH":
+            if not is_open(row):
+                return _error(409, "a resolved comment takes no edit")
+            try:
+                raw = await request.json()
+            except ValueError:
+                return _error(400, "the body is JSON")
+            if not isinstance(raw, dict):
+                return _error(400, "the body is an object with body")
+            try:
+                body = comment_body(raw.get("body"))
+            except CommentRefused as exc:
+                return _error(400, str(exc))
+            edited = await store.edit_comment(person, parent, comment_id, body)
+            if edited is None:
+                return _not_found()
+            logger.info({"message": "comment edited", "comment_id": comment_id, "person": person})
+            return JSONResponse(comment_view(edited, texts(row_parent)))
         if not await store.delete_comment(person, parent, comment_id):
             return _not_found()
         logger.info({"message": "comment deleted", "comment_id": comment_id, "person": person})
@@ -386,7 +411,7 @@ class ReadApi:
         return await self._comments(request, "saved")
 
     async def assignment_comment(self, request: Request) -> Response:
-        return await self._delete_comment(request, "assignment")
+        return await self._one_comment(request, "assignment")
 
     async def saved_comment(self, request: Request) -> Response:
-        return await self._delete_comment(request, "saved")
+        return await self._one_comment(request, "saved")

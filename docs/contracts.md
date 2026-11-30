@@ -1060,7 +1060,8 @@ true and its profile runs. [assignments.md](assignments.md) has the tools.
 | `GET /v1/saved/{id}?person=` | the same | none | one saved assignment plus `definition`, `comments`, and `runs_list` (newest first, at most 50; a draft is not a run) |
 | `GET /v1/assignments/{id}/comments?person=`, `GET /v1/saved/{id}/comments?person=` | the same | none | `{"items": [comment, ...]}`, the oldest first. Each comment has `target`, `line_now`, and `stale`, computed against the text of its target. |
 | `POST /v1/assignments/{id}/comments?person=`, `POST /v1/saved/{id}/comments?person=` | the same | `{"line_no", "line_text", "body"}`, and `target` (`definition`, the default, `plan`, or `report`; a saved assignment takes `definition` only) | `201` and the comment, written as `person`. `400` for a bad value or target, `409` past 200 open comments. A comment on the plan or the report of a completed assignment goes to channels `POST /v1/events` as one event for the comments of two minutes. |
-| `DELETE /v1/assignments/{id}/comments/{comment_id}?person=`, `DELETE /v1/saved/{id}/comments/{comment_id}?person=` | the same | none | `204`. Only an open comment of `person`: `404` for another person's, `409` for a resolved one. |
+| `PATCH /v1/assignments/{id}/comments/{comment_id}?person=`, `PATCH /v1/saved/{id}/comments/{comment_id}?person=` | the same | `{"body"}` | `200` and the comment, with the body written again and `edited_at` set. It keeps its id, its target, its line, and its `line_text`. `400` for a bad body, `409` for a resolved comment. |
+| `DELETE /v1/assignments/{id}/comments/{comment_id}?person=`, `DELETE /v1/saved/{id}/comments/{comment_id}?person=` | the same | none | `204`. A resolved comment goes with its resolution. Only a comment of `person`: another person's is `404`. |
 
 The read API takes only the fleet token of an identity in
 `assignments.read_callers`, compared with its `JOSHUA_TOKEN_<NAME>`. A

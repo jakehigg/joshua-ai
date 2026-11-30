@@ -10,14 +10,18 @@
   three texts.
 - ``POST /api/v1/assignments/{id}/comments`` adds one comment of the person
   on a line of the definition, the plan, or the report (``target``).
+- ``POST /api/v1/assignments/{id}/comments/{cid}/edit`` writes the body of
+  their own open comment again, on the same line.
 - ``POST /api/v1/assignments/{id}/comments/{cid}/delete`` removes their own
-  open comment.
+  comment, open or resolved.
 - ``GET /api/v1/assignments/saved`` gives the saved assignments of the
   person, and ``GET /api/v1/assignments/saved/{id}`` one of them: its
   definition, its runs, and its comments.
-- ``POST /api/v1/assignments/saved/{id}/comments`` and
+- ``POST /api/v1/assignments/saved/{id}/comments``,
+  ``POST /api/v1/assignments/saved/{id}/comments/{cid}/edit`` and
   ``POST /api/v1/assignments/saved/{id}/comments/{cid}/delete`` are the same
-  write on a saved assignment, which takes a comment on its definition only.
+  three writes on a saved assignment, which takes a comment on its
+  definition only.
 
 The manager is reached only when ``ASSIGNMENTS_URL`` and
 ``JOSHUA_TOKEN_VIEWER`` are set (``viewer_assignments.from_env``). With
@@ -218,6 +222,7 @@ def _comment(comment: am.Comment, person_id: str) -> dict[str, Any]:
         "body": comment.body,
         "author": person_id,
         "created_at": comment.created_at,
+        "edited_at": comment.edited_at,
         "resolved_at": comment.resolved_at,
         "resolution": comment.resolution,
     }
@@ -677,16 +682,17 @@ def _checked(request: Request, person: Person, fields: dict[str, Any]) -> JSONRe
 
 
 def _written(
-    written: am.Written | None, *, anchor: str, delete: bool, kind: str = "assignment"
+    written: am.Written | None, *, anchor: str, write: str, kind: str = "assignment"
 ) -> JSONResponse:
-    """The answer of the manager, as the page reads it. A row of another
-    person is 404, and a refusal is 400 with what the manager said."""
+    """The answer of the manager, as the page reads it. ``write`` is what the
+    person did: ``add``, ``edit``, or ``delete``. A row of another person is
+    404, and a refusal is 400 with what the manager said."""
     if written is not None and written.status == 404:
         return _not_found()
     if written is None or not written.ok:
         reason = written.error if written is not None else "the manager did not answer"
         return _bad(reason or "The manager refused the comment.")
-    logger.info({"message": "viewer comment", "kind": kind, "delete": delete})
+    logger.info({"message": "viewer comment", "kind": kind, "write": write})
     return _answer({"ok": True, "anchor": anchor})
 
 
@@ -715,11 +721,38 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
         body=_field(fields, "body"),
         target=target,
     )
-    return _written(written, anchor=f"{TARGET_PREFIX[target]}{line_no}", delete=False)
+    return _written(written, anchor=f"{TARGET_PREFIX[target]}{line_no}", write="add")
+
+
+async def edit_comment(request: Request, person: Person) -> JSONResponse:
+    """Write the body of one open comment of the person again.
+
+    The comment keeps its target, its line, and its ``line_text``, so it
+    keeps its place in the page, and the manager sets ``edited_at``. A
+    comment that is not their own open comment is 404 or 400, as the manager
+    answers it."""
+    client = am.from_env(os.environ)
+    if client is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    target = _checked(request, person, fields)
+    if isinstance(target, JSONResponse):
+        return target
+    written = await client.edit_comment(
+        person.id,
+        "assignment",
+        int(request.path_params["id"]),
+        int(request.path_params["cid"]),
+        body=_field(fields, "body"),
+    )
+    return _written(written, anchor=TARGET_SECTION[target], write="edit")
 
 
 async def delete_comment(request: Request, person: Person) -> JSONResponse:
-    """Remove one open comment of the person from the manager."""
+    """Remove one comment of the person from the manager. A resolved comment
+    goes with the resolution of Joshua."""
     client = am.from_env(os.environ)
     if client is None:
         return _not_found()
@@ -735,7 +768,7 @@ async def delete_comment(request: Request, person: Person) -> JSONResponse:
         int(request.path_params["id"]),
         int(request.path_params["cid"]),
     )
-    return _written(written, anchor=TARGET_SECTION[target], delete=True)
+    return _written(written, anchor=TARGET_SECTION[target], write="delete")
 
 
 # -- the saved assignments --------------------------------------------------
@@ -900,11 +933,34 @@ async def add_saved_comment(request: Request, person: Person) -> JSONResponse:
         body=_field(fields, "body"),
         target=target,
     )
-    return _written(written, anchor=f"{TARGET_PREFIX[target]}{line_no}", delete=False, kind="saved")
+    return _written(written, anchor=f"{TARGET_PREFIX[target]}{line_no}", write="add", kind="saved")
+
+
+async def edit_saved_comment(request: Request, person: Person) -> JSONResponse:
+    """Write the body of one open comment of the person on a saved assignment
+    again. The comment keeps its line, and the manager sets ``edited_at``."""
+    client = am.from_env(os.environ)
+    if client is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    target = _saved_checked(request, person, fields)
+    if isinstance(target, JSONResponse):
+        return target
+    written = await client.edit_comment(
+        person.id,
+        "saved",
+        int(request.path_params["id"]),
+        int(request.path_params["cid"]),
+        body=_field(fields, "body"),
+    )
+    return _written(written, anchor=target, write="edit", kind="saved")
 
 
 async def delete_saved_comment(request: Request, person: Person) -> JSONResponse:
-    """Remove one open comment of the person from a saved assignment."""
+    """Remove one comment of the person from a saved assignment. A resolved
+    comment goes with the resolution of Joshua."""
     client = am.from_env(os.environ)
     if client is None:
         return _not_found()
@@ -920,4 +976,4 @@ async def delete_saved_comment(request: Request, person: Person) -> JSONResponse
         int(request.path_params["id"]),
         int(request.path_params["cid"]),
     )
-    return _written(written, anchor=target, delete=True, kind="saved")
+    return _written(written, anchor=target, write="delete", kind="saved")

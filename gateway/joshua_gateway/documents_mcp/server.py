@@ -190,7 +190,8 @@ TOOLS = [
             "Read the comments a person left on a document. Each comment names a line "
             "of the body (line_no from 1, line_text), or line_no 0 for the document as "
             "a whole; line_now is that line now, and stale is true when it changed after "
-            "the comment. Open comments only, unless include_resolved."
+            "the comment. edited_at is there when the author wrote the body again, so "
+            "read the body as it is now. Open comments only, unless include_resolved."
         ),
         input_schema={
             "type": "object",
@@ -643,7 +644,7 @@ def _free(target: Path) -> Path:
 
 
 def _comment_view(comment: docstore.DocComment, found: docstore.Document) -> dict[str, Any]:
-    return {
+    view = {
         "id": comment.id,
         "line_no": comment.line_no,
         "line_text": comment.line_text,
@@ -655,6 +656,11 @@ def _comment_view(comment: docstore.DocComment, found: docstore.Document) -> dic
         "resolution": comment.resolution,
         "stale": comment.stale,
     }
+    # ``edited_at`` is there only when the author wrote the body again, so a
+    # comment that nobody changed says nothing about an edit.
+    if comment.edited_at is not None:
+        view["edited_at"] = comment.edited_at
+    return view
 
 
 def _document_comments(req: Request, args: dict[str, Any]) -> dict[str, Any]:

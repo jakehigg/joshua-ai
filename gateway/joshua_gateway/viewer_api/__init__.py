@@ -118,6 +118,11 @@ def routes() -> list[BaseRoute]:
             methods=["POST"],
         ),
         Route(
+            api_path("documents/{owner}/{slug}/comments/{cid}/edit"),
+            _require_auth(documents.edit_comment),
+            methods=["POST"],
+        ),
+        Route(
             api_path("documents/{owner}/{slug}/comments/{cid}/delete"),
             _require_auth(documents.delete_comment),
             methods=["POST"],
@@ -132,6 +137,11 @@ def routes() -> list[BaseRoute]:
             methods=["POST"],
         ),
         Route(
+            api_path("assignments/saved/{id:int}/comments/{cid:int}/edit"),
+            _require_auth(assignments.edit_saved_comment),
+            methods=["POST"],
+        ),
+        Route(
             api_path("assignments/saved/{id:int}/comments/{cid:int}/delete"),
             _require_auth(assignments.delete_saved_comment),
             methods=["POST"],
@@ -140,6 +150,11 @@ def routes() -> list[BaseRoute]:
         Route(
             api_path("assignments/{id:int}/comments"),
             _require_auth(assignments.add_comment),
+            methods=["POST"],
+        ),
+        Route(
+            api_path("assignments/{id:int}/comments/{cid:int}/edit"),
+            _require_auth(assignments.edit_comment),
             methods=["POST"],
         ),
         Route(

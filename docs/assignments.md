@@ -245,7 +245,7 @@ it for a person, with that person's bearer. Joshua gets seventeen tools:
 | `save_assignment(name, spec)` | Checks the spec as `start_assignment` does, and stores it as the saved assignment `name` of the person. A saved assignment with the same name gets the new spec. Returns the id, the name, and the notes. |
 | `list_saved_assignments()` | The person's saved assignments, the newest first, each with its name, title, `runs`, and `last_run` (`id`, `status`, `finished_at`, or null). |
 | `delete_saved_assignment(name)` | Deletes one saved assignment. Its runs stay. |
-| `assignment_comments(saved, id, target)` | The open comments of the person on the saved assignment `saved` (a name) or on the draft or run `id`. `target` (`definition`, `plan`, or `report`) gives the comments of one text only; with no `target`, all. A saved assignment has a definition only. Each comment has `id`, `target`, `line_no`, `line_text`, `line_now`, `stale`, `body`, and `created_at`. The answer also has the spec and the `definition`. See [comments on a definition](#comments-on-a-definition) and [comments on a plan or a report](#comments-on-a-plan-or-a-report). |
+| `assignment_comments(saved, id, target)` | The open comments of the person on the saved assignment `saved` (a name) or on the draft or run `id`. `target` (`definition`, `plan`, or `report`) gives the comments of one text only; with no `target`, all. A saved assignment has a definition only. Each comment has `id`, `target`, `line_no`, `line_text`, `line_now`, `stale`, `body`, `created_at`, and `edited_at`, which is set when the author wrote the body again. The answer also has the spec and the `definition`. See [comments on a definition](#comments-on-a-definition) and [comments on a plan or a report](#comments-on-a-plan-or-a-report). |
 | `resolve_comment(comment_id, resolution, applied)` | Marks one open comment of the person resolved, with one line (at most 300 characters) on what was done. `applied` names what changed: 1 to 20 references, each a document path (`documents/<owner>/<slug>.md`), a task (`task 78`), an issue URL (`http` or `https`), `assignment N` (a draft or a run whose spec changed), or `saved <name>`. With no reference, it is refused with `nothing_applied`, and with a reference of another form, with `invalid_arguments`. Joshua resolves a comment only after the change is made. |
 
 The state is what a person sees. The status is the detail:
@@ -1254,7 +1254,8 @@ The column `page_path` stays for the rows of an
 earlier release, and nothing writes it. A row of `comment` holds one comment
 of a person on a line of a text: `saved_id` or `assignment_id` (one of
 the two, never both), `target` (`definition`, `plan`, or `report`),
-`line_no`, `line_text`, `body`, `created_at`, `resolved_at`, `resolution`,
+`line_no`, `line_text`, `body`, `created_at`, `edited_at` (when the author
+wrote the body again, or null), `resolved_at`, `resolution`,
 `applied` (the references of what the resolution changed, or null), and
 `sent_at` (when an event sent it to Joshua, or null). The comments of a
 saved assignment go when it is deleted. The comments of a deleted draft
@@ -1318,9 +1319,11 @@ GET    /v1/saved?person=<id>
 GET    /v1/saved/{id}?person=<id>
 GET    /v1/assignments/{id}/comments?person=<id>
 POST   /v1/assignments/{id}/comments?person=<id>
+PATCH  /v1/assignments/{id}/comments/{comment_id}?person=<id>
 DELETE /v1/assignments/{id}/comments/{comment_id}?person=<id>
 GET    /v1/saved/{id}/comments?person=<id>
 POST   /v1/saved/{id}/comments?person=<id>
+PATCH  /v1/saved/{id}/comments/{comment_id}?person=<id>
 DELETE /v1/saved/{id}/comments/{comment_id}?person=<id>
 ```
 
@@ -1374,7 +1377,8 @@ saved_detail = saved_item + {"runs_list": [item, ...], "definition": str,
                              "comments": [comment, ...]}
 comment      = {"id": int, "target": "definition"|"plan"|"report", "line_no": int,
                 "line_text": str, "line_now": str|null, "body": str, "created_at": iso,
-                "resolved_at": iso|null, "resolution": str|null, "applied": [str, ...],
+                "edited_at": iso|null, "resolved_at": iso|null,
+                "resolution": str|null, "applied": [str, ...],
                 "stale": bool}
 ```
 
@@ -1443,11 +1447,15 @@ bullet.
   1). `line_text` is the line as the person saw it. `body` is 1 to 2000
   characters. A bad value is `400`. An assignment or a saved assignment
   holds at most 200 open comments; one more is `409`.
-- `DELETE .../comments/{comment_id}` deletes an open comment and gives
-  `204`. A resolved comment stays (`409`).
+- `PATCH .../comments/{comment_id}` takes `{"body"}` and writes the body of
+  an open comment again. The comment keeps its id, its target, its line, and
+  its `line_text`, and gets `edited_at`. The answer is the `comment` with
+  `200`. A resolved comment takes no edit (`409`).
+- `DELETE .../comments/{comment_id}` deletes a comment and gives `204`. A
+  resolved comment goes with its resolution.
 - The comment is written as the person that `person` names, on a row of that
   person only. A row or a comment of another person is `404`, the same as
-  one that does not exist. So only the author deletes a comment.
+  one that does not exist. So only the author edits and deletes a comment.
 - `stale` is true when the line at `line_no` of the definition now is not
   `line_text`: the definition changed after the comment.
 - A body is text from a person. The container stores it as it is, and the

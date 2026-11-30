@@ -125,6 +125,7 @@ const DATA: AssignmentData = {
         body: "Name the pages.",
         author: "alex",
         created_at: "2026-11-09T12:00:00+00:00",
+        edited_at: null,
         resolved_at: null,
         resolution: null,
       },

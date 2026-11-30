@@ -17,8 +17,8 @@
 
 import { useState } from "react";
 
-import { When, type DocComment } from "../comments/CommentCard";
-import { MAX_COMMENT, type Gutter, type Span } from "../comments/Gutter";
+import { MAX_COMMENT, When, type DocComment } from "../comments/CommentCard";
+import { type Gutter, type Span } from "../comments/Gutter";
 import Markdown from "../md/Markdown";
 import type { ReportItem } from "../assignments/data";
 import Card from "./Card";

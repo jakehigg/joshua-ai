@@ -212,6 +212,9 @@ ALTER TABLE assignments.comment ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 -- ``applied``: what the resolution changed, a list of references (a document
 -- path, ``task N``, an issue URL, ``assignment N``, or ``saved <name>``).
 ALTER TABLE assignments.comment ADD COLUMN IF NOT EXISTS applied JSONB;
+-- ``edited_at``: when the author wrote the body of the comment again. NULL
+-- until then, so a reader knows that the text changed after it was written.
+ALTER TABLE assignments.comment ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS idx_comment_saved
     ON assignments.comment (saved_id, id) WHERE saved_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_comment_assignment
@@ -395,6 +398,10 @@ class Store(Protocol):
     ) -> list[dict[str, Any]]: ...
 
     async def get_comment(self, person_id: str, comment_id: int) -> dict[str, Any] | None: ...
+
+    async def edit_comment(
+        self, person_id: str, parent: Parent, comment_id: int, body: str
+    ) -> dict[str, Any] | None: ...
 
     async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool: ...
 
@@ -945,12 +952,31 @@ class PgStore:
         return dict(row) if row else None
 
     @shielded
+    async def edit_comment(
+        self, person_id: str, parent: Parent, comment_id: int, body: str
+    ) -> dict[str, Any] | None:
+        """Write ``body`` into one open comment of the person on ``parent``.
+
+        The comment keeps its id, its target, its line, and its ``line_text``,
+        and gets ``edited_at``. None when there is no such open comment."""
+        async with self._pool().connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE assignments.comment SET body = %s, edited_at = now() "
+                f"WHERE id = %s AND person_id = %s AND {parent.column} = %s "
+                "AND resolved_at IS NULL RETURNING *",
+                (body, comment_id, person_id, parent.id),
+            )
+            row = await cur.fetchone()
+        return dict(row) if row else None
+
+    @shielded
     async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool:
-        """Delete one open comment of the person on ``parent``. False when there is none."""
+        """Delete one comment of the person on ``parent``. A resolved comment
+        goes with its resolution. False when there is no such comment."""
         async with self._pool().connection() as conn:
             cur = await conn.execute(
                 f"DELETE FROM assignments.comment WHERE id = %s AND person_id = %s "
-                f"AND {parent.column} = %s AND resolved_at IS NULL RETURNING id",
+                f"AND {parent.column} = %s RETURNING id",
                 (comment_id, person_id, parent.id),
             )
             row = await cur.fetchone()
