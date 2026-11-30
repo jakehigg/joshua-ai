@@ -133,6 +133,9 @@ class TurnEvent(_Model):
     # turn, or records the text when ``options.verbatim`` is set. Nothing is
     # delivered to a phone for it.
     workspace: str | None = None
+    # An event only: the person whose normal chat runs the turn. It is the
+    # destination of an event that names no workspace and no channel.
+    person: str | None = None
 
 
 class TurnAck(_Model):

@@ -534,3 +534,72 @@ async def test_an_event_without_a_workspace_is_as_before(tmp_path: Path) -> None
         )
     assert imessage.sent == [(GROUP_CHAT, "hi", [])]
     assert core.events[0].workspace is None
+
+
+# --- a person's normal chat ------------------------------------------------
+
+
+async def test_a_person_event_goes_to_core_with_the_person(tmp_path: Path) -> None:
+    app, core, telegram, imessage = _make(tmp_path)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/v1/events",
+            json={"person": "alex", "text": "two comments wait on a document"},
+            headers=_bearer(LAPTOP_TOKEN),
+        )
+    assert resp.status_code == 202
+    assert len(core.events) == 1
+    event = core.events[0]
+    assert event.person == "alex"
+    assert event.channel == "" and event.workspace is None
+    assert event.text == "two comments wait on a document"
+    assert telegram.sent == [] and imessage.sent == []
+
+
+async def test_a_workspace_beside_a_person_names_the_workspace_alone(tmp_path: Path) -> None:
+    app, core, _, _ = _make(tmp_path)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/v1/events",
+            json={"workspace": WORKSPACE, "person": "alex", "text": "done"},
+            headers=_bearer(LAPTOP_TOKEN),
+        )
+    assert resp.status_code == 202
+    assert core.events[0].workspace == WORKSPACE
+    assert core.events[0].person is None
+
+
+@pytest.mark.parametrize("bad", ["Not A Person", "../etc", 7, ["alex"], "a" * 40])
+async def test_a_person_that_is_not_a_person_id_is_400(tmp_path: Path, bad: Any) -> None:
+    app, core, _, _ = _make(tmp_path)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/v1/events", json={"person": bad, "text": "x"}, headers=_bearer(LAPTOP_TOKEN)
+        )
+    assert resp.status_code == 400
+    assert resp.json()["reason"] == "invalid_person"
+    assert core.events == []
+
+
+async def test_a_person_without_text_is_not_an_event(tmp_path: Path) -> None:
+    app, core, _, _ = _make(tmp_path)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/v1/events", json={"person": "alex"}, headers=_bearer(LAPTOP_TOKEN)
+        )
+    assert resp.status_code == 400
+    assert resp.json()["reason"] == "invalid_event"
+    assert core.events == []
+
+
+async def test_a_person_event_still_needs_a_destination_to_be_verbatim(tmp_path: Path) -> None:
+    app, core, _, _ = _make(tmp_path)
+    async with _client(app) as client:
+        resp = await client.post(
+            "/v1/events",
+            json={"person": "alex", "text": "x", "verbatim": True},
+            headers=_bearer(LAPTOP_TOKEN),
+        )
+    assert resp.status_code == 400
+    assert resp.json()["reason"] == "verbatim_needs_destination"
+    assert core.events == []

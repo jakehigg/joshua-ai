@@ -1838,6 +1838,30 @@ class Repo:
             rows = await cur.fetchall()
         return [_workspace_item(r) for r in rows]
 
+    async def workspace_of_item(self, person_id: str, ref: str) -> Workspace | None:
+        """The live workspace that ``person_id`` reaches and that holds the item
+        ``ref``, the newest activity in the thread first, or None.
+
+        An item is in more than one workspace when two of them hold the same
+        document, and then the busiest thread is the one that gets the event."""
+        if not person_id or not ref:
+            return None
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT w.* FROM workspaces w
+                JOIN workspace_items i ON i.workspace_id = w.id
+                WHERE i.ref = %s
+                  AND w.status <> 'archived'
+                  AND (w.owner = %s OR (w.shared AND w.members @> to_jsonb(%s::text)))
+                ORDER BY w.last_activity_at DESC, w.slug
+                LIMIT 1
+                """,
+                (ref, person_id, person_id),
+            )
+            row = await cur.fetchone()
+        return _workspace(row) if row else None
+
     async def add_workspace_item(
         self,
         workspace_id: str,

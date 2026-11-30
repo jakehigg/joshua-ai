@@ -663,12 +663,30 @@ def _comment_view(comment: docstore.DocComment, found: docstore.Document) -> dic
     return view
 
 
+def _mark_read(
+    req: Request, doc: Doc, found: docstore.Document, comments: list[docstore.DocComment]
+) -> None:
+    """Stamp ``read_at`` on each open comment an event held and that Joshua
+    had not read, so the document page says that the agent reads."""
+    ids = [
+        c.id
+        for c in comments
+        if c.resolved_at is None and c.sent_at is not None and c.read_at is None
+    ]
+    if not ids:
+        return
+    if docstore.stamp_comments(found, ids, "read_at", _stamp(_now())):
+        _ensure_root(req.root_dir)
+        _commit(req.root_dir, [docstore.comments_path(found)], f"document_comments: {doc.rel}")
+
+
 def _document_comments(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     doc, found = _existing(req, args.get("path"))
     include_resolved = bool(args.get("include_resolved"))
     comments = docstore.read_comments(found)
     shown = [c for c in comments if include_resolved or c.resolved_at is None]
     still_open = [c for c in comments if c.resolved_at is None]
+    _mark_read(req, doc, found, comments)
     return {
         "path": doc.path,
         "comments": [_comment_view(c, found) for c in shown],
