@@ -68,6 +68,9 @@ FROM_CHAT_SOURCE = "normal_chat"
 # The ``meta.source`` of the row that holds the text of a push notification,
 # written into the conversation the notification came from.
 NOTIFICATION_SOURCE = "notification"
+# The ``meta.source`` of the row that says a subagent of this thread is
+# running, with its brief. No turn runs for it.
+SUBAGENT_SOURCE = "subagent"
 # The columns that ``update_workspace`` may change. The notes are not one of
 # them: they live in the notes document (``joshua_core.workspace_notes``), and
 # the ``notes`` column holds only what a workspace had before that document,
@@ -1751,6 +1754,18 @@ class Repo:
         ``notify_person``. No turn runs."""
         return await self.add_transcript(
             conversation_id, "out", text, meta={"source": NOTIFICATION_SOURCE}
+        )
+
+    async def add_subagent_row(self, conversation_id: str, text: str) -> int:
+        """Call out a running subagent in its thread: the handle, the
+        deliverable, and the brief.
+
+        A person reads which side job Joshua sent and what for, while the
+        running indicator of the chat says that it works. The deliverable of
+        the subagent never comes through here: a document and a wiki page stay
+        where they were written. No turn runs."""
+        return await self.add_transcript(
+            conversation_id, "inject", text, meta={"source": SUBAGENT_SOURCE}
         )
 
     async def unseen_chat_rows(self, conversation_id: str) -> list[dict[str, Any]]:

@@ -319,15 +319,15 @@ again after each reset: one `read_file` of a long page, the files of a pull
 request, the log of a job, a task that comes back whole. Three things keep the
 sources out of the thread and the conclusions in it.
 
-**A reading job goes to a subagent.** In a workspace thread the `subagent`
-tool may name any server of that workspace in `tools`, so "read these twelve
-files and these job logs and tell me why the build fails" runs in a session of
-its own and comes back as a report of a few hundred words
-([subagent.md](subagent.md)). The servers of the workspace are a ceiling on
-such a subagent and never a grant: the create route stored only servers that
-every person of the workspace may use, and the call is checked again against
-what the person of the turn may use. `workspace.md` tells Joshua to send a
-reading job there and to keep the conclusion, not the source.
+**A reading job goes to a subagent.** A subagent of a workspace thread holds
+the servers of that workspace, so "read these twelve files and these job logs
+and tell me why the build fails" runs in a session of its own and comes back as
+a report of a few hundred words ([subagent.md](subagent.md)). The servers of
+the workspace are a ceiling on such a subagent and never a grant: the create
+route stored only servers that every person of the workspace may use, and each
+name is checked again against what the person of the turn may use, while
+`tools` narrows the set to what the job needs. `workspace.md` tells Joshua to
+send a reading job there and to keep the conclusion, not the source.
 
 **One tool result has a size.** The gateway cuts a result of a workspace turn
 to `workspaces.tool_result_max_chars` (20000) characters, counted over the

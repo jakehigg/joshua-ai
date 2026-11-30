@@ -824,15 +824,16 @@ class Subagent(_Model):
     """The subagent: one short-lived session for one side job of a turn.
 
     A conversation hands it a brief, and it answers in a few hundred words or
-    writes one document. It holds the brief and nothing else: no message of
-    the conversation, no profile, no memory of the turn.
+    writes one document or one wiki page. It holds the brief and nothing else:
+    no message of the conversation, no profile, no memory of the turn.
 
     `model` is the model of the session, and a call can name another.
     `timeout_s` is how long the tool call waits for it; a call can ask for
     less, or for more up to the ceiling of this knob. `max_turns` and
     `max_tokens` are the hard caps of one call,
     and no call can raise them. `max_concurrent` is how many subagents of one
-    person run at the same time; a call over the limit is refused.
+    conversation or workspace run at the same time; a call over the limit is
+    refused.
 
     The ceilings on the subscription windows are `assignments.limits`, so one
     set of ceilings governs every job that runs beside a conversation.
@@ -842,7 +843,7 @@ class Subagent(_Model):
     timeout_s: int = Field(default=120, gt=0, le=600)
     max_turns: int = Field(default=30, gt=0)
     max_tokens: int = Field(default=400_000, gt=0)
-    max_concurrent: int = Field(default=1, gt=0)
+    max_concurrent: int = Field(default=2, gt=0)
 
 
 class Files(_Model):

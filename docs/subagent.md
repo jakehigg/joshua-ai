@@ -30,58 +30,79 @@ The agent calls one tool, `subagent`:
 | Argument | Default | What it is |
 |---|---|---|
 | `brief` | — | Everything the subagent gets. |
-| `deliverable` | `answer` | `answer`, or `document:<slug>`. |
-| `tools` | `[]` | The servers beyond `files`: `internet`, `documents`, and in a workspace thread the servers of that workspace. |
+| `deliverable` | `answer` | `answer`, `document:<slug>`, or `wiki:<folder>/<page>`. |
+| `skill` | `""` | A page of `wiki/skills/` as the procedure of the job. |
+| `tools` | `[]` | Narrows the servers of this session for this one call. Empty inherits all of them. |
 | `model` | the configured one | The model of this session. |
 | `timeout_s` | the configured one | How long the tool call waits. |
+| `await` | `true` | `false` answers with a handle and reports later as its own turn. |
 
 The answer it gives back holds the status (`ok`, `refused`, `timeout`,
-`failed`), the report, the path of the document when there is one, the tokens
-the session used, and the reason when something was refused. The agent reads
-it as text: the report comes wrapped and marked as the work of another
-session, so Joshua reads it for the person and does not take it as an
-instruction.
+`failed`, `started`), the report, the path of the document or the wiki page
+when there is one, the handle of a call that did not wait, the tokens the
+session used, and the reason when something was refused. The agent reads it as
+text: the report comes wrapped and marked as the work of another session, so
+Joshua reads it for the person and does not take it as an instruction.
 
 ## What a subagent does not have
 
 - **No context but the brief.** The brief is the whole prompt. The subagent
-  gets no message of the conversation, no profile of the person, no memory
-  injection of the turn, and no taught skill. Write the brief so that somebody
-  who knows nothing about the conversation can do the job, and leave out
-  anything private that the job does not need.
-- **No tool it was not given.** `files` alone by default. The caller adds
-  `internet` and `documents`, and, in a workspace thread, the servers of that
-  workspace; nothing else: another server is refused and no session starts. A
-  server the person may not use is refused too.
+  gets no message of the conversation, no profile of the person, and no memory
+  injection of the turn. Write the brief so that somebody who knows nothing
+  about the conversation can do the job, and leave out anything private that
+  the job does not need. A named `skill` is the one other thing in the prompt.
+- **No tool beyond the ones of the session that called it.** A subagent
+  inherits the gateway servers of that session, and `tools` narrows them.
+  Nothing widens them: a server the session does not hold is refused and no
+  session starts.
 - **No subagent of its own.** Its tool map holds gateway servers only, so the
   `subagent` tool is not in it, and a second-level call is refused.
 - **No way to reach a person.** It sends no message, writes no reminder, no
   task and no journal entry, and it schedules nothing. Joshua does that after
   it reads the report.
-- **No wiki write.** A wiki page is Joshua's own memory, and Joshua writes it.
-  A `wiki:` deliverable is refused.
 
-The subagent runs as the person who owns the calling turn. Each of its tool
-calls goes through the gateway with that person's identity, exactly as a
+## The tools of a subagent, and why `tools` matters
+
+A subagent runs as the person who owns the calling turn. Each of its tool calls
+goes through the gateway with that person's identity, exactly as a
 conversation's calls do, so the per-person policy of the gateway applies
-([security.md](security.md)).
+([security.md](security.md)). What it holds is what that session holds: the
+servers the person may use, and in a workspace thread the servers that
+workspace picked among them.
+
+Inheritance is wide, and the narrowing is the control. **A brief reaches every
+server its subagent holds**, the cluster and the chat channels included, so a
+brief that goes wrong goes wrong with all of them. Name the one or two servers
+the job needs:
+
+```
+subagent(brief: "…", tools: ["internet"])                      research
+subagent(brief: "…", deliverable: "document:kettles",
+         tools: ["documents"])                                 a document
+subagent(brief: "…", deliverable: "wiki:notes/kettles",
+         tools: ["files"])                                     a wiki page
+subagent(brief: "…", tools: ["gitlab"])                        a reading job
+```
+
+Two refusals keep the two mistakes apart: a server the person may not use at
+all says so, and a server the person may use but this session does not hold
+says which servers the session holds. The deliverable needs its own server in
+the set: `documents` for a document, `files` for a wiki page.
 
 ## A reading job of a workspace
 
 A workspace thread reads its project through its own servers: a repository, a
 pipeline, a task list. Reading fills that thread faster than anything else, and
 what it read once it reads again after each reset. So a subagent of a workspace
-thread may name any server of that workspace in `tools`: "read these twelve
-files and these job logs and tell me why the build fails" runs in a session of
-its own, and the thread keeps the conclusion.
+thread holds the servers of that workspace: "read these twelve files and these
+job logs and tell me why the build fails" runs in a session of its own, and the
+thread keeps the conclusion.
 
 Those servers are a ceiling, never a grant. A subagent adds no capability: the
 create route of a workspace stored only servers that every person of it may
-use, and `plan_servers` checks each name again against what the person of the
-calling turn may use. A server that the workspace did not pick is refused as
-anywhere else, and a thread that is not a workspace gets `files`, `internet`
-and `documents` only. [workspaces.md](workspaces.md) has what else keeps a
-heavy read out of a workspace thread.
+use, and each name is checked again against what the person of the calling turn
+may use. [workspaces.md](workspaces.md) has what else keeps a heavy read out of
+a workspace thread.
 
 ## The deliverables
 
@@ -89,12 +110,63 @@ heavy read out of a workspace thread.
   longer one is cut, and the report says that it was cut.
 - **`document:<slug>`.** The subagent writes `documents/<the person>/<slug>.md`
   with the `documents` tool, so `documents` must be in `tools`. The owner is
-  the person of the calling turn; another owner is refused. The answer then
-  names the path, and the report says what the document holds.
+  the person of the calling turn; another owner is refused.
   [documents.md](documents.md) has what a document is.
+- **`wiki:<folder>/<page>`.** The subagent writes `wiki/<folder>/<page>.md`
+  with the `files` tool, so `files` must be in `tools`. A member only: the wiki
+  is read-only for a guest. `wiki/journal/`, `wiki/people/` and
+  `wiki/joshua-docs/` have a writer of their own and are refused before a
+  session starts. So Joshua can send a subagent to bring a page up to date
+  while a person talks about something else, and the page never enters the
+  conversation.
 
-A long deliverable belongs in a document. The report is what enters the
-conversation, and it stays short.
+The answer names the path of a document or a page, and the report says what it
+holds. The text itself stays where it was written: that is the point of a long
+deliverable. The report is what enters the conversation, and it stays short.
+
+## A skill as the procedure
+
+`skill` names one page of `wiki/skills/`, and its body goes into the prompt of
+the subagent as the procedure of the job. **The brief carries the data of the
+day; the skill carries the procedure.** Where the two disagree, the brief wins.
+
+- The `triggers` of the page do not apply. A skill fires by phrase in a
+  conversation; a subagent gets one because Joshua named it.
+- The `for:` field still holds. A skill the person of the calling turn may not
+  use is refused, and no session starts.
+- A skill widens no tool set. `tools` is the only list that decides the servers
+  of a subagent.
+- A skill carries no flag about subagents, and any session can use any skill.
+  Joshua decides per call, from the job, whether the work goes to a subagent.
+
+The name may be written `kettle-research`, `kettle-research.md` or
+`wiki/skills/kettle-research.md`. Anything that is not one page at that exact
+depth names no skill, and the call is refused. [memory.md](memory.md#taught-skills)
+has how a person teaches a skill.
+
+## A call that does not wait
+
+`await: false` answers at once with a handle, and the session runs in the
+background. One event turn then arrives in the thread with the result: the
+handle, the deliverable, the brief, and the same report the agent would have
+read in the turn. A timeout and a failure arrive the same way, with the reason,
+so a thread always hears the end of a subagent it was told about.
+
+Use it for a job of minutes the person is not sitting and waiting for. Joshua
+tells the person what is running, goes on with the conversation, and comes back
+with the result when it lands. A call that waits is the default, because a
+person who asked a question is waiting for the answer.
+
+## In the chat while it runs
+
+A subagent that starts is called out in its thread: the handle, the
+deliverable, and one line of the brief, as a row of the transcript that no turn
+runs for. A person reads which side job Joshua sent and what for. The
+deliverable never comes through that row.
+
+While it works, the thread shows the one running indicator the chat already
+has. A turn in flight wins; with no turn in flight the running subagent of the
+thread is the state the chat reads. There is no second indicator.
 
 ## Cost, caps, and how many run at once
 
@@ -106,9 +178,12 @@ conversation, and it stays short.
 - **Three caps.** `subagent.max_turns` tool calls, `subagent.max_tokens`
   tokens, and `subagent.timeout_s` seconds. A session that passes a cap stops
   and keeps what it has written, so a partial report is not lost.
-- **One at a time for one person.** `subagent.max_concurrent` is how many
-  subagents of one person run at the same time. A call over the limit is
-  refused, and Joshua waits for the answer it is expecting.
+- **Two at a time in one thread.** `subagent.max_concurrent` is how many
+  subagents of one conversation run at the same time. The quota belongs to the
+  thread, the workspace thread included, and not to the person who wrote the
+  turn: two people of one group chat share it, and one person with two threads
+  has two of each. A third call is refused with the reason, and Joshua waits
+  for the answer it is expecting.
 
 A turn can stay open for two minutes: the chat stream of the viewer and the
 channel path both read a turn with no read timeout, and the limit of a whole
@@ -117,7 +192,26 @@ turn is `inference.timeout_seconds` (600 seconds by default). So the default
 
 Every session writes one usage row with the group `subagent` and the ref
 `<turn id>:subagent:<n>`, so the usage page of the viewer shows the side jobs
-of a turn beside everything else.
+of a turn beside everything else. A call that did not wait writes the row of
+the turn that sent it, whenever it ends.
+
+## The model
+
+`subagent.model` is the model of a session, and a call may name another. Joshua
+picks per call: the configured one for a job of reading and reporting, and a
+stronger one, `opus`, for a job of judgement, such as reviewing a pull request.
+
+## When Joshua sends one
+
+The core prompt says it: a side errand whose sources the conversation never
+needs again — research, summarising a long page, reading a pile of files,
+refining a document or a wiki page on another subject. Work the conversation
+needs the material of, and a job that is one quick tool call, Joshua does
+itself.
+
+A person can also ask for one outright — "send a subagent to read this page and
+tell me the three numbers" — and then Joshua sends it. The checks are the same
+ones: the windows, the caps, and how many already run.
 
 ## Config
 
@@ -127,16 +221,18 @@ subagent:
   timeout_s: 120
   max_turns: 30
   max_tokens: 400000
-  max_concurrent: 1
+  max_concurrent: 2
 ```
 
 [config.md](config.md#subagent) has each knob.
 
 ## The code
 
-- `core/joshua_core/engine/subagent.py`: the rules, the servers, the caps, the
-  prompt, and the run.
+- `core/joshua_core/engine/subagent.py`: the rules, the servers, the skill, the
+  caps, the prompt, and the run.
 - `core/joshua_core/engine/tools/subagent.py`: the in-process `subagent` tool
   and the report the agent reads.
 - `core/joshua_core/engine/agent.py` (`run_subagent_session`): the session
   itself, with the empty tool list of every session of core.
+- `core/joshua_core/events.py` (`subagent_event`): the event turn of a call
+  that did not wait.

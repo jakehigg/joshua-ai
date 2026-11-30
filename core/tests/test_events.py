@@ -659,3 +659,36 @@ async def test_a_workspace_event_with_a_destination_or_an_event_type_still_goes_
     assert resp.status_code == 202
     assert manager.calls[0].channel.id == f"workspace:{WS_ID}"
     assert received == []
+
+
+# --- a subagent that ran in the background ---------------------------------
+
+
+async def test_a_subagent_report_runs_one_event_turn_in_its_thread(tmp_path):
+    service, repo, manager, received = build_service(tmp_path)
+    channel = Channel(id="telegram:1", channel_type="telegram", session_mode="per_person")
+    conversation = await repo.get_or_create_conversation(channel.id, "alex")
+
+    await service.subagent_event(channel, conversation, "A subagent you sent has finished.")
+
+    assert len(manager.calls) == 1
+    call = manager.calls[0]
+    assert call.channel is channel
+    assert call.conversation is conversation
+    assert call.text == "A subagent you sent has finished."
+    assert call.direction == "inject"
+    assert call.framing == INJECT_FALLBACK
+    assert call.attachments == []
+    assert received == [{"channel": "telegram:1", "text": "(reply)", "attachments": []}]
+
+
+async def test_a_subagent_report_of_a_workspace_stays_in_the_thread(tmp_path):
+    service, repo, manager, received = build_service(tmp_path)
+    channel = Channel(id=f"workspace:{WS_ID}", channel_type="workspace", session_mode="per_person")
+    conversation = await repo.get_or_create_conversation(channel.id, "alex")
+
+    await service.subagent_event(channel, conversation, "Done.")
+
+    assert len(manager.calls) == 1
+    # A workspace reply is transcript-only, so nothing is delivered.
+    assert received == []

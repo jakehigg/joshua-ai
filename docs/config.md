@@ -1506,7 +1506,7 @@ one side job of a turn, with a brief, a few tools, and one deliverable.
 | `timeout_s` | `120` | How long the tool call waits, in seconds (1 to 600). A call may ask for less, or for more up to 600. |
 | `max_turns` | `30` | The tool calls of one subagent. No call can raise it. |
 | `max_tokens` | `400000` | The tokens of one subagent. It stops when it passes them. |
-| `max_concurrent` | `1` | How many subagents of one person run at the same time. A call over the limit is refused. |
+| `max_concurrent` | `2` | How many subagents of one conversation or workspace run at the same time. A call over the limit is refused. |
 
 The ceilings on the subscription windows are `assignments.limits`, so one set
 of ceilings governs every job that runs beside a conversation: a call is
@@ -1515,12 +1515,13 @@ refused when the 5-hour window is at or over `five_hour_pct`.
 ```yaml
 subagent:
   timeout_s: 90
-  max_concurrent: 2
+  max_concurrent: 1
 ```
 
-A subagent reaches the `files` server alone unless the call names more. The
-`internet` and `documents` entries of `mcp` are what a call may add, so a
-document deliverable needs `mcp.documents`.
+A subagent inherits the servers of the session that called it, and the `tools`
+argument of a call narrows that set. So a document deliverable needs
+`mcp.documents` and a wiki deliverable needs `mcp.files`, because a server the
+person may not use is a server no subagent of theirs gets.
 
 ## assignments
 

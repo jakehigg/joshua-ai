@@ -145,7 +145,7 @@ async def test_the_arguments_of_the_call_reach_the_session() -> None:
 
     call = model.calls[0]
     assert call["brief"] == "Find out X."
-    assert sorted(call["mcp_servers"]) == ["files", "internet"]
+    assert sorted(call["mcp_servers"]) == ["internet"]
     assert call["inference"].model == "claude-haiku-4-5"
     assert call["timeout_s"] == 45.0
 
@@ -206,4 +206,54 @@ def test_the_description_sends_a_reading_job_of_a_workspace_to_a_subagent() -> N
     assert "In a workspace, use it for a reading job" in subagent_tool._DESCRIPTION
     assert "with the servers of the workspace in tools" in subagent_tool._DESCRIPTION
     tools = subagent_tool._SCHEMA["properties"]["tools"]["description"]
-    assert "In a workspace you may also name any server of that workspace" in tools
+    assert "any server of this workspace for a reading job" in tools
+
+
+def test_the_schema_tells_the_agent_that_tools_only_narrows_what_it_holds() -> None:
+    tools = subagent_tool._SCHEMA["properties"]["tools"]["description"]
+
+    assert "it inherits every server you hold" in tools
+    assert "This list only narrows what you hold" in tools
+
+
+def test_the_schema_names_the_three_deliverables_and_their_servers() -> None:
+    deliverable = subagent_tool._SCHEMA["properties"]["deliverable"]["description"]
+
+    assert "'answer' (the default)" in deliverable
+    assert "'document:<slug>'" in deliverable
+    assert "'wiki:<folder>/<page>'" in deliverable
+    assert "never as text" in deliverable
+
+
+def test_a_call_that_did_not_wait_is_a_handle_and_a_promise() -> None:
+    text = subagent_tool.report(SubagentResult(status=subagents.STARTED, handle="sub-abc123"))
+
+    assert "running in the background; its handle is sub-abc123" in text
+    assert "arrives as a turn of its own" in text
+    assert subagent_tool.TAG not in text
+
+
+def test_a_wiki_report_names_the_page() -> None:
+    text = subagent_tool.report(
+        SubagentResult(status=subagents.OK, result="It is written.", page="wiki/notes/k.md")
+    )
+
+    assert "Wiki page: wiki/notes/k.md" in text
+
+
+def test_a_call_waits_unless_it_says_false() -> None:
+    assert subagent_tool._waits(None) is True
+    assert subagent_tool._waits(True) is True
+    assert subagent_tool._waits("no") is True
+    assert subagent_tool._waits(False) is False
+
+
+async def test_a_call_that_does_not_wait_gets_the_handle_of_the_subagent() -> None:
+    model = StubModel()
+    runner, tools = _register(model)
+
+    reply = _text(await tools["subagent"].handler({"brief": "b", "await": False}))
+
+    assert "running in the background; its handle is sub-" in reply
+    assert ANSWER not in reply
+    await runner.drain()

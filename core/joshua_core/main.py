@@ -213,6 +213,11 @@ async def lifespan(app: FastAPI):
         prompts_dir=settings.core.prompts_dir,
         voice=settings.channels.voice,
     )
+    # A subagent gets the skills it may be named (the indexer owns the
+    # registry) and the way home for a call that did not wait: one event turn
+    # in the thread that sent it.
+    manager.subagents.skills = indexer.skills
+    manager.subagents.events = events
     turns = TurnService(
         repo=repo,
         settings=settings,
@@ -270,6 +275,9 @@ async def lifespan(app: FastAPI):
             await app.state.ctx.snapshots.stop()
         await indexer_loop.stop()
         await scheduler.stop()
+        # The subagents first: one that finishes sends an event turn, and
+        # draining the turns then waits for that turn too.
+        await manager.subagents.drain()
         await turns.drain()
         await manager.stop_reaper()
         await manager.shutdown()
@@ -392,7 +400,10 @@ def _build_manager(
     scheduling.register(manager)
     history.register(manager)
     limits_tool.register(manager, limits_tracker, settings)
-    subagent_tool.register(
+    # The manager keeps the subagents: the running state of a thread feeds the
+    # indicator of the chat, and the lifespan gives them the skill registry and
+    # the event service.
+    manager.subagents = subagent_tool.register(
         manager,
         settings,
         limits_tracker,

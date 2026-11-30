@@ -128,8 +128,19 @@ async def test_a_subagent_of_a_workspace_holds_the_servers_of_that_workspace() -
     result = await _run(model, _deps(repo), tools=["gitlab"])
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["files", "gitlab"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab"]
     assert repo.asked == [WORKSPACE_ID]
+
+
+async def test_a_subagent_of_a_workspace_inherits_its_servers_with_no_tools_named() -> None:
+    """The thread holds the picks of the workspace, so its subagent holds them."""
+    model = StubModel()
+    repo = WorkspaceRepo(_workspace("gitlab", "weather"))
+
+    result = await _run(model, _deps(repo))
+
+    assert result.status == subagents.OK
+    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab", "weather"]
 
 
 async def test_a_server_that_the_workspace_did_not_pick_is_still_refused() -> None:
@@ -154,15 +165,27 @@ async def test_a_workspace_server_the_person_may_not_use_is_refused() -> None:
     assert model.calls == []
 
 
-async def test_another_chat_gets_no_workspace_server() -> None:
+async def test_another_chat_reads_no_workspace_row() -> None:
+    """A plain chat holds what the person may use, and no workspace row is read."""
     model = StubModel()
     repo = WorkspaceRepo(_workspace("gitlab"))
 
-    result = await _run(model, _deps(repo, workspace=False), tools=["gitlab"])
+    result = await _run(model, _deps(repo, workspace=False))
+
+    assert result.status == subagents.OK
+    assert sorted(model.calls[0]["mcp_servers"]) == ["files", "gitlab", "weather"]
+    assert repo.asked == []
+
+
+async def test_a_server_of_a_workspace_is_no_grant_in_another_chat() -> None:
+    """``gitlab`` is open to alex alone, so sam's subagent gets none anywhere."""
+    model = StubModel()
+    repo = WorkspaceRepo(_workspace("gitlab"))
+
+    result = await _run(model, _deps(repo, person_id="sam", workspace=False), tools=["gitlab"])
 
     assert result.status == subagents.REFUSED
-    assert "gitlab is not a server" in result.error
-    # A chat that is not a workspace never reads a workspace row.
+    assert "sam may not use the gitlab server" in result.error
     assert repo.asked == []
 
 
@@ -203,13 +226,13 @@ async def test_workspace_servers_of_a_failed_read_is_empty() -> None:
     assert await workspace_servers(repo, _deps(repo).channel) == ()
 
 
-def test_the_refusal_names_the_servers_of_the_workspace_too() -> None:
+def test_the_refusal_names_the_servers_the_session_holds() -> None:
     names, error = plan_servers(
         _settings(), "alex", ["weather"], subagents.Deliverable(), ("gitlab",)
     )
 
     assert names == []
-    assert "files, internet, documents, gitlab" in error
+    assert "This session holds: gitlab." in error
 
 
 def test_a_workspace_adds_no_server_twice() -> None:

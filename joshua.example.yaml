@@ -327,7 +327,7 @@ subagent:                       # one short-lived session for one side job of a
   timeout_s: 120                # how long the tool call waits for it
   max_turns: 30                 # the tool calls of one subagent
   max_tokens: 400000            # the tokens of one subagent
-  max_concurrent: 1             # how many of one person run at the same time
+  max_concurrent: 2             # how many of one conversation run at the same time
 
 modules:                        # reserved; no code reads this list yet
   - scheduling

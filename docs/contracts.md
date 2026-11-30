@@ -601,13 +601,16 @@ messages.
 }
 ```
 
-`pending` is null when no turn of the conversation is in flight. Otherwise it
+`pending` is null when no work of the conversation is in flight. Otherwise it
 is `{"turn_id", "state", "since", "text"}`: `state` is `queued` while the turn
 waits for another turn of the conversation, and `running` after that. `since`
 is when core took the turn, and `text` is the message of the person (empty for
-a turn that is not from a person). A client that sees it knows that a reply is
-coming, whichever device sent the message. Core keeps the list in memory, so
-a restart clears it.
+a turn that is not from a person). With no turn in flight, a subagent of the
+thread that runs in the background is the answer, with its handle as `turn_id`,
+`running`, and no text ([subagent.md](subagent.md)): one indicator covers
+either kind of work. A client that sees it knows that a reply is coming,
+whichever device sent the message. Core keeps the list in memory, so a restart
+clears it.
 
 A pending turn whose files are still in the pipeline also carries
 `attachments`, a list of `{"name", "mime", "size", "ready": false}` with no
@@ -617,7 +620,7 @@ reaches the transcript.
 
 The messages are oldest first. `direction` is the stored value: `in` for a
 person's message, `out` for Joshua's reply, `task` for a scheduled task, and
-`inject` for an event. `status` is `ok` or `failed`. `at` is the row time in
+`inject` for an event or the call-out of a running subagent. `status` is `ok` or `failed`. `at` is the row time in
 UTC.
 
 `limit` is 1 to 200, default 50. The page holds the newest `limit` rows with
