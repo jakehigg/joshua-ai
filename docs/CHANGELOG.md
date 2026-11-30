@@ -6,6 +6,33 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace runs an agent, and the agents are pages of the wiki.** An
+  agent is `wiki/agents/<slug>.md`: the frontmatter holds a `name`, a
+  `description`, a `kind`, and a `tools` list, and the body goes in the
+  prompt. A member writes one in the viewer, as they write a skill, and the
+  next session of the workspace runs it. The repo ships four: `chat`, the
+  base every chat runs; `ste` and `coach`, the two writing styles as they
+  were; and `product-manager`, which runs a release workspace with the
+  developer, GitHub, tasks, documents, files, history and internet tools, and
+  writes in Simplified Technical English. Each one is written once, so your
+  edit stays and an agent you delete stays deleted.
+
+  The `kind` names three: `chat` is the base, and every workspace agent is a
+  layer on it; `workspace` is the layer a workspace picks; `voice` is the
+  house voice on a call, which the library parses and stores, with no call
+  routed to it yet.
+
+  **The tools of an agent are a ceiling, never a grant.** `tools` narrows
+  what the workspace may call, and it never widens what you may call: the
+  per-person access of each MCP server still decides, and a shared workspace
+  still reaches only the servers that every person of it may use. An agent
+  with no `tools` leaves the servers of the workspace as they are.
+
+  The Agent picker stands where the Style picker was, in the new workspace
+  dialog and in the workspace settings, with "No agent" first. A workspace
+  that held a style now runs the agent of that name, and one that held
+  `none` runs no agent. See
+  [workspaces.md](workspaces.md#the-agent).
 - **A comment on a document reaches Joshua by itself.** The page of a
   document has one control, `Tell Joshua I am done`, beside the count of the
   comments. It is on while a comment of yours is unsent, and the click sends

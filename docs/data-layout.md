@@ -23,6 +23,7 @@ already at the new path stays where it is. See [Migration](#migration).
 /data/wiki/journal/YYYY/MM/DD/<slug>.md          an entry Joshua wrote that day
 /data/wiki/people/<person_id>.md                 Joshua's profile of a person
 /data/wiki/people/everyone.md                    the shared profile
+/data/wiki/agents/<slug>.md                      an agent of the library; core writes the shipped ones once
 /data/wiki/**.md                                 the rest of the wiki, incl. wiki/skills/*.md
 /data/wiki/.trash/<UTC timestamp>/**             pages the viewer deleted; the index skips it
 /data/wiki/.viewer/links.yaml                    the links of the viewer menu; gateway writes it for a member
@@ -106,6 +107,14 @@ Dim the living room lights to 30 percent and turn on the TV.
 ```
 
 A member teaches one. [memory.md](memory.md#taught-skills) explains the match.
+
+`wiki/agents/<slug>.md` is an agent: the words and the tools of a chat, of a
+call, or of a workspace. The frontmatter holds a `name`, a `description`, a
+`kind` (`chat`, `voice`, or `workspace`), and a `tools` list. The body goes in
+the system prompt. A member writes one, as they write a skill, and a workspace
+picks one agent of kind `workspace`.
+[workspaces.md](workspaces.md#the-agent) explains the three kinds and the
+rule that the tools of an agent are a ceiling and never a grant.
 
 `wiki/.trash/` holds pages the viewer deleted. A delete moves the page to
 `wiki/.trash/<UTC timestamp>/<the path under wiki>`. It is never a hard
@@ -243,11 +252,14 @@ instruction. See `security.md`.
 `layout.bootstrap_person(pid, display_name)` creates `attachments/` under
 `people/<pid>/`, then writes the profile at `wiki/people/<pid>.md` from a
 template if it is absent. `layout.bootstrap_wiki()` creates `wiki/` with
-`skills/`, `journal/`, `people/`, `attachments/`, and `Home.md`, and removes a stale
+`skills/`, `agents/`, `journal/`, `people/`, `attachments/`, and `Home.md`, and removes a stale
 `wiki/README.md` left by an older layout. `layout.bootstrap_shared()` creates
 `shared/attachments/`. `layout.bootstrap_shared_profile(name)` writes the
 shared profile at `wiki/people/everyone.md` from a template if it is absent.
-All four are idempotent. A second call changes nothing.
+`layout.bootstrap_agents()` writes each agent the repo ships to
+`wiki/agents/<slug>.md`, and only when the file is absent: a member owns an
+agent, so an edit stays and a deleted one stays deleted. All five are
+idempotent. A second call changes nothing.
 
 Bootstrap runs at core startup for every configured person, and again when
 `add_user` or the people CLI adds a new person.

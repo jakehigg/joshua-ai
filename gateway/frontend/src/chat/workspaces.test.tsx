@@ -28,7 +28,7 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     servers: ["tasks"],
     model: null,
     notify: "none",
-    style: "none",
+    agent: "",
     status: "active",
     shared: false,
     members: [],
@@ -72,12 +72,10 @@ const OPTIONS = {
     { id: "claude-sonnet-5", name: "sonnet" },
     { id: "model-b", name: "model-b" },
   ],
-  // The writing styles, as core names them. `none` is the default and reads
-  // "Regular".
-  styles: [
-    { id: "none", name: "Regular", description: "Joshua writes as he does everywhere else." },
-    { id: "ste", name: "Simplified Technical English", description: "Short sentences." },
-    { id: "coach", name: "Coach", description: "One next step." },
+  // The agents of the library, of kind `workspace`, as core lists them.
+  agents: [
+    { slug: "coach", name: "Coach", description: "One next step." },
+    { slug: "ste", name: "Simplified Technical English", description: "Short sentences." },
   ],
   // The people the caller may share a workspace with; the caller is not here.
   people: [{ id: "mia", name: "Mia" }],
@@ -156,19 +154,19 @@ describe("the new workspace dialog", () => {
     expect(field.value).toBe("");
   });
 
-  it("picks a writing style on the create, and sends none as the default", async () => {
+  it("picks an agent on the create, and sends none for no agent", async () => {
     const { calls } = viewer({
       "GET /api/v1/workspaces/options": OPTIONS,
-      "POST /api/v1/workspaces": ws({ slug: "docs", title: "Docs", style: "ste" }),
+      "POST /api/v1/workspaces": ws({ slug: "docs", title: "Docs", agent: "ste" }),
     });
     render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
-    const field = (await screen.findByLabelText("Style")) as HTMLSelectElement;
-    // The default is the house voice, and it reads "Regular".
-    expect(field.value).toBe("none");
+    const field = (await screen.findByLabelText("Agent")) as HTMLSelectElement;
+    // The default is no agent, and Joshua writes as he does everywhere else.
+    expect(field.value).toBe("");
     expect([...field.options].map((o) => o.textContent)).toEqual([
-      "Regular",
-      "Simplified Technical English",
+      "No agent",
       "Coach",
+      "Simplified Technical English",
     ]);
 
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Docs" } });
@@ -177,7 +175,7 @@ describe("the new workspace dialog", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       title: "Docs",
-      style: "ste",
+      agent: "ste",
       servers: [],
     });
   });
@@ -616,26 +614,35 @@ describe("the workspace header", () => {
       goal: "Pick an installer",
       model: "",
       notify: "questions",
-      style: "none",
+      agent: "",
       servers: ["tasks", "github"],
     });
   });
 
-  it("changes the writing style in the settings", async () => {
+  it("changes the agent in the settings", async () => {
     const { calls } = viewer({
       "GET /api/v1/workspaces/options": OPTIONS,
-      "PATCH /api/v1/workspaces/w1": ws({ style: "coach" }),
+      "PATCH /api/v1/workspaces/w1": ws({ agent: "coach" }),
     });
     const onChange = vi.fn();
-    render(<WorkspaceHeader workspace={ws({ style: "ste" })} onChange={onChange} onItems={vi.fn()} />);
+    render(<WorkspaceHeader workspace={ws({ agent: "ste" })} onChange={onChange} onItems={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const field = (await screen.findByLabelText("Style")) as HTMLSelectElement;
-    // The drawer shows the style the workspace holds.
+    const field = (await screen.findByLabelText("Agent")) as HTMLSelectElement;
+    // The drawer shows the agent the workspace holds.
     expect(field.value).toBe("ste");
     fireEvent.change(field, { target: { value: "coach" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onChange).toHaveBeenCalled());
-    expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ style: "coach" });
+    expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({ agent: "coach" });
+  });
+
+  it("keeps an agent the library no longer holds", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    render(<WorkspaceHeader workspace={ws({ agent: "gone" })} onChange={vi.fn()} onItems={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const field = (await screen.findByLabelText("Agent")) as HTMLSelectElement;
+    expect(field.value).toBe("gone");
+    expect([...field.options].map((o) => o.value)).toEqual(["", "coach", "ste", "gone"]);
   });
 
   it("pauses, resumes and archives with a status change", async () => {

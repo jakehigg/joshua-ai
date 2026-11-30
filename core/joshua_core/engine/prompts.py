@@ -2,8 +2,13 @@
 
 A session's system prompt is layered, not a monolith:
 
-    kernel prompt files  +  user snippets  +  tool skills  +  channel line
-    +  identity block  +  tools block
+    kernel prompt files  +  agents  +  user snippets  +  tool skills
+    +  channel line  +  identity block  +  tools block
+
+``agents`` is the text of the agents of the session (``joshua_core.agents``):
+the body of the chat agent, then the body of the workspace agent of a
+workspace thread. It follows the kernel files, so an agent wins where it
+disagrees with one of them.
 
 The composed string replaces the SDK preset in full. The memory recency tier
 (the person's profile page, plus the shared profile for members) is passed in
@@ -13,7 +18,7 @@ journal, arrives per turn through KB injection.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -263,8 +268,14 @@ class PromptComposer:
         servers: Collection[str] = (),
         new_day: bool = False,
         pr_approval: bool = True,
+        agents: Sequence[str] = (),
     ) -> str:
         """Compose the prompt. ``servers`` are the gateway servers of the session.
+
+        ``agents`` is the body of each agent of the session, in prompt order:
+        the chat agent, then the workspace agent of a workspace thread. The
+        bodies follow the kernel files, so an agent wins where it disagrees
+        with one of them.
 
         ``new_day`` is true for the first session of a conversation after the
         daily rollover: it adds :data:`NEW_DAY_BLOCK`, which tells Joshua to read
@@ -281,6 +292,7 @@ class PromptComposer:
             if text:
                 parts.append(text)
 
+        parts.extend(text.strip() for text in agents if text.strip())
         parts.extend(self._user_snippets())
         parts.extend(self._server_skills(servers, person, pr_approval=pr_approval))
 

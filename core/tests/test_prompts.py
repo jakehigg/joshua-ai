@@ -220,6 +220,27 @@ def test_a_shared_workspace_prompt_holds_the_group_and_both_workspace_pages() ->
     assert "Several people share this workspace." not in personal
 
 
+def test_the_agents_of_a_session_follow_the_prompt_files() -> None:
+    """The body of the chat agent, then the body of the workspace agent, after
+    the kernel pages: an agent wins where it disagrees with one of them."""
+    composer = PromptComposer()
+    prompt = composer.compose(
+        derive_profile(_MEMBER, _WORKSPACE),
+        _MEMBER,
+        _WORKSPACE,
+        agents=["The base of every chat.", "  ", "Short sentences here."],
+    )
+    page_at = prompt.index("You are in a workspace")
+    base_at = prompt.index("The base of every chat.")
+    layer_at = prompt.index("Short sentences here.")
+    tools_at = prompt.index("## Your tools")
+    assert page_at < base_at < layer_at < tools_at
+    # A session with no agent reads the same prompt it read before.
+    assert "The base of every chat." not in composer.compose(
+        derive_profile(_MEMBER, _WORKSPACE), _MEMBER, _WORKSPACE
+    )
+
+
 def test_the_workspace_page_sends_a_heavy_read_to_a_subagent() -> None:
     """What a workspace thread reads is what fills it, and what it reads it
     reads again after a reset. So the page says where a reading job goes, how

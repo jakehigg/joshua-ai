@@ -2,9 +2,9 @@
 
 Every path under the data volume comes from this module, so the three containers
 agree on where a file lives. The functions build paths; `bootstrap_person`,
-`bootstrap_wiki`, `bootstrap_shared`, and `bootstrap_shared_profile` create the
-tree; `migrate_to_one_wiki` moves an older layout onto this one;
-`validate_layout` reports problems for `/readyz`.
+`bootstrap_wiki`, `bootstrap_shared`, `bootstrap_shared_profile`, and
+`bootstrap_agents` create the tree; `migrate_to_one_wiki` moves an older layout
+onto this one; `validate_layout` reports problems for `/readyz`.
 
 There is one wiki, at `<data>/wiki/`. It is Joshua's memory:
 
@@ -12,6 +12,9 @@ There is one wiki, at `<data>/wiki/`. It is Joshua's memory:
   rewritten, so a person's own edits to it survive every start.
 - `joshua-docs/` is the documentation the repo ships. Core replaces it at each
   start.
+- `agents/<slug>.md` is the library of agents: the words and the tools of a
+  chat, of a call, or of a workspace. The repo ships the first ones, each
+  written only when it is absent, so a member's edit survives every start.
 - `journal/YYYY/MM/DD/` is Joshua's day-by-day memory: the nightly page for
   that day, and any entry Joshua wrote during it. This is Joshua's own
   episodic memory now, not a person's.
@@ -45,6 +48,7 @@ import re
 import shutil
 from datetime import date
 from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path, PurePosixPath
 
 from joshua_shared.fs import is_writable
@@ -66,7 +70,13 @@ DEFAULT_DOCS_DIR = "/app/docs"
 _PERSON_DIRS = ("attachments",)
 
 # The directories `bootstrap_wiki` creates under the wiki.
-_WIKI_DIRS = ("skills", "journal", "people", "attachments")
+_WIKI_DIRS = ("skills", "agents", "journal", "people", "attachments")
+
+# The folder of the agent library, under the wiki. An agent is
+# `wiki/agents/<slug>.md`, and a member writes it, as they write a skill.
+AGENTS = "agents"
+# The slug of an agent file, the same slug a skill file takes.
+_AGENT_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
 
 # The folder name of every attachment tree: `wiki/attachments/`,
 # `people/<id>/attachments/`, and `shared/attachments/`.
@@ -186,6 +196,18 @@ def docs_root(root: Path | str | None = None) -> Path:
     for their own and keeps notes in it.
     """
     return wiki_root(root) / "joshua-docs"
+
+
+def agents_root(root: Path | str | None = None) -> Path:
+    """`<data>/wiki/agents`, the library of agents a member writes."""
+    return wiki_root(root) / AGENTS
+
+
+def agent_path(slug: str, root: Path | str | None = None) -> Path:
+    """`<data>/wiki/agents/<slug>.md`. Raises `ValueError` for a bad slug."""
+    if not _AGENT_SLUG_RE.match(slug or ""):
+        raise ValueError(f"invalid agent slug: {slug!r}")
+    return agents_root(root) / f"{slug}.md"
 
 
 def documents_owner_dir(owner: str, root: Path | str | None = None) -> Path:
@@ -418,6 +440,32 @@ def bootstrap_shared_profile(name: str = "Joshua", root: Path | str | None = Non
     profile.parent.mkdir(parents=True, exist_ok=True)
     if not profile.exists():
         profile.write_text(_template("shared_profile.md").replace("<Name>", name))
+
+
+def bootstrap_agents(root: Path | str | None = None) -> int:
+    """Write the agents the repo ships into `wiki/agents/`. Returns the count
+    written.
+
+    Each file is written only when it is absent, and never again: a member
+    edits an agent in the viewer, and that edit is theirs. An agent the repo
+    ships and a person deleted stays deleted, because this writes nothing back
+    over a start.
+    """
+    target = agents_root(root)
+    target.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for page in sorted(_shipped_agents(), key=lambda p: p.name):
+        file = target / page.name
+        if not file.exists():
+            file.write_text(page.read_text())
+            count += 1
+    return count
+
+
+def _shipped_agents() -> list[Traversable]:
+    """The agent files packaged with `joshua_shared`."""
+    folder = resources.files("joshua_shared").joinpath("templates", AGENTS)
+    return [page for page in folder.iterdir() if page.name.endswith(".md")]
 
 
 def bootstrap_docs(root: Path | str | None = None, source: Path | str | None = None) -> int:

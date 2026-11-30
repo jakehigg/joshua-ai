@@ -1,5 +1,7 @@
-// The new workspace dialog: title, goal, model, the writing style, the
-// servers, and whether the workspace is shared. The servers start at the
+// The new workspace dialog: title, goal, model, the agent, the servers, and
+// whether the workspace is shared. The agent sets how Joshua writes here, and
+// an agent that names tools keeps the thread to those servers, inside the ones
+// each person of the workspace may use. The servers start at the
 // default set of the instance, which the owner writes as
 // `workspaces.default_servers` and the options route keeps to the servers this
 // person may use; a tick or an untick in the dialog wins from then on. For a
@@ -23,7 +25,6 @@ import {
   SHARED,
   slugOf,
   type Options,
-  type Style,
   type Workspace,
 } from "../api/workspaces";
 import { GrowTextarea, scrollFieldIntoView } from "./GrowTextarea";
@@ -40,7 +41,7 @@ export function NewWorkspace({
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
   const [model, setModel] = useState("");
-  const [style, setStyle] = useState<Style>("none");
+  const [agent, setAgent] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   // Whether the person has touched the checklist. Until they do, the servers
   // follow the pre-pick, which the roster of a shared workspace narrows.
@@ -90,7 +91,7 @@ export function NewWorkspace({
       title: title.trim(),
       ...(goal.trim() ? { goal: goal.trim() } : {}),
       ...(model ? { model } : {}),
-      ...(style !== "none" ? { style } : {}),
+      ...(agent ? { agent } : {}),
       servers: picked,
       ...(shared ? { members } : {}),
     })
@@ -129,13 +130,14 @@ export function NewWorkspace({
             </option>
           ))}
         </select>
-        <label className="j-field-label" htmlFor="ws-style">
-          Style
+        <label className="j-field-label" htmlFor="ws-agent">
+          Agent
         </label>
-        <select id="ws-style" value={style} onChange={(e) => setStyle(e.target.value as Style)}>
-          {(options?.styles ?? []).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
+        <select id="ws-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+          <option value="">No agent</option>
+          {(options?.agents ?? []).map((a) => (
+            <option key={a.slug} value={a.slug}>
+              {a.name}
             </option>
           ))}
         </select>

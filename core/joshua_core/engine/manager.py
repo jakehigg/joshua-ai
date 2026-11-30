@@ -28,6 +28,7 @@ from joshua_shared.config import Group, JoshuaConfig, is_member
 from joshua_shared.inference import ANTHROPIC_ENDPOINT, ResolvedInference
 from joshua_shared.log import get_logger
 
+from joshua_core import agents
 from joshua_core.attachments import file_attachment
 from joshua_core.delivery import VOICE_CHANNEL_TYPE
 from joshua_core.developer import SERVER as DEVELOPER_SERVER
@@ -196,8 +197,8 @@ class _Managed:
     # True while the SDK session holds the history of the thread: it resumed
     # one, or a turn has run in it.
     has_history: bool = False
-    # For a workspace: the model, the servers, and the writing style it was
-    # built from. A change rebuilds the session on the next turn.
+    # For a workspace: the model, the servers, and the agent it was built
+    # from. A change rebuilds the session on the next turn.
     workspace_sig: tuple[Any, ...] | None = None
     # For a shared workspace: the person the gateway headers name. The person
     # who writes the turn acts, so a turn of another person rebuilds the
@@ -435,7 +436,7 @@ class ConversationManager:
         repo: Repo,
         settings: JoshuaConfig,
         composer: Any,
-        # (person, channel, style=<workspace style or None>) -> Profile.
+        # (person, channel) -> Profile.
         derive_profile: Callable[..., Any],
         gateway_url: str = "",
         gateway_token: str = "",
@@ -589,11 +590,16 @@ class ConversationManager:
             await self._repo.get_person(conversation.person_id) if conversation.person_id else None
         )
         workspace = await self._workspace_of(channel)
-        # The writing style of the workspace of the turn, which adds one prompt
-        # file. There is none outside a workspace.
-        profile = self._derive_profile(
-            person, channel, style=workspace.style if workspace is not None else None
+        # The agent of the workspace of the turn: its body follows the chat
+        # agent in the prompt, and its tools are the ceiling of the servers.
+        # There is none outside a workspace, and none for a workspace that
+        # picked no agent.
+        agent = (
+            agents.workspace_agent(workspace.agent, self._data_dir)
+            if workspace is not None and workspace.agent
+            else None
         )
+        profile = self._derive_profile(person, channel)
         resolved = inference_plan.resolve(self._settings, inference_plan.turn_job(profile))
         role = self._conversation_role(channel, conversation, workspace)
         group = self._conversation_group(channel, conversation)
@@ -602,16 +608,13 @@ class ConversationManager:
         workspace_sig = None
         workspace_id: str | None = None
         if workspace is not None:
-            # A workspace thread: the model of the workspace, the servers it
-            # picked among the ones the person may use, and tool search by the
-            # number of servers. A missing row builds a normal direct session.
-            # A shared workspace belongs to nobody, so there is no person to
-            # filter the servers by: the create route stored the servers that
-            # every person of it may use.
-            gateway_names = (
-                list(workspace.servers)
-                if workspace.shared
-                else workspace_engine.picked_servers(gateway_names, workspace)
+            # A workspace thread: the model of the workspace, the servers of
+            # its agent or the ones it picked, and tool search by the number of
+            # servers. A missing row builds a normal direct session. The
+            # servers stay inside what the people of the workspace may use, so
+            # the tools of an agent are a ceiling and never a grant.
+            gateway_names = workspace_engine.session_servers(
+                self._settings, gateway_names, workspace, agent
             )
             resolved = workspace_engine.with_workspace(
                 resolved,
@@ -644,6 +647,14 @@ class ConversationManager:
             servers=gateway_names,
             new_day=self._after_rollover(conversation),
             pr_approval=pr_approval,
+            # The chat agent is the base of a chat session, and the agent of
+            # the workspace is the layer on it. A call keeps the house voice of
+            # its own prompt files: no voice agent is routed to it yet.
+            agents=(
+                agents.prompt_bodies(agent, self._data_dir)
+                if resolved.job == inference_plan.DEFAULT_TURN_JOB
+                else ()
+            ),
         )
         mem_paths = memory_prompt.source_paths(person, channel, self._data_dir)
         mem_mtime = memory_prompt.newest_mtime(mem_paths)

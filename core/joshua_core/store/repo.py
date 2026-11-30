@@ -75,7 +75,7 @@ SUBAGENT_SOURCE = "subagent"
 # them: they live in the notes document (``joshua_core.workspace_notes``), and
 # the ``notes`` column holds only what a workspace had before that document,
 # which the migration copies into it.
-WORKSPACE_FIELDS = ("title", "goal", "servers", "model", "notify", "style", "status")
+WORKSPACE_FIELDS = ("title", "goal", "servers", "model", "notify", "agent", "status")
 _SLUG_MAX = 48
 # The namespace of a shared workspace in a link and in a ref: a shared one is
 # ``shared/<slug>``, a personal one ``<owner>/<slug>``. No person may hold this
@@ -178,7 +178,7 @@ def _workspace(row: dict[str, Any]) -> Workspace:
         servers=tuple(row.get("servers") or ()),
         model=row.get("model"),
         notify=row.get("notify") or "none",
-        style=row.get("style") or "none",
+        agent=row.get("agent") or "",
         status=row.get("status") or "active",
         shared=bool(row.get("shared")),
         members=tuple(row.get("members") or ()),
@@ -1560,7 +1560,7 @@ class Repo:
         model: str | None = None,
         servers: Collection[str] = (),
         notify: str = "none",
-        style: str = "none",
+        agent: str = "",
         members: Collection[str] = (),
     ) -> Workspace:
         """Create a workspace, its channel ``workspace:<id>`` (type ``workspace``,
@@ -1588,7 +1588,7 @@ class Repo:
                         """
                         INSERT INTO workspaces
                             (id, slug, title, owner, goal, servers, model, notify,
-                             style, shared, members)
+                             agent, shared, members)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING *
                         """,
@@ -1601,7 +1601,7 @@ class Repo:
                             Json(list(servers)),
                             model,
                             notify,
-                            style,
+                            agent,
                             shared,
                             Json(list(members)),
                         ),

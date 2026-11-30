@@ -132,7 +132,15 @@ class SpyComposer:
         self.calls = 0
 
     def compose(
-        self, profile, person, channel, memory=None, servers=(), new_day=False, pr_approval=True
+        self,
+        profile,
+        person,
+        channel,
+        memory=None,
+        servers=(),
+        new_day=False,
+        pr_approval=True,
+        agents=(),
     ) -> str:
         self.calls += 1
         return "you are joshua"

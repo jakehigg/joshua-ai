@@ -19,7 +19,7 @@ checked before the body is read. A ``person`` that is not a member of
   viewer composes that with the workers of the workspace into the charm beside
   the name.
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
-  ``servers``, ``notify``, ``style``, ``members``). The slug comes from the
+  ``servers``, ``notify``, ``agent``, ``members``). The slug comes from the
   title. The create also makes the channel ``workspace:<id>`` and its
   conversation, writes the notes document of the workspace, and pins that
   document as the first item (``role`` ``notes``).
@@ -29,7 +29,7 @@ checked before the body is read. A ``person`` that is not a member of
   change: no body and no route adds or removes one. ``shared`` is the
   namespace of a shared workspace, so an owner or a member of that id is 422.
 - ``GET`` and ``PATCH /v1/workspaces/{slug}`` read and change one (``title``,
-  ``goal``, ``notes``, ``servers``, ``model``, ``notify``, ``style``,
+  ``goal``, ``notes``, ``servers``, ``model``, ``notify``, ``agent``,
   ``status``). ``notes`` is the body of the notes document of the workspace
   (``workspace_notes.py``), which the answer also names as ``notes_url``: a
   read gives that body and a write replaces it, with every section, so the
@@ -44,8 +44,8 @@ checked before the body is read. A ``person`` that is not a member of
   The assignments container adds the outputs of a run that started in a
   workspace here, with the person of the run, so a run of a person who is not
   one of the people of that workspace adds nothing (404).
-- ``GET /v1/workspaces/options`` gives the servers, the models, the writing
-  styles, and the people that the person may pick. A model is an ``id`` and
+- ``GET /v1/workspaces/options`` gives the servers, the models, the agents,
+  and the people that the person may pick. A model is an ``id`` and
   the ``name`` a person reads. ``default_servers`` is the servers a new
   workspace starts with: the owner's ``workspaces.default_servers`` setting,
   kept to the servers this person may use. Each person of ``people`` carries
@@ -74,8 +74,10 @@ checked before the body is read. A ``person`` that is not a member of
 
 ``servers`` must be among the servers every person of the workspace may use,
 and every named person must be a member of the roster. ``model`` must be in
-``workspaces.models`` when that list is not empty, and any text otherwise. The
-routes log the caller and the route, never a goal, a note, or a title.
+``workspaces.models`` when that list is not empty, and any text otherwise.
+``agent`` must be the slug of an agent of kind ``workspace`` (422 otherwise),
+and ``""`` is no agent. The routes log the caller and the route, never a goal,
+a note, or a title.
 """
 
 from __future__ import annotations
@@ -92,12 +94,12 @@ from joshua_shared.item_url import check_item_url
 from joshua_shared.log import get_logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from joshua_core.agents import AGENT_SLUG_RE, KIND_WORKSPACE, list_agents, workspace_agent
 from joshua_core.engine.workspace import WorkspaceBlock
 from joshua_core.store.models import (
     WORKSPACE_ITEM_KINDS,
     WORKSPACE_NOTIFY,
     WORKSPACE_STATUSES,
-    WORKSPACE_STYLES,
     Workspace,
     WorkspaceItem,
 )
@@ -120,7 +122,6 @@ DEFAULT_SERVERS_SETTING = "workspaces.default_servers"
 
 Notify = Literal["none", "questions", "questions+finishes"]
 NotifyMode = Literal["off", "decide", "all"]
-Style = Literal["none", "ste", "coach"]
 Status = Literal["active", "paused", "archived"]
 Kind = Literal[
     "document",
@@ -136,19 +137,9 @@ Kind = Literal[
     "file",
 ]
 
-# The writing styles, as the picker of the viewer shows them: one name and one
-# line for each style of ``WORKSPACE_STYLES``, in that order.
-STYLES: dict[str, tuple[str, str]] = {
-    "none": ("Regular", "Joshua writes as he does everywhere else."),
-    "ste": ("Simplified Technical English", "Short sentences, active voice, no hedges."),
-    "coach": ("Coach", "Asks what you want to change, and gives one next step."),
-}
-
 # The lists above and the store's lists must stay the same.
 assert Notify.__args__ == WORKSPACE_NOTIFY  # type: ignore[attr-defined]
 assert NotifyMode.__args__ == NOTIFY_MODES  # type: ignore[attr-defined]
-assert Style.__args__ == WORKSPACE_STYLES  # type: ignore[attr-defined]
-assert tuple(STYLES) == WORKSPACE_STYLES
 assert Status.__args__ == WORKSPACE_STATUSES  # type: ignore[attr-defined]
 assert Kind.__args__ == WORKSPACE_ITEM_KINDS  # type: ignore[attr-defined]
 
@@ -163,7 +154,8 @@ class CreateBody(_Body):
     model: str | None = Field(default=None, max_length=200)
     servers: list[str] = Field(default_factory=list, max_length=100)
     notify: Notify = "none"
-    style: Style = "none"
+    # The slug of the agent of the workspace, or "" for none.
+    agent: str = Field(default="", max_length=64)
     # The other people of a shared workspace. They are set at the create and
     # never change, so no body below holds them.
     members: list[str] = Field(default_factory=list, max_length=100)
@@ -176,7 +168,7 @@ class PatchBody(_Body):
     servers: list[str] | None = Field(default=None, max_length=100)
     model: str | None = Field(default=None, max_length=200)
     notify: Notify | None = None
-    style: Style | None = None
+    agent: str | None = Field(default=None, max_length=64)
     status: Status | None = None
 
 
@@ -260,7 +252,7 @@ def workspace_json(workspace: Workspace) -> dict[str, Any]:
         "servers": list(workspace.servers),
         "model": workspace.model,
         "notify": workspace.notify,
-        "style": workspace.style,
+        "agent": workspace.agent,
         "status": workspace.status,
         "shared": workspace.shared,
         "members": list(workspace.members),
@@ -351,6 +343,22 @@ def _check_model(settings: Any, model: str | None) -> JSONResponse | None:
     if model and models and model not in models:
         return JSONResponse(
             {"error": "invalid request", "detail": f"unknown model: {model}"}, status_code=422
+        )
+    return None
+
+
+def _check_agent(agent: str) -> JSONResponse | None:
+    """422 when ``agent`` is not the slug of an agent of kind ``workspace``.
+
+    A workspace carries one agent, by slug, and the library is the files under
+    ``wiki/agents/`` (``joshua_core.agents``). An empty slug is no agent: the
+    workspace keeps the house voice and the servers it picked.
+    """
+    if not agent:
+        return None
+    if not AGENT_SLUG_RE.match(agent) or workspace_agent(agent) is None:
+        return JSONResponse(
+            {"error": "invalid request", "detail": f"unknown agent: {agent}"}, status_code=422
         )
     return None
 
@@ -496,6 +504,7 @@ def build_workspaces_router() -> APIRouter:
             _check_people(settings, person_id, members)
             or _check_servers(settings, [person_id, *members], servers)
             or _check_model(settings, body.model)
+            or _check_agent(body.agent.strip())
         )
         if refused is not None:
             return refused
@@ -507,7 +516,7 @@ def build_workspaces_router() -> APIRouter:
                 model=(body.model or "").strip() or None,
                 servers=servers,
                 notify=body.notify,
-                style=body.style,
+                agent=body.agent.strip(),
                 members=members,
             )
         except SlugTaken as taken:
@@ -524,8 +533,14 @@ def build_workspaces_router() -> APIRouter:
     async def get_options(request: Request):  # type: ignore[no-untyped-def]
         """What a person may pick for a workspace: the servers they may use (a
         name and one line), the models of the instance (an ``id`` and the
-        ``name`` a person reads), the writing styles, the people they may
-        share a workspace with, and the servers a new workspace starts with.
+        ``name`` a person reads), the agents of kind ``workspace``, the people
+        they may share a workspace with, and the servers a new workspace starts
+        with.
+
+        An agent is a ``slug``, the ``name`` a person reads, and one line of
+        ``description``, from ``wiki/agents/<slug>.md``. The picker shows them
+        in place of a writing style, and a workspace that picks none keeps the
+        house voice and the servers it ticked.
 
         ``default_servers`` is the owner's setting, kept to the servers this
         person may use: a server they cannot reach is never pre-picked, so the
@@ -576,9 +591,13 @@ def build_workspaces_router() -> APIRouter:
                 "servers": servers,
                 "default_servers": default_servers,
                 "models": workspace_models(settings),
-                "styles": [
-                    {"id": style, "name": name, "description": description}
-                    for style, (name, description) in STYLES.items()
+                "agents": [
+                    {
+                        "slug": agent.slug,
+                        "name": agent.name,
+                        "description": agent.description,
+                    }
+                    for agent in list_agents(KIND_WORKSPACE)
                 ],
                 "people": people,
             }
@@ -779,7 +798,7 @@ def build_workspaces_router() -> APIRouter:
         fields = body.model_dump(exclude_unset=True)
         if fields.get("title") is None:
             fields.pop("title", None)
-        for name in ("goal", "notes", "notify", "style", "status", "servers"):
+        for name in ("goal", "notes", "notify", "agent", "status", "servers"):
             if name in fields and fields[name] is None:
                 fields.pop(name)
         # The notes are a document, not a column, so they are written to the
@@ -803,6 +822,11 @@ def build_workspaces_router() -> APIRouter:
         if "model" in fields:
             fields["model"] = (fields["model"] or "").strip() or None
             refused = _check_model(settings, fields["model"])
+            if refused is not None:
+                return refused
+        if "agent" in fields:
+            fields["agent"] = (fields["agent"] or "").strip()
+            refused = _check_agent(fields["agent"])
             if refused is not None:
                 return refused
         for name in ("title", "goal"):

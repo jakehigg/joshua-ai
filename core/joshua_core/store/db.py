@@ -237,12 +237,29 @@ CREATE TABLE IF NOT EXISTS workspaces (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- How Joshua writes in this workspace: `none` is the house voice and adds no
--- prompt file, `ste` and `coach` each add one (see engine/profiles.py).
-ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS style TEXT NOT NULL DEFAULT 'none';
+-- The agent of this workspace: the slug of a `wiki/agents/<slug>.md` file of
+-- kind `workspace`, or '' for none. It sets the words and the tools of the
+-- thread (joshua_core.agents). It replaces the writing style the column
+-- `style` held: a workspace of style `ste` or `coach` takes the agent file of
+-- that name, and one of style `none` takes no agent. The move runs once per
+-- workspace and is safe to run again: a row that already names an agent keeps
+-- it, and the column goes after the move.
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE workspaces DROP CONSTRAINT IF EXISTS workspaces_agent_check;
+ALTER TABLE workspaces ADD CONSTRAINT workspaces_agent_check
+    CHECK (agent = '' OR agent ~ '^[a-z0-9][a-z0-9-]{0,63}$');
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_name = 'workspaces' AND column_name = 'style'
+    ) THEN
+        UPDATE workspaces SET agent = style
+        WHERE agent = '' AND style IN ('ste', 'coach');
+    END IF;
+END $$;
 ALTER TABLE workspaces DROP CONSTRAINT IF EXISTS workspaces_style_check;
-ALTER TABLE workspaces ADD CONSTRAINT workspaces_style_check
-    CHECK (style IN ('none', 'ste', 'coach'));
+ALTER TABLE workspaces DROP COLUMN IF EXISTS style;
 
 -- When something last happened in the thread of this workspace: every
 -- transcript row of it stamps this column, whoever wrote it (store/repo.py).

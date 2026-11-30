@@ -37,6 +37,7 @@ from joshua_core.store.notify import NotifyPref, default_mode
 from joshua_core.workspace_notes import read_notes, write_notes
 from joshua_shared import config as config_module
 from joshua_shared.inference import MODEL_TIER_KEYS, TOOL_SEARCH_KEY, TOOL_SEARCH_ON
+from joshua_shared.layout import agent_path
 
 MCP = """
 mcp:
@@ -79,6 +80,16 @@ def _item(kind="document", ref="quote", title="Quote", **fields: Any) -> Workspa
     base = dict(id=f"i-{ref}", workspace_id=WS_ID, kind=kind, ref=ref, title=title)
     base.update(fields)
     return WorkspaceItem(**base)
+
+
+def _write_agent(data_dir, slug: str, *, kind: str, tools: str = "[]", body: str = "") -> None:
+    """One agent file in the library, under the wiki of this data dir."""
+    path = agent_path(slug, data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"---\nname: {slug}\ndescription: A test agent.\nkind: {kind}\ntools: {tools}\n---\n\n"
+        f"{body}\n"
+    )
 
 
 def _channel(channel_type="workspace") -> Channel:
@@ -243,8 +254,8 @@ class WsRepo(FakeRepo):
         return len(self.notification_rows)
 
 
-def _derive(person, channel, style=None):
-    return derive_profile(person, channel, style=style)
+def _derive(person, channel):
+    return derive_profile(person, channel)
 
 
 def make_manager(repo, tmp_path, settings=None) -> ConversationManager:
@@ -320,7 +331,7 @@ async def test_session_build_uses_the_model_servers_and_tool_search(tmp_path, mo
     # Two picked servers, limit two: tool search is off.
     assert options.tools == []
     assert options.env[TOOL_SEARCH_KEY] == ""
-    assert built.workspace_sig == ("model-b", ("tasks", "github", "secret", "nope"), "none")
+    assert built.workspace_sig == ("model-b", ("tasks", "github", "secret", "nope"), "")
 
 
 async def test_more_servers_than_the_limit_turn_tool_search_on(tmp_path, monkeypatch):
@@ -456,13 +467,13 @@ async def test_a_missing_workspace_row_builds_a_normal_session(tmp_path, monkeyp
     assert built.workspace_sig is None
 
 
-def test_the_signature_holds_the_model_the_servers_and_the_style() -> None:
+def test_the_signature_holds_the_model_the_servers_and_the_agent() -> None:
     assert ws.signature(_ws(model="model-b", servers=("tasks",))) == (
         "model-b",
         ("tasks",),
-        "none",
+        "",
     )
-    assert ws.signature(_ws(style="ste")) != ws.signature(_ws(style="coach"))
+    assert ws.signature(_ws(agent="ste")) != ws.signature(_ws(agent="coach"))
 
 
 def test_with_workspace_rewrites_the_model_tiers_on_another_server() -> None:
@@ -493,31 +504,66 @@ async def test_a_changed_workspace_rebuilds_the_session(tmp_path, monkeypatch):
     assert list(changed.session._options.mcp_servers) == ["tasks", "github"]
 
 
-async def test_the_style_of_a_workspace_adds_one_file_to_its_session(tmp_path, monkeypatch):
+async def test_the_agent_of_a_workspace_follows_the_chat_agent_in_the_prompt(tmp_path, monkeypatch):
+    """The body of the chat agent, then the body of the workspace agent. A
+    workspace with no agent gets the chat agent alone."""
     install_fake_sdk(monkeypatch)
-    plain = await make_manager(WsRepo(_ws()), tmp_path)._build_session(
-        _channel(), _conversation(), resume=None
-    )
-    assert not [name for name in plain.profile.prompt_files if name.startswith("styles/")]
-    assert plain.workspace_sig[2] == "none"
+    _write_agent(tmp_path, "chat", kind="chat", body="The base.")
+    _write_agent(tmp_path, "coach", kind="workspace", body="Ask what they want.")
 
-    built = await make_manager(WsRepo(_ws(style="coach")), tmp_path)._build_session(
-        _channel(), _conversation(), resume=None
-    )
-    assert built.profile.prompt_files == (*plain.profile.prompt_files, "styles/coach.md")
+    manager = make_manager(WsRepo(_ws()), tmp_path)
+    plain = await manager._build_session(_channel(), _conversation(), resume=None)
+    assert manager._composer.agents[-1] == ["The base."]
+    assert plain.workspace_sig[2] == ""
+
+    manager = make_manager(WsRepo(_ws(agent="coach")), tmp_path)
+    built = await manager._build_session(_channel(), _conversation(), resume=None)
+    assert manager._composer.agents[-1] == ["The base.", "Ask what they want."]
     assert built.workspace_sig[2] == "coach"
 
 
-async def test_a_changed_style_rebuilds_the_session(tmp_path, monkeypatch):
+async def test_the_tools_of_an_agent_narrow_the_servers_of_the_session(tmp_path, monkeypatch):
+    """``tools`` is a ceiling: it drops a picked server that the agent does not
+    name, and it never adds a server the person may not use."""
+    install_fake_sdk(monkeypatch)
+    _write_agent(tmp_path, "chat", kind="chat", body="The base.")
+    _write_agent(tmp_path, "pm", kind="workspace", tools="[github, secret]", body="Ship it.")
+
+    workspace = _ws(agent="pm", servers=("tasks", "github", "gitlab"))
+    built = await make_manager(WsRepo(workspace), tmp_path)._build_session(
+        _channel(), _conversation(), resume=None
+    )
+    # ``github`` is named and allowed; ``secret`` is named and allows mia only.
+    assert list(built.session._options.mcp_servers) == ["github"]
+
+
+async def test_a_changed_agent_rebuilds_the_session(tmp_path, monkeypatch):
     install_fake_sdk(monkeypatch)
     repo = WsRepo(_ws(servers=("tasks",)))
     manager = make_manager(repo, tmp_path)
     first = (await manager._get_or_create(_channel(), _conversation())).session
 
-    repo.workspace = replace(repo.workspace, style="ste")
+    _write_agent(tmp_path, "ste", kind="workspace", body="Short sentences.")
+    repo.workspace = replace(repo.workspace, agent="ste")
     changed = await manager._get_or_create(_channel(), _conversation())
     assert changed.session is not first
     assert changed.workspace_sig[2] == "ste"
+
+
+def test_the_tools_of_an_agent_never_widen_a_shared_workspace() -> None:
+    """A shared workspace reaches the servers every person of it may use. An
+    agent that names more is still kept to them."""
+    settings = make_settings(mcp=MCP)
+    shared = _ws(shared=True, members=("mia",), servers=("tasks",))
+    agent = SimpleNamespace(tools=("tasks", "github", "secret"), kind="workspace")
+
+    assert ws.people_servers(settings, shared.people) == ["files", "tasks", "github", "gitlab"]
+    # `secret` allows mia alone, so it is not a server of this workspace.
+    assert ws.session_servers(settings, [], shared, agent) == ["tasks", "github"]
+    # An agent that names no tool keeps the servers the workspace picked.
+    quiet = SimpleNamespace(tools=(), kind="workspace")
+    assert ws.session_servers(settings, [], shared, quiet) == ["tasks"]
+    assert ws.session_servers(settings, [], shared, None) == ["tasks"]
 
 
 # --- the block ---------------------------------------------------------------------

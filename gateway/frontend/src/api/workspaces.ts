@@ -12,8 +12,6 @@ import { deleteJson, getJson, patchJson, postJson } from "./client";
 
 export type WorkspaceStatus = "active" | "paused" | "archived";
 export type Notify = "none" | "questions" | "questions+finishes";
-/** How Joshua writes in a workspace: the house voice, STE, or a coach. */
-export type Style = "none" | "ste" | "coach";
 
 export interface Workspace {
   id: string;
@@ -29,7 +27,10 @@ export interface Workspace {
   servers: string[];
   model: string | null;
   notify: Notify;
-  style: Style;
+  // The agent of the workspace: the slug of an agent of the library
+  // (`wiki/agents/<slug>.md`, kind `workspace`), or "" for none. It sets how
+  // Joshua writes here and which servers the thread may call.
+  agent: string;
   status: WorkspaceStatus;
   // A shared workspace is one thread that several people write in. `members`
   // holds the ids beside the owner, and they never change after the create.
@@ -105,9 +106,12 @@ export interface ModelOption {
   name: string;
 }
 
-/** One writing style a workspace may take, with the line the picker shows. */
-export interface StyleOption {
-  id: Style;
+/**
+ * One agent a workspace may run, with the line the picker shows. A member
+ * writes an agent as a page of the wiki, under `agents/`.
+ */
+export interface AgentOption {
+  slug: string;
   name: string;
   description: string;
 }
@@ -124,8 +128,8 @@ export interface PersonOption {
 }
 
 /**
- * What a person may pick: the servers they may use, the models, the writing
- * styles, the people they may share a workspace with, and `default_servers`,
+ * What a person may pick: the servers they may use, the models, the agents of
+ * the library, the people they may share a workspace with, and `default_servers`,
  * the servers a new workspace starts with. Core keeps `default_servers` to
  * the servers this person may use, so a server they cannot reach is never
  * pre-picked.
@@ -133,7 +137,7 @@ export interface PersonOption {
 export interface Options {
   servers: ServerOption[];
   models: ModelOption[];
-  styles: StyleOption[];
+  agents: AgentOption[];
   people: PersonOption[];
   default_servers?: string[];
 }
@@ -142,7 +146,7 @@ export interface NewWorkspace {
   title: string;
   goal?: string;
   model?: string;
-  style?: Style;
+  agent?: string;
   servers: string[];
   // The other people of a shared workspace. An empty list is a workspace of
   // the person alone.
@@ -152,7 +156,7 @@ export interface NewWorkspace {
 export type WorkspacePatch = Partial<
   Pick<
     Workspace,
-    "title" | "goal" | "notes" | "servers" | "model" | "notify" | "style" | "status"
+    "title" | "goal" | "notes" | "servers" | "model" | "notify" | "agent" | "status"
   >
 >;
 
