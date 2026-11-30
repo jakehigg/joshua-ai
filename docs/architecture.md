@@ -1,20 +1,34 @@
 # Architecture
 
 Joshua is three containers and one database. The three containers ship from one
-repository and one `docker-compose.yml`. A fourth container, `assignments`, is
-optional and off by default. The same code runs on one Docker host
-and on Kubernetes.
+repository and one `docker-compose.yml`. Four more containers are optional and
+off by default: the viewer, `assignments` with its git proxy, and code
+execution. The same code runs on one Docker host and on Kubernetes.
 
-![The three containers and what passes between them](images/architecture.svg)
+![The containers of Joshua, the trust boundaries, and the routes between them](images/architecture.svg)
 
 ```
-                inbound trust boundary                 outbound trust boundary
-Telegram ─┐                                                       ┌─ files MCP (wiki/journal/attachments)
-iMessage ─┤   ┌──────────┐   POST /v1/turns   ┌──────────┐  MCP   │  weather, user-added MCPs …
-Terminal ─┤──►│ channels │ ────────────────► │   core   │ ──────►│ gateway ├─ per-person upstreams
-Webhooks ─┘   └──────────┘ ◄──────────────── └────┬─────┘        └─────────┘
-                             POST /v1/deliver     │ Postgres + /data volume
+            inbound trust boundary                  outbound trust boundary
+
+Telegram ─┐   ┌──────────┐  POST /v1/turns   ┌──────┐       ┌─────────┐
+iMessage ─┤   │          │ ────────────────► │      │  MCP  │         │ ──► the MCP upstreams
+terminal ─┼──►│ channels │                   │ core │ ────► │ gateway │     and the addons
+voice    ─┤   │          │ ◄──────────────── │      │       │         │ ──► code execution
+webhooks ─┘   └──────────┘  POST /v1/deliver └──┬───┘       └────┬────┘     (optional, no egress)
+                                                │                │
+                  Postgres + the /data volume ──┘                └──► assignments (optional, the
+                                                                      closed network, with the
+                                                                      git proxy)
+
+the builtins run in the gateway: files, documents, code-execution, internet
+the internet agent runs in core, and it is the one path to the open web
 ```
+
+The viewer is optional too. It is the gateway image with a second entry point:
+the chat, the wiki, the journal, the documents, the workspaces, the
+assignments, the usage, and the settings. It calls core, channels, and the
+assignments container, and it holds one fleet token and no upstream
+credential.
 
 ## The three goals
 
@@ -55,8 +69,11 @@ worker gets one question and none of the conversation, and it holds the web
 tools and nothing else. The `subagent` tool starts a session of the same kind
 for a larger errand: it gets a brief, a few MCP servers through `gateway`, and
 nothing of the conversation, and only its short report comes back
-([subagent.md](subagent.md)). On the Anthropic server, a search runs on Anthropic's
-side as `WebSearch`. On another server, a search goes through the gateway
+([subagent.md](subagent.md)). In a workspace thread, the brief may name the
+servers of that workspace, so a heavy read runs in that session and the thread
+keeps the conclusion and not the sources. On the Anthropic server, a search
+runs on Anthropic's side as `WebSearch`. On another server, a search goes
+through the gateway
 route `POST /v1/search` to the SearXNG instance of `internet.search`, and with
 no `internet.search` the worker has no search. Reading a page runs in `core`, only when
 `internet.fetch.enabled` is on, and only for a page the worker was given.
@@ -80,9 +97,25 @@ applies the speaker's tool policy, and proxies the call to
 the upstream MCP server. It holds every upstream credential, so a compromised
 session in `core` cannot read one.
 
-The `files` MCP runs inside `gateway`. It is the only path that writes the
-wiki and a person's journal, and it confines every path to its root. There is
-one wiki. Everyone reads it, a member writes it, a guest reads it only.
+Four builtin MCP servers run inside `gateway` and need no package. `files` is
+the only path that writes the wiki and a person's journal, and it confines
+every path to its root. There is one wiki. Everyone reads it, a member writes
+it, a guest reads it only. `documents` holds the plans, the reports, and the
+other documents of the members ([documents.md](documents.md)).
+`code-execution` runs the Python that the agent writes, in the code execution
+container: a stock Jupyter server with no network, no `/data`, and no secret
+of the instance ([code-execution.md](code-execution.md)). `internet` takes one
+question to the internet agent in `core`, for a caller that holds no web tool.
+[mcp-servers.md](mcp-servers.md#the-builtin-servers) has the entries that turn
+each one on.
+
+The gateway bounds what one read brings into a workspace thread. It cuts one
+tool result of a workspace turn to `workspaces.tool_result_max_chars`
+characters, and the note tells the agent to ask the tool again for a smaller
+part or to give the reading to a subagent; a turn of any other chat gets the
+whole result. One `read_file` of `files` gives `files.read_default_lines`
+lines, in a workspace and everywhere else, with a header that says how to ask
+for the rest ([workspaces.md](workspaces.md)).
 
 The viewer runs from the same image, as its own service. It is one React
 single-page app (`gateway/frontend`), built by the node stage of
@@ -177,6 +210,7 @@ own part of it:
 | `wiki/` | gateway, for a member |
 | `wiki/journal/YYYY/MM/DD/<slug>.md` | gateway, for a member |
 | `wiki/joshua-docs/` | core, at each start |
+| `documents/<owner>/<slug>.md` and the comments beside it | gateway, for a member |
 
 `data-layout.md` describes the tree. `memory.md` describes what `core` does with
 it.

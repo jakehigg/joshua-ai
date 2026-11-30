@@ -89,6 +89,16 @@ with the images and the packaged chart, are at
   for the rest. A thread that sends its reading to a subagent now runs about
   sixty turns before it starts over. Every other chat is unchanged. See
   [workspaces.md](workspaces.md) and [subagent.md](subagent.md).
+- **The README and the architecture diagram show the product as it is.** The
+  picture names the three containers, the trust boundaries, the database and
+  the volume, the optional parts (the viewer, assignments with its git proxy,
+  and code execution), and the network rules that hold them apart: code
+  execution has no egress, assignments is on the closed network, and the
+  internet agent is the one path to the web. The source of the picture is
+  `docs/images/architecture.dot`, beside the SVG, so the next change is an
+  edit and not a redraw. The README names each optional part with its page,
+  has a quickstart for compose and one for the chart, and links every page of
+  `docs/`. `docs/architecture.md` carries the same picture.
 
 ## 0.4.3 - 2026-11-27
 
