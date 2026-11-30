@@ -157,6 +157,18 @@ describe("the head of a document", () => {
     expect(document.title).toEqual("Party plan");
   });
 
+  it("carries the control that tells Joshua, beside the comment count", async () => {
+    stubDoc();
+
+    page();
+
+    await screen.findByText("1 comment for Joshua");
+    const head = document.querySelector("header.d-hero") as HTMLElement;
+    const button = head.querySelector(".d-tell-btn") as HTMLButtonElement;
+    expect(button.textContent).toEqual("Tell Joshua I am done");
+    expect(button.disabled).toBe(false); // the comment is unsent
+  });
+
   it("shows the comment on line 0 under the head, and links the assignment", async () => {
     stubDoc();
 

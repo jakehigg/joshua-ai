@@ -15,6 +15,10 @@ Two shapes arrive:
   model call, no delivery, because channels already delivered the text. Without
   ``verbatim`` core runs the text as one turn framed as an injection, then delivers
   the reply.
+- A **person event** carries a ``person`` and ``text``. The turn runs in that
+  person's normal chat and the reply is delivered there, so a caller that
+  knows the person and no channel — the viewer, which sends the comments of a
+  document — reaches them.
 
 The registry replaces the old hard-coded Python skill list: a self-hoster adds a
 skill by dropping a Markdown file, with no code change. The kernel ships zero
@@ -259,6 +263,8 @@ class EventService:
             return await self._workspace_event(event)
         if event.event_type:
             return await self._named(event)
+        if event.person and not event.channel:
+            return await self._person_event(event)
         return await self._channel_addressed(event)
 
     async def drain(self) -> None:
@@ -331,6 +337,36 @@ class EventService:
                 text=event.text,
                 framing=self._inject_framing(),
                 target=channel.id,
+                attachments=self._engine_attachments(event),
+            )
+        )
+        return JSONResponse({"accepted": True}, status_code=202)
+
+    # --- person events ------------------------------------------------------
+
+    async def _person_event(self, event: TurnEvent) -> JSONResponse:
+        """An event that names a person: the text runs as one turn in that
+        person's normal chat, and the reply is delivered there.
+
+        The normal chat is the thread the person last used on a direct channel
+        (``Repo.main_conversation``). With none, the thread of the viewer and
+        the terminal is the fallback, so the reply still reaches a screen the
+        person reads. A person with no thread at all is ignored."""
+        person_id = event.person or ""
+        conversation = await self._repo.main_conversation(person_id)
+        if conversation is None:
+            conversation = await self._repo.find_conversation(f"cli:{person_id}", person_id)
+        channel = await self._repo.get_channel(conversation.channel_id) if conversation else None
+        if conversation is None or channel is None:
+            logger.warning({"message": "person event: no normal chat"})
+            return JSONResponse({"ignored": True, "reason": "no_normal_chat"}, status_code=200)
+        self._spawn(
+            self._run_and_deliver(
+                channel=channel,
+                conversation=conversation,
+                text=event.text,
+                framing=self._inject_framing(),
+                target=conversation.last_channel_id or conversation.channel_id,
                 attachments=self._engine_attachments(event),
             )
         )

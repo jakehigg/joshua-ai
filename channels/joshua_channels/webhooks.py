@@ -12,7 +12,9 @@ event to core so core records the ``inject`` transcript row. The order is delive
 first, then record.
 
 The body is the current shape (``destination``, ``text``, ``verbatim``, ``image_urls``,
-``event_type``, ``payload``, ``source``). A compatibility shim accepts the old
+``event_type``, ``payload``, ``source``, ``workspace``, ``person``). An event
+that names a ``person`` and no destination runs in the normal chat of that
+person: the viewer sends the comments of a document that way. A compatibility shim accepts the old
 ``/inject`` field names (``channel``, ``content``) for one release and logs their
 use as deprecated. ``framing`` and ``handle`` are never read from the body; they
 are set by channels.
@@ -30,6 +32,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from joshua_shared.contracts import Attachment, Chat, EventOptions, Handle, TurnEvent
 from joshua_shared.fleet_auth import authenticate, load_fleet_tokens
+from joshua_shared.ids import PERSON_ID_RE
 from joshua_shared.log import get_logger
 
 from joshua_channels import destinations
@@ -237,6 +240,17 @@ def _workspace_of(body: dict) -> str | None:
         ) from None
 
 
+def _person_of(body: dict) -> str | None:
+    """The ``person`` of an event as a person id, or None when it is absent.
+    Raises ``EventValidationError`` for a value that is not a person id."""
+    raw = body.get("person")
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str) or not PERSON_ID_RE.match(raw):
+        raise EventValidationError("invalid_person", "person must be a person id")
+    return raw
+
+
 def _chat_for(resolved: Resolved | None) -> Chat:
     """Build the ``Chat`` for the turn. Core ignores it for events, but the shape
     requires one; a destination-less event carries an empty group chat."""
@@ -325,12 +339,21 @@ async def _handle_event(ctx: ChannelsContext, identity: str, body: dict) -> JSON
         raise EventValidationError("invalid_payload", "payload must be an object")
     source = body.get("source")
     workspace = _workspace_of(body)
+    person = _person_of(body)
 
     # A valid event is a named event (event_type), a channel-addressed message
-    # (destination + text), or a message for a workspace (workspace + text).
-    if not event_type and not (destination and text) and not (workspace and text):
+    # (destination + text), a message for a workspace (workspace + text), or a
+    # message for the normal chat of one person (person + text).
+    if (
+        not event_type
+        and not (destination and text)
+        and not (workspace and text)
+        and not (person and text)
+    ):
         raise EventValidationError(
-            "invalid_event", "provide event_type, or destination and text, or workspace and text"
+            "invalid_event",
+            "provide event_type, or destination and text, or workspace and text, "
+            "or person and text",
         )
 
     urls = validate_image_urls(body["image_urls"]) if body.get("image_urls") is not None else []
@@ -367,6 +390,7 @@ async def _handle_event(ctx: ChannelsContext, identity: str, body: dict) -> JSON
         payload=payload,
         options=EventOptions(verbatim=verbatim),
         workspace=workspace,
+        person=None if workspace else person,
     )
     logger.info(
         {
@@ -374,6 +398,7 @@ async def _handle_event(ctx: ChannelsContext, identity: str, body: dict) -> JSON
             "caller": identity,
             "destination": destination or None,
             "workspace": workspace,
+            "person": person,
             "event_type": event_type,
             "verbatim": verbatim,
             "source": source,

@@ -11,20 +11,25 @@ commit.
 The comments of a document are in the comments file beside it,
 ``<slug>.comments.jsonl``: one JSON object a line, with ``id``,
 ``line_no``, ``line_text``, ``body``, ``author``, ``created_at``,
-``edited_at``, ``resolved_at``, and ``resolution``. ``line_no`` is a line of
+``edited_at``, ``resolved_at``, ``resolution``, ``sent_at``, and ``read_at``.
+``line_no`` is a line of
 the body, from 1 at the first line after the closing ``---`` of the
 frontmatter, so a change of the frontmatter never moves a comment.
 ``line_no`` 0 is the document as a whole, and its ``line_text`` is the
 ``title:`` line. ``edited_at`` is the time its author last wrote its body
-again, and it is not there until then. ``stale`` is not stored: it is true
-when that line is no longer ``line_text``.
+again, and it is not there until then. ``sent_at`` is the time the event that
+holds the comment went to Joshua, and ``read_at`` the time Joshua read it
+with ``document_comments``; a comment that no event holds has neither.
+``stale`` is not stored: it is true when that line is no longer
+``line_text``.
 
 A member reads their own folder and ``shared/``, and no other member's
 folder. :func:`find` refuses an owner or a slug that is not of the allowed
 form, an owner that is not allowed, and a path that leaves the folder of the
-owner. The viewer writes one thing here: a comment in the comments file,
-which its author adds, edits, and deletes, and each write is one commit with
-the author Joshua. Nothing here creates the root.
+owner. The viewer writes the comments file alone: a comment, which its
+author adds, edits, and deletes, and the ``sent_at`` and ``read_at`` of a
+comment on its way to Joshua. Each write is one commit with the author
+Joshua. Nothing here creates the root.
 """
 
 from __future__ import annotations
@@ -364,6 +369,8 @@ class DocComment:
     edited_at: str | None = None
     resolved_at: str | None = None
     resolution: str | None = None
+    sent_at: str | None = None
+    read_at: str | None = None
     stale: bool = False
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
 
@@ -398,6 +405,8 @@ def _parse_comment(line: str, doc: Document) -> DocComment | None:
         edited_at=_iso(data.get("edited_at")),
         resolved_at=_iso(data.get("resolved_at")) or (_text(data.get("resolved_at")) or None),
         resolution=_text(data.get("resolution")) or None,
+        sent_at=_iso(data.get("sent_at")),
+        read_at=_iso(data.get("read_at")),
         stale=current != line_text,
         raw=data,
     )
@@ -421,6 +430,19 @@ def read_comments(doc: Document) -> list[DocComment]:
 
 def open_count(doc: Document) -> int:
     return sum(1 for c in read_comments(doc) if c.resolved_at is None)
+
+
+def is_unsent(comment: DocComment) -> bool:
+    """True when ``comment`` is open and no event to Joshua holds it yet."""
+    return comment.resolved_at is None and comment.sent_at is None
+
+
+def unsent_comments(doc: Document, author: str | None = None) -> list[DocComment]:
+    """The open comments of ``doc`` that no event holds, in the order of the
+    file. With ``author``, only the comments of that person."""
+    return [
+        c for c in read_comments(doc) if is_unsent(c) and (author is None or c.author == author)
+    ]
 
 
 def _next_id(comments: list[DocComment]) -> int:
@@ -542,6 +564,42 @@ def delete_comment(base: Path, doc: Document, *, author: str, comment_id: str) -
     _rewrite(path, kept)
     commit(base, [path], f"viewer: comment {doc.tool_path}")
     return True
+
+
+def stamp_comments(doc: Document, ids: Iterable[Any], name: str, when: str) -> int:
+    """Write the field ``name`` as ``when`` on each comment of ``ids`` that
+    does not carry it yet, and commit nothing. Returns how many lines changed.
+
+    The fields are ``sent_at`` and ``read_at``: the caller commits, because
+    the viewer and the documents MCP name a commit differently."""
+    path = comments_path(doc)
+    wanted = {str(one) for one in ids}
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return 0
+    out: list[str] = []
+    changed = 0
+    for line in raw.split("\n"):
+        comment = _parse_comment(line, doc) if line.strip() else None
+        if comment is not None and str(comment.id) in wanted and not comment.raw.get(name):
+            line = json.dumps({**comment.raw, name: when}, ensure_ascii=False)
+            changed += 1
+        out.append(line)
+    if changed:
+        _rewrite(path, out)
+    return changed
+
+
+def mark_comments_sent(base: Path, doc: Document, ids: Iterable[Any], now: datetime) -> int:
+    """Set ``sent_at`` on each comment of ``ids`` that has none, and commit.
+
+    A comment with ``sent_at`` is in no other event, so no comment reaches
+    Joshua two times. Returns how many comments took the stamp."""
+    changed = stamp_comments(doc, ids, "sent_at", now.astimezone(UTC).isoformat())
+    if changed:
+        commit(base, [comments_path(doc)], f"viewer: comments sent {doc.tool_path}")
+    return changed
 
 
 # -- git --------------------------------------------------------------------

@@ -52,6 +52,9 @@ checked before the body is read. A ``person`` that is not a member of
   the servers they may use, kept to the servers of this caller, so the dialog
   of a shared workspace pre-picks the servers all of its people can use and
   names no server the instance hides from the caller.
+- ``GET /v1/workspaces/of-item?ref=`` gives the workspace of the person that
+  holds the item ``ref``, or ``workspace`` null. The viewer asks it where the
+  comments of a document go.
 - ``GET /v1/workspaces/{slug}/block`` gives the workspace block as text.
 - ``POST /v1/workspaces/{slug}/read`` marks the thread read up to a turn id
   (``turn_id``, the id of a transcript row) for that person. The mark is
@@ -580,6 +583,26 @@ def build_workspaces_router() -> APIRouter:
                 "people": people,
             }
         )
+
+    @router.get(WORKSPACES_PATH + "/of-item")
+    async def workspace_of_item(request: Request):  # type: ignore[no-untyped-def]
+        """The workspace of this person that holds the item ``ref``, or none.
+
+        The viewer asks it where the comments of a document go: the workspace
+        that holds the document as an item, and the normal chat of the person
+        when no workspace of theirs holds it. ``workspace`` is then null. A
+        closed workspace holds nothing any more, and two workspaces that hold
+        one document give the one with the newest activity in its thread.
+        """
+        denied, person_id, _ = await _scope(request)
+        if denied is not None:
+            return denied
+        assert person_id is not None
+        ref = (request.query_params.get("ref") or "").strip()
+        if not ref:
+            return JSONResponse({"error": "a ref is required"}, status_code=400)
+        found = await request.app.state.ctx.repo.workspace_of_item(person_id, ref)
+        return JSONResponse({"workspace": None if found is None else workspace_json(found)})
 
     @router.post(WORKSPACES_PATH + "/by-id/{workspace_id}/items")
     async def add_tool_item(workspace_id: str, request: Request):  # type: ignore[no-untyped-def]

@@ -46,6 +46,8 @@ One message or event, from `channels` to `core`.
 | `options` | object | `null` | `verbatim: true` records the text with no model call |
 | `framing` | string | `null` | replaces the default event framing |
 | `held_take` | string | `null` | the ticket of a hold take. Core redeems it once and adds the files of the taken messages to `attachments`. |
+| `workspace` | string | `null` | the id of a workspace (events only). The turn runs in the thread of that workspace. |
+| `person` | string | `null` | a person id (events only). With no `workspace` and an empty `channel`, the turn runs in that person's normal chat: the thread they last used, else the thread of the viewer and the terminal. A person with no thread at all is `200 {"ignored": true, "reason": "no_normal_chat"}`. |
 
 `Attachment.path` is relative to `/data`: `people/<id>/attachments/YYYY/MM/<file>`
 or `shared/…`.
@@ -82,7 +84,7 @@ Port 8000 in the container. Compose publishes it on the host as `8080`.
 | `POST /v1/deliver` | `core` | DeliverRequest | `200 {"delivered": true, "parts": n}`, `400 bad_request` or `invalid_attachment`, `404 unknown_channel`, `502 send_failed` |
 | `GET /v1/channels/resolve?ref=` | `core` | | `200` ResolveResponse, `404 unknown_channel` |
 | `GET /v1/channels/refusals?limit=` | `core` | | `200 {"refusals": [{"channel_type", "address", "chat_id", "reason", "at"}]}`. The handle and the channel, never a message body. |
-| `POST /v1/events` | `channels.webhooks.allowed_callers` | see `channels.md` | `202 {"accepted": true}`, `200 {"ignored": true}`, `400` (also `invalid_workspace`), `404 unknown_channel`, `404 unknown_workspace` (core's reason, for a `workspace` core does not have), `502`, `503 core_unavailable`. The optional `workspace` (a UUID) with `text` sends the event to the thread of that workspace and to no adapter; with `verbatim` core records the text there. |
+| `POST /v1/events` | `channels.webhooks.allowed_callers` | see `channels.md` | `202 {"accepted": true}`, `200 {"ignored": true}`, `400` (also `invalid_workspace`, `invalid_person`), `404 unknown_channel`, `404 unknown_workspace` (core's reason, for a `workspace` core does not have), `502`, `503 core_unavailable`. The optional `workspace` (a UUID) with `text` sends the event to the thread of that workspace and to no adapter; with `verbatim` core records the text there. The optional `person` (a person id) with `text` sends the event to the normal chat of that person; a `workspace` beside it wins, and `verbatim` still needs a destination. |
 | `POST /webhook/imessage/{secret}` | none, the path secret | BlueBubbles payload | always `200`. A wrong secret gets `404`. |
 | `POST /v1/cli/turns/stream` | `channels.webhooks.allowed_callers` | `{"person": id, "text": str}`, or `multipart/form-data` (below) | SSE, or `400`, `403 {"reason": <guard reason>}`, `503 core_unavailable`, `503 pipeline_unavailable` |
 | `GET /v1/cli/outbox?person=&ack=true` | `channels.webhooks.allowed_callers` | | `{"messages": [{"ts", "text", "attachments"}]}`, `403 unknown_person` |
@@ -152,6 +154,7 @@ Port 8000 in the container. Compose publishes it on the host as
 | `/v1/workspaces` | `workspaces.allowed_callers` (default `viewer`, `gateway`, `assignments`) | `person` query parameter | See [workspaces.md](workspaces.md#routes). A workspace carries `notes`, the body of its notes document, and `notes_url`, the viewer page of that document; a `notes` on the `PATCH` writes the document, and a longer text than `workspaces.notes_max_chars` is 422. An item carries `role`, which is `notes` for that document and null for every other item. |
 | `POST /v1/workspaces/{slug}/read` | `workspaces.allowed_callers` | `person` query parameter, `{"turn_id"}` | `{"conversation", "last_read_turn_id", "last_read_at", "unread"}`. It marks the thread of that workspace read, for that person alone, up to the id of a transcript row. The mark never moves back. `404` for a workspace the person does not reach, `422` for a missing or negative `turn_id`. `GET /v1/workspaces` carries the `unread` count of each workspace for that person: the rows after their mark that somebody else wrote, Joshua or another person of the thread. A row of their own never counts. |
 | `GET`, `POST /v1/workspaces/{slug}/notify` | `workspaces.allowed_callers` | `person` query parameter, `{"mode"}` on the `POST` | `{"mode", "default"}`, the notify mode of that person in that workspace and the default of the workspace. `mode` is `off`, `decide`, or `all`. `404` for a workspace the person does not reach, `422` for another mode, a missing one, or an unknown field. |
+| `GET /v1/workspaces/of-item?ref=` | `workspaces.allowed_callers` | `person` and `ref` query parameters | `{"workspace": <workspace> or null}`: the live workspace that `person` reaches and that holds the item `ref`, such as `documents/alex/party.md`. With two of them, the thread with the newest activity. `400` with no `ref`. The viewer reads it to send the comments of a document to the right thread. |
 | `POST /v1/usage` | `usage.writers` (default `assignments`, `developer`) | `{"rows": [...]}` (below) | `{"accepted": n}`. `400` for a bad body or a row that is not of kind `assignment` or `developer`, `413` over 1 MiB, `503` when the database fails. |
 | `POST /v1/history/search` | `assignments` | `{"person", "workspace"?, "query", "limit"?}` | `{"messages": [{"at", "direction", "speaker", "text", "cut"}]}`, newest first. The chat history of a worker (below). `400` for a bad body. |
 | `POST /v1/history/read` | `assignments` | `{"person", "workspace"?, "start", "end"?, "cursor"?}` | `{"messages": [...], "cursor"}`, oldest first; `cursor` is the next page or `null`. `400` for a bad body, an `end` at or before the `start`, or a cursor that is not valid. |
@@ -949,6 +952,22 @@ notify mode with core's, and the chat routes with those of channels. The
 routes of the pages that read the data volume — the wiki, the journal, the
 search, the documents, the files, and the editor — serve the React app alone;
 `gateway/joshua_gateway/viewer_api/` holds them.
+
+One of them reaches another container. `POST /api/v1/documents/{owner}/{slug}/comments/send`
+is the control `Tell Joshua I am done`: the body is `{"csrf"}`, of the scope
+of the comment form, and the answer is
+`{"ok": true, "sent": n, "comments": [...]}`, where `sent` is how many
+comments the event held. The route sends the comments of the signed-in
+person on that document that carry no `sent_at`, as one event to channels
+`POST /v1/events`, and stamps `sent_at` on each one. `404` for a document
+the person does not read, `403` for a wrong token or a cross-site origin,
+and `503 {"error": "Joshua is unreachable: the comments stay unsent."}` when
+the event did not go, which leaves every comment unsent. A comment that no
+control sends goes two minutes after it was written, from the same sender.
+Each comment of `GET /api/v1/documents/{owner}/{slug}` carries `sent_at`,
+the time an event held it, and `read_at`, the time `document_comments` gave
+it to Joshua; both are `null` until then, and the page reads the state of
+the turn from the two.
 
 ### The session routes
 

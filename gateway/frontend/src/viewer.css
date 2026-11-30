@@ -776,6 +776,9 @@ ul.a-checklist > li.a-card-unit { padding-left: 24px; }
 .a-head > details.a-add > summary { position: static; opacity: 0.4; }
 .a-head:hover > details.a-add > summary { opacity: 1; }
 .a-head > details.a-add[open] { flex-basis: 100%; }
+/* "Tell Joshua I am done", beside the comments badge of the head */
+.d-tell { display: inline-flex; align-items: center; gap: 6px; }
+.d-tell-btn:disabled { opacity: 0.7; }
 .d-unit { position: relative; }
 .d-unit > details.a-add > summary { left: 6px; top: 8px; }
 .d-unit:hover > details.a-add > summary { opacity: 1; }

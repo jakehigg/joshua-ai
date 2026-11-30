@@ -1275,9 +1275,37 @@ comment again, which keeps its id, its line and its `line_text`, sets
 comment, open or resolved, from the file, with one more commit; a resolved
 comment holds the resolution of Joshua, so the resolution goes with it, and
 the versions of the document still hold what happened. You can neither edit
-nor delete a comment of another person. Tell Joshua that you left comments:
-Joshua reads them, changes the document, and resolves each one. The form has
+nor delete a comment of another person. The form has
 the same CSRF token and `Origin` check as each other form of the viewer.
+
+`Tell Joshua I am done`, at the head of the page, posts
+`POST /api/v1/documents/<owner>/<slug>/comments/send` and sends your
+comments of that document that no event holds yet, as one event, at once.
+The control is on while such a comment is there, and it then reads the state
+of the turn: `It is Joshua's turn`, `Joshua is reading` (`read_at`, which
+`document_comments` writes), and `Joshua is done` (every comment of the
+event resolved). It takes the same CSRF token and `Origin` check as the
+comment form.
+
+A comment that nobody sends goes by itself: a new comment opens a wait of
+two minutes, and the event of that wait holds the comments of that document
+and that person. A comment deleted inside the wait is not in the file any
+more and sends nothing, and a click inside the wait cancels the timer, so
+one comment is in one event only. Each comment of an event gets `sent_at`,
+one event carries 20 comments and names how many more there are, and the
+gateway commits one `viewer: comments sent documents/<owner>/<slug>.md`. A
+restart of the gateway drops a wait that is open, and the control still
+sends those comments.
+
+The event goes to channels `POST /v1/events`. Core answers
+`GET /v1/workspaces/of-item?ref=documents/<owner>/<slug>.md` with the
+workspace that holds the document as an item, and the event names that
+workspace, so the turn runs in its thread. With no such workspace the event
+names the person, and core runs the turn in that person's normal chat. So
+the viewer needs `CORE_URL` and `CHANNELS_URL`, its token must be in
+`channels.webhooks.allowed_callers` and in `workspaces.allowed_callers`
+(both hold `viewer` by default), and with core unreachable the comments stay
+unsent and the page says so.
 
 When `/data/documents` is not a git repository yet, the viewer stores the
 comment and makes no commit.

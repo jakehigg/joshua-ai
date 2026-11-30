@@ -12,6 +12,9 @@
   body of their own open comment again, on the same line.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/delete`` removes
   their own comment, open or resolved.
+- ``POST /api/v1/documents/{owner}/{slug}/comments/send`` is the control
+  "Tell Joshua I am done": it sends the comments of the person that no event
+  holds, as one event, at once (``viewer_doc_events``).
 
 A member reads their own folder and ``shared/``, and no other member's
 folder; a guest gets no documents at all. ``viewer._document`` calls
@@ -50,6 +53,7 @@ from starlette.responses import JSONResponse
 
 from joshua_gateway import viewer_blocks as vb
 from joshua_gateway import viewer_comments as comments_mod
+from joshua_gateway import viewer_doc_events as doc_events
 from joshua_gateway import viewer_docstore as docstore
 from joshua_gateway import viewer_documents as documents_mod
 from joshua_gateway.viewer_api import assignments as assignments_api
@@ -96,7 +100,10 @@ def _frontmatter(doc: docstore.Document) -> dict[str, Any]:
 
 
 def _comment(comment: docstore.DocComment, doc: docstore.Document) -> dict[str, Any]:
-    """One comment: where it is, whether its line changed, and who wrote it."""
+    """One comment: where it is, whether its line changed, who wrote it, and
+    how far it is on its way to Joshua. ``sent_at`` is the event that holds
+    it, ``read_at`` the moment Joshua read it, so the page shows whose turn
+    it is."""
     return {
         "id": str(comment.id),
         "line_no": comment.line_no,
@@ -109,6 +116,8 @@ def _comment(comment: docstore.DocComment, doc: docstore.Document) -> dict[str, 
         "edited_at": comment.edited_at,
         "resolved_at": comment.resolved_at,
         "resolution": comment.resolution,
+        "sent_at": comment.sent_at,
+        "read_at": comment.read_at,
     }
 
 
@@ -302,6 +311,10 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
     the CSRF token of the scope of the page, and the ``Origin`` header. A
     line that is not in the document, an empty comment, and one over
     ``MAX_COMMENT`` characters are each 400 with the message the page shows.
+
+    The comment then starts the wait of ``viewer_doc_events``: with no click
+    on "Tell Joshua I am done", the event of this comment and of every other
+    one of that wait goes two minutes later.
     """
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
@@ -331,6 +344,7 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
         body=body,
         now=viewer._now(UTC),
     )
+    doc_events.schedule(doc.owner, doc.slug, person.id)
     logger.info({"message": "viewer comment", "kind": "document", "write": "add"})
     return _answer({"ok": True, "anchor": f"L{line_no}", "comments": _comments(doc)})
 
@@ -392,3 +406,34 @@ async def delete_comment(request: Request, person: Person) -> JSONResponse:
         return _not_found()
     logger.info({"message": "viewer comment", "kind": "document", "write": "delete"})
     return _answer({"ok": True, "comments": _comments(doc)})
+
+
+async def send_comments(request: Request, person: Person) -> JSONResponse:
+    """The control "Tell Joshua I am done": send the comments of the person
+    that no event holds, as one event, at once.
+
+    The checks are those of every write. The open wait of the document is
+    cancelled, so the comments of that wait go in this one event and no
+    comment goes twice. ``sent`` is how many comments went; nothing unsent is
+    ``sent`` 0 and no event. A channels that does not take the event is 503
+    with the line the page shows, and the comments stay unsent.
+    """
+    from joshua_gateway import viewer  # ``viewer`` imports this package
+
+    doc = viewer._document(request, person)
+    if doc is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    if not _csrf_valid(person.id, comments_scope(doc.url), _field(fields, "csrf")):
+        return _refused(403)
+    if not _origin_ok(request):
+        return _refused(403)
+    sent = await doc_events.send_now(doc.owner, doc.slug, person.id)
+    if sent.error:
+        return _answer({"error": sent.error}, 503)
+    logger.info(
+        {"message": "viewer comment", "kind": "document", "write": "send", "sent": sent.count}
+    )
+    return _answer({"ok": True, "sent": sent.count, "comments": _comments(doc)})

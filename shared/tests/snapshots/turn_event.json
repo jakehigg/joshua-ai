@@ -231,6 +231,18 @@
       "default": null,
       "title": "Payload"
     },
+    "person": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Person"
+    },
     "reply_to": {
       "anyOf": [
         {

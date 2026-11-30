@@ -6,6 +6,24 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A comment on a document reaches Joshua by itself.** The page of a
+  document has one control, `Tell Joshua I am done`, beside the count of the
+  comments. It is on while a comment of yours is unsent, and the click sends
+  every unsent comment of that document as one event, with no message in
+  chat. It then reads the state of the turn — `It is Joshua's turn`,
+  `Joshua is reading`, `Joshua is done` — and the page reads itself again
+  while the turn is Joshua's, so the resolutions arrive with no reload.
+  Joshua applies each change, answers each question as an answer and not as
+  an edit, resolves each comment with one line on what it did, and says
+  where to look.
+
+  A comment also goes without the control: two minutes after you write one,
+  the comments of that document go as one event, so five comments in a row
+  are one turn. A comment you delete inside those two minutes sends nothing,
+  a click inside them sends once, and a comment is never sent twice. One
+  event carries 20 comments and names how many more there are. The event
+  goes to the workspace that holds the document as an item, else to your
+  normal chat. See [documents.md](documents.md#tell-joshua-i-am-done).
 - **A comment takes an edit, and a resolved comment takes a delete.** `Edit`
   on your own open comment opens it with the text you wrote: write it again
   and the comment keeps its place, its line and its id, and says `edited`, so

@@ -661,6 +661,107 @@ async def test_a_workspace_event_with_a_destination_or_an_event_type_still_goes_
     assert received == []
 
 
+# --- person events ---------------------------------------------------------
+
+
+def person_repo(main: Conversation | None = None, cli: Conversation | None = None):
+    """A repo whose normal chat is ``main``, with ``cli`` as the fallback."""
+    repo = EventsFakeRepo()
+    for conv in (main, cli):
+        if conv is not None:
+            repo.conversations[(conv.channel_id, conv.person_id)] = conv
+            repo.channels[conv.channel_id] = Channel(
+                id=conv.channel_id,
+                channel_type=conv.channel_id.split(":")[0],
+                session_mode="per_person",
+            )
+
+    async def main_conversation(person_id: str) -> Conversation | None:
+        return main if person_id == "alex" else None
+
+    async def find_conversation(channel_id: str, person_id: str | None) -> Conversation | None:
+        return repo.conversations.get((channel_id, person_id))
+
+    repo.main_conversation = main_conversation  # type: ignore[attr-defined]
+    repo.find_conversation = find_conversation  # type: ignore[attr-defined]
+    return repo
+
+
+def person_event(**overrides: Any) -> TurnEvent:
+    data: dict[str, Any] = {
+        "channel": "",
+        "chat": Chat(kind="dm", id="event"),
+        "kind": "event",
+        "text": "Two comments wait on a document.",
+        "person": "alex",
+    }
+    data.update(overrides)
+    return TurnEvent(**data)
+
+
+async def test_a_person_event_runs_in_the_normal_chat_and_delivers_there(tmp_path):
+    main = Conversation(id="c-main", channel_id="telegram:55", person_id="alex")
+    service, _repo, manager, received = build_service(tmp_path, repo=person_repo(main))
+
+    resp = await service.handle(person_event())
+    await service.drain()
+
+    assert resp.status_code == 202
+    assert len(manager.calls) == 1
+    call = manager.calls[0]
+    assert call.conversation is main
+    assert call.channel.id == "telegram:55"
+    assert call.direction == "inject"
+    assert call.text == "Two comments wait on a document."
+    assert received == [{"channel": "telegram:55", "text": "(reply)", "attachments": []}]
+
+
+async def test_a_person_event_delivers_to_the_channel_of_the_last_turn(tmp_path):
+    main = Conversation(
+        id="c-main", channel_id="telegram:55", person_id="alex", last_channel_id="imessage:+1"
+    )
+    service, _repo, _manager, received = build_service(tmp_path, repo=person_repo(main))
+
+    await service.handle(person_event())
+    await service.drain()
+
+    assert received == [{"channel": "imessage:+1", "text": "(reply)", "attachments": []}]
+
+
+async def test_a_person_event_falls_back_to_the_thread_of_the_viewer(tmp_path):
+    cli = Conversation(id="c-cli", channel_id="cli:alex", person_id="alex")
+    service, _repo, manager, received = build_service(tmp_path, repo=person_repo(cli=cli))
+
+    resp = await service.handle(person_event())
+    await service.drain()
+
+    assert resp.status_code == 202
+    assert manager.calls[0].conversation is cli
+    assert received == [{"channel": "cli:alex", "text": "(reply)", "attachments": []}]
+
+
+async def test_a_person_event_for_a_person_with_no_thread_is_ignored(tmp_path):
+    service, _repo, manager, received = build_service(tmp_path, repo=person_repo())
+
+    resp = await service.handle(person_event())
+    await service.drain()
+
+    assert resp.status_code == 200
+    assert b"no_normal_chat" in resp.body
+    assert manager.calls == [] and received == []
+
+
+async def test_a_workspace_event_that_also_names_a_person_goes_to_the_workspace(tmp_path):
+    service, _repo, manager, received = build_service(tmp_path, repo=workspace_repo())
+
+    resp = await service.handle(workspace_event(person="alex"))
+    await service.drain()
+
+    assert resp.status_code == 202
+    assert manager.calls[0].channel.id == f"workspace:{WS_ID}"
+    assert received == []
+
+
 # --- a subagent that ran in the background ---------------------------------
 
 

@@ -32,6 +32,10 @@ export interface DocComment {
   edited_at: string | null;
   resolved_at: string | null;
   resolution: string | null;
+  /** When the event that holds the comment went to Joshua, or null. */
+  sent_at?: string | null;
+  /** When Joshua read the comment, or null. */
+  read_at?: string | null;
 }
 
 /** A past interval as a person reads it, the rule of `viewer_comments.ago`. */

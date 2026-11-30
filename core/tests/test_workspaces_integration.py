@@ -383,6 +383,30 @@ async def test_item_calls_ignore_a_bad_id_and_another_workspace(seeded) -> None:
     assert await seeded.delete_workspace_item(ws.id, item.id) is True
 
 
+async def test_the_workspace_of_an_item_is_the_busiest_one_the_person_reaches(seeded) -> None:
+    quiet = await seeded.create_workspace("alex", "Quiet")
+    busy = await seeded.create_workspace("alex", "Busy")
+    shared = await seeded.create_workspace("alex", "Shared", members=["mia"])
+    ref = "documents/alex/quote.md"
+    for ws in (quiet, busy, shared):
+        await seeded.add_workspace_item(ws.id, "document", ref, "Quote")
+    # The thread with the newest activity wins when two workspaces hold it.
+    await seeded.add_transcript(
+        (await seeded.find_conversation(f"workspace:{busy.id}", "alex")).id, "in", "hello"
+    )
+    assert (await seeded.workspace_of_item("alex", ref)).id == busy.id
+    # Mia reaches the shared one only.
+    assert (await seeded.workspace_of_item("mia", ref)).id == shared.id
+    assert await seeded.workspace_of_item("gus", ref) is None
+    # No item, no person, no ref, and an archived workspace all give nothing.
+    assert await seeded.workspace_of_item("alex", "documents/alex/other.md") is None
+    assert await seeded.workspace_of_item("", ref) is None
+    assert await seeded.workspace_of_item("alex", "") is None
+    for ws in (quiet, busy, shared):
+        await seeded.update_workspace(ws.id, status="archived")
+    assert await seeded.workspace_of_item("alex", ref) is None
+
+
 async def test_update_rejects_an_unknown_field(seeded) -> None:
     ws = await seeded.create_workspace("alex", "Trip")
     with pytest.raises(ValueError):
@@ -996,6 +1020,33 @@ async def test_item_routes(client) -> None:
     assert (
         await client.delete(f"{base}/{item['id']}", params=params, headers=_h())
     ).status_code == 404
+
+
+async def test_the_of_item_route_names_the_workspace_of_one_item(client) -> None:
+    made = await _create(client)
+    params = {"person": "alex"}
+    await client.post(
+        "/v1/workspaces/solar-install/items",
+        params=params,
+        headers=_h(),
+        json={"kind": "document", "ref": "documents/alex/quote.md", "title": "Quote"},
+    )
+    found = await client.get(
+        "/v1/workspaces/of-item",
+        params={**params, "ref": "documents/alex/quote.md"},
+        headers=_h(),
+    )
+    assert found.status_code == 200 and found.json()["workspace"]["id"] == made["id"]
+    # An item of no workspace, and an item of another person's workspace, give
+    # no workspace, so the event goes to the normal chat.
+    for person, ref in (("alex", "documents/alex/other.md"), ("mia", "documents/alex/quote.md")):
+        empty = await client.get(
+            "/v1/workspaces/of-item", params={"person": person, "ref": ref}, headers=_h()
+        )
+        assert empty.status_code == 200 and empty.json()["workspace"] is None
+    no_ref = await client.get("/v1/workspaces/of-item", params=params, headers=_h())
+    assert no_ref.status_code == 400
+    assert (await client.get("/v1/workspaces/of-item", headers=_h())).status_code == 400
 
 
 async def test_a_create_writes_the_notes_document_and_pins_it_first(client, seeded) -> None:

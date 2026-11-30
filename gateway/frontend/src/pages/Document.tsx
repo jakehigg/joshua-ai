@@ -3,7 +3,9 @@
  * shared one.
  *
  * The head gives the title, the marks of the document, the properties of its
- * frontmatter, and the "+" of line 0, the document as a whole. A Markdown
+ * frontmatter, the control "Tell Joshua I am done" (`comments/TellJoshua`),
+ * which sends the comments that no event holds, and the "+" of line 0, the
+ * document as a whole. A Markdown
  * document shows as blocks, each one a unit of the comment gutter. The
  * `Source` fold gives the frontmatter with no "+" and each line of the body
  * with its own "+", and the `Versions` fold lists the commits of the file;
@@ -55,6 +57,7 @@ import {
   useGutter,
   type Span,
 } from "../comments/Gutter";
+import TellJoshua from "../comments/TellJoshua";
 import Hero from "../showcase/Hero";
 import Showcase, { decisions, outputs, showcaseSpans } from "../showcase/Showcase";
 import type { TileData } from "../showcase/Tiles";
@@ -378,6 +381,13 @@ export default function Document() {
           <KindChip kind={doc.kind} />
           <Links front={doc.frontmatter} />
           <CommentsBadge open={gutter.open} />
+          <TellJoshua
+            url={path}
+            csrf={doc.csrf}
+            person={person}
+            comments={comments}
+            onComments={setComments}
+          />
           {doc.updated !== null && (
             <span className="j-meta">
               updated <When at={doc.updated} />

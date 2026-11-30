@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 from conftest import signed_in
 from joshua_gateway import viewer
+from joshua_gateway import viewer_doc_events as doc_events
 from joshua_gateway import viewer_docstore as ds
 from joshua_gateway.viewer_api import documents as api
 from joshua_shared import config, wikigit
@@ -448,6 +449,10 @@ def test_the_comments_of_a_document_say_where_they_are(docs) -> None:
     assert done["resolved_at"] == "2026-11-09T13:00:00+00:00"
     assert done["resolution"] == "done"
     assert [c["edited_at"] for c in comments] == [None, None, None]
+    # A comment that no event holds has no ``sent_at`` and no ``read_at``, so
+    # the control of the page reads it as unsent.
+    assert [c["sent_at"] for c in comments] == [None, None, None]
+    assert [c["read_at"] for c in comments] == [None, None, None]
 
 
 # -- the owner rule ---------------------------------------------------------
@@ -716,3 +721,95 @@ def test_a_comment_with_no_repository_is_stored_with_no_commit(data) -> None:
     stored = json.loads((data / "documents/alex/note.comments.jsonl").read_text())
     assert stored["line_text"] == "Hello"
     assert not (data / "documents/.git").exists()
+
+
+# -- "Tell Joshua I am done" ------------------------------------------------
+
+
+class Sender:
+    """A stand-in for the one sender: it records each send and answers.
+
+    The sender has its own tests (``test_viewer_doc_events``), so these cover
+    the route: the checks of a write, and what the answer carries.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+        self.sent = doc_events.Sent(2)
+
+
+@pytest.fixture
+def sender(monkeypatch) -> Sender:
+    fake = Sender()
+
+    async def send_now(owner: str, slug: str, person: str) -> doc_events.Sent:
+        fake.calls.append((owner, slug, person))
+        return fake.sent
+
+    monkeypatch.setattr(doc_events, "send_now", send_now)
+    return fake
+
+
+def _comment_line(cid: int, body: str, **fields) -> dict[str, Any]:
+    return {
+        "id": cid,
+        "line_no": 1,
+        "line_text": "# Party plan",
+        "body": body,
+        "author": "alex",
+        "created_at": NOW.isoformat(),
+        "resolved_at": None,
+        **fields,
+    }
+
+
+def _send(owner: str, slug: str, *, auth=ALEX, c: TestClient | None = None, **kwargs) -> Any:
+    return (c or client()).post(
+        f"/api/v1/documents/{owner}/{slug}/comments/send",
+        json={"csrf": _token(owner, slug, auth.person)},
+        auth=auth,
+        **kwargs,
+    )
+
+
+def test_the_control_sends_the_unsent_comments_and_gives_the_comments(docs, sender) -> None:
+    lines = [
+        _comment_line(1, "Say twenty-five", sent_at=NOW.isoformat()),
+        _comment_line(2, "How much is the music?"),
+    ]
+    _write(docs / "alex/party.comments.jsonl", "".join(json.dumps(x) + "\n" for x in lines))
+    response = _send("alex", "party")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True and body["sent"] == 2
+    assert [c["sent_at"] for c in body["comments"]] == [NOW.isoformat(), None]
+    assert [c["read_at"] for c in body["comments"]] == [None, None]
+    assert sender.calls == [("alex", "party", "alex")]
+
+
+def test_the_control_answers_503_when_the_event_did_not_go(docs, sender) -> None:
+    sender.sent = doc_events.Sent(0, doc_events.UNREACHABLE)
+    _write(
+        docs / "alex/party.comments.jsonl", json.dumps(_comment_line(1, "Say twenty-five")) + "\n"
+    )
+    response = _send("alex", "party")
+    assert response.status_code == 503
+    assert response.json() == {"error": doc_events.UNREACHABLE}
+
+
+def test_the_control_needs_the_token_of_its_own_page_and_the_origin(docs, sender) -> None:
+    c = client()
+    path = "/api/v1/documents/alex/party/comments/send"
+    assert c.post(path, json={}, auth=ALEX).status_code == 403
+    for token in ("stale", _token("shared", "meals"), _token("alex", "party", "mia")):
+        assert c.post(path, json={"csrf": token}, auth=ALEX).status_code == 403
+    evil = _send("alex", "party", headers={"Origin": "https://evil.example.com"})
+    assert evil.status_code == 403
+    assert c.post(path).status_code == 401
+    assert sender.calls == []
+
+
+def test_the_control_on_another_members_document_is_404(docs, sender) -> None:
+    assert _send("mia", "secret").status_code == 404
+    assert _send("shared", "meals", auth=GUEST).status_code == 404
+    assert sender.calls == []

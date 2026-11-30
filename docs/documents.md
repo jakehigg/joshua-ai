@@ -129,13 +129,38 @@ You comment on a document in the viewer, part by part:
    The `+` at the head of the page is a comment on the whole document. The `Source` fold has a `+` on each line,
    for one exact line.
 3. Write what to change, such as "make this two days" or "remove the
-   oysters", and click `Comment`.
-4. Tell Joshua: "I left comments on the party plan."
+   oysters", and click `Comment`. A comment can also be a question, such as
+   "how many does this feed?".
+4. Click `Tell Joshua I am done`, at the head of the page.
 
-A comment on a document does not reach Joshua alone: tell Joshua. Joshua
-then reads the open comments, changes the document, and resolves each
-comment with one line that says what it did. The resolved comment moves to
-the `resolved` fold of the page, with that line.
+Joshua reads the open comments, changes the document, answers each question,
+and resolves each comment with one line that says what it did. The resolved
+comment moves to the `resolved` fold of the page, with that line. A comment
+that holds a question comes back as an answer, in the resolution and in the
+reply, and not as an edit. Joshua also tells you where to look.
+
+### Tell Joshua I am done
+
+The control at the head of the page sends your comments on that document at
+once, and you say nothing in chat. It is on while a comment of yours is
+unsent, and off otherwise. It then reads the state of the turn: `It is
+Joshua's turn`, `Joshua is reading`, and `Joshua is done`, so you see when
+the turn comes back. The page reads itself again while the turn is Joshua's,
+so the resolutions arrive with no reload.
+
+A comment reaches Joshua without the control too: two minutes after you
+write one, the comments of that document go as one event. So five comments
+in a row are one turn and not five, and a comment you delete inside those
+two minutes sends nothing. The control sends the same comments as the
+timer, so a click inside the two minutes sends once, and a comment is never
+sent twice.
+
+One event carries 20 comments and names how many more there are; Joshua
+reads the rest on the document itself.
+
+The event goes to the workspace that holds the document as an item, so the
+work stays in the thread of that workspace. With no workspace for the
+document, it goes to your normal chat.
 
 A comment names the line where you put it, and keeps the text of that line.
 When the line changes after your comment, the comment shows a
@@ -153,7 +178,8 @@ The comments on a definition, a plan, or a report of an assignment take the
 same two controls, with the same rules.
 
 The comments of `<slug>.md` are in `<slug>.comments.jsonl` beside it, in the
-same history as the document.
+same history as the document. A comment that an event holds carries
+`sent_at` there, and `read_at` once Joshua read it.
 
 ## Versions
 
@@ -220,8 +246,8 @@ you can see which assignment wrote it. The worker records each one as an
 output of kind `document`.
 
 On the page of the assignment, the output card of a document has an `Open`
-link to its page. There you read it, comment on it, and tell Joshua what to
-change. When the goal of the assignment tells the worker to read that
+link to its page. There you read it, comment on it, and click
+`Tell Joshua I am done`. When the goal of the assignment tells the worker to read that
 document first, a re-run of the assignment works from the document as you
 changed it. See [use an assignment](assignments.md#use-an-assignment).
 

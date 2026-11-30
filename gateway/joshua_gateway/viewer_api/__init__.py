@@ -118,6 +118,11 @@ def routes() -> list[BaseRoute]:
             methods=["POST"],
         ),
         Route(
+            api_path("documents/{owner}/{slug}/comments/send"),
+            _require_auth(documents.send_comments),
+            methods=["POST"],
+        ),
+        Route(
             api_path("documents/{owner}/{slug}/comments/{cid}/edit"),
             _require_auth(documents.edit_comment),
             methods=["POST"],

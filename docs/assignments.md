@@ -86,8 +86,7 @@ are examples.
 8. **Comment on the result.** Click the `+` of a block of the report or of
    the plan, and write a remark. It goes to Joshua as an answer does. To
    change a deliverable document, open it from its card, comment on it, and
-   tell Joshua: "I left comments on the plan." A comment on a document does
-   not reach Joshua alone.
+   click `Tell Joshua I am done` on that page.
 9. **Submit it again.** When the documents are as you want them, say "submit
    it again" or "re-run it". Joshua starts a re-run: a new run of the same
    assignment, with the same definition and your words as a note for the
