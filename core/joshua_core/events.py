@@ -19,6 +19,10 @@ Two shapes arrive:
 The registry replaces the old hard-coded Python skill list: a self-hoster adds a
 skill by dropping a Markdown file, with no code change. The kernel ships zero
 skills; ``docs/events.md`` shows how to add one.
+
+One event comes from inside core: a subagent that ran in the background
+(``engine/subagent.py``) reports its result through :meth:`EventService.
+subagent_event`, which runs one turn in the thread that sent it.
 """
 
 from __future__ import annotations
@@ -296,7 +300,7 @@ class EventService:
                 text=prompt,
                 framing=framing,
                 target=skill.destination,
-                event=event,
+                attachments=self._engine_attachments(event),
             )
         )
         return JSONResponse({"accepted": True, "event_type": event.event_type}, status_code=202)
@@ -327,7 +331,7 @@ class EventService:
                 text=event.text,
                 framing=self._inject_framing(),
                 target=channel.id,
-                event=event,
+                attachments=self._engine_attachments(event),
             )
         )
         return JSONResponse({"accepted": True}, status_code=202)
@@ -358,10 +362,30 @@ class EventService:
                 text=event.text,
                 framing=self._inject_framing(),
                 target=event.channel,
-                event=event,
+                attachments=self._engine_attachments(event),
             )
         )
         return JSONResponse({"accepted": True}, status_code=202)
+
+    # --- a subagent that ran in the background -----------------------------
+
+    async def subagent_event(self, channel: Channel, conversation: Any, text: str) -> None:
+        """One event turn for a subagent that nobody waited for.
+
+        ``text`` is the report of the subagent, with its handle and its
+        deliverable: a timeout and a failure arrive the same way. The turn runs
+        in the thread that sent the subagent and is delivered there, like any
+        other event, so the person hears the end of what Joshua started. The
+        caller is the background task of the subagent, so this is awaited and
+        not spawned again.
+        """
+        await self._run_and_deliver(
+            channel=channel,
+            conversation=conversation,
+            text=text,
+            framing=self._inject_framing(),
+            target=channel.id,
+        )
 
     # --- shared run path ---------------------------------------------------
 
@@ -373,7 +397,7 @@ class EventService:
         text: str,
         framing: str,
         target: str,
-        event: TurnEvent,
+        attachments: list[EngineAttachment] | None = None,
     ) -> None:
         try:
             result = await self._manager.run_turn(
@@ -382,7 +406,7 @@ class EventService:
                 text,
                 framing=framing,
                 direction="inject",
-                attachments=self._engine_attachments(event),
+                attachments=attachments or [],
             )
         except Exception as exc:  # noqa: BLE001 — a failed event turn must not crash the loop
             logger.error({"message": "event turn failed", "target": target, "error": str(exc)})

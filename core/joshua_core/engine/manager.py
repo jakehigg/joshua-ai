@@ -466,6 +466,10 @@ class ConversationManager:
         # The workspace block provider, when main wires one. The workspaces
         # route renders the same block, and later phases add sections to it.
         self.workspace_block: Any = None
+        # The subagents of this core, when main wires them. A subagent that
+        # runs in the background is work of its thread with no turn of its
+        # own, so ``pending_for`` reads its running state from here.
+        self.subagents: Any = None
         self._pool: dict[str, _Managed] = {}
         self._pool_lock = asyncio.Lock()
         # The teardowns of abandoned clients, kept until they finish.
@@ -1126,15 +1130,19 @@ class ConversationManager:
         return prepared, described
 
     def pending_for(self, conversation_id: str) -> dict[str, Any] | None:
-        """The turn of a conversation that has not finished, or None.
+        """The work of a conversation that has not finished, or None.
 
         A turn from a person wins over one that is not (the last one, when
         several wait). Otherwise the oldest turn in flight is the answer. The
         text of a turn that is not from a person is never given out.
+
+        With no turn in flight, a subagent of the thread that runs in the
+        background is the answer: it is work the person is waiting for, and
+        the chat shows the one running indicator it has for either.
         """
         turns = self._pending.get(conversation_id)
         if not turns:
-            return None
+            return self.subagents.pending(conversation_id) if self.subagents is not None else None
         from_people = [t for t in turns if t.direction == "in"]
         turn = from_people[-1] if from_people else turns[0]
         answer: dict[str, Any] = {

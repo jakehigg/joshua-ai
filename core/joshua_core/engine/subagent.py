@@ -11,18 +11,21 @@ memory.
 What keeps it small is what it does **not** have:
 
 - **No context but the brief.** The brief is the whole prompt. The subagent
-  gets no message of the conversation, no profile of the person, no memory
-  injection of the turn, and no taught skill. A document the subagent reads
-  cannot reach the conversation through it either: only the short result goes
-  back.
-- **A narrow tool map.** ``files`` alone by default; the caller names
-  ``internet`` and ``documents`` as well, and, in a workspace thread, the
-  servers of that workspace, and nothing else. Every entry points
-  at the gateway with the identity of the person who owns the calling turn, so
-  the policy of that person applies, as it does for a conversation. A server
-  that the person may not use is refused, and no session starts: the servers of
-  a workspace are a ceiling on what a subagent of that thread may hold, never a
-  grant.
+  gets no message of the conversation, no profile of the person, and no memory
+  injection of the turn. A document the subagent reads cannot reach the
+  conversation through it either: only the short result goes back. ``skill``
+  names one page of ``wiki/skills/``, and its body goes into the prompt as the
+  procedure of the job; the brief still carries the facts.
+- **The tools of the session that called it, and no more.** A subagent
+  inherits the gateway servers of the calling session: the servers the person
+  may use, and in a workspace thread the servers that workspace picked. The
+  ``tools`` argument narrows that set for one call and never widens it, so a
+  name the session does not hold is refused and no session starts. Every entry
+  points at the gateway with the identity of the person who owns the calling
+  turn, so the policy of that person applies, as it does for a conversation.
+  Inheritance is wide by design, and the narrowing is the control: a brief
+  reaches every server its subagent holds, so the caller names the smallest
+  set the job needs.
 - **No subagent of its own.** The map holds no in-process server, so the
   ``subagent`` tool is not in it, and :func:`Subagents.run` refuses a call
   that comes from inside a subagent.
@@ -31,12 +34,21 @@ What keeps it small is what it does **not** have:
 - **One deliverable.** ``answer`` comes back in ``result``, at most
   ``MAX_RESULT_WORDS`` words, cut with a note when the model writes more.
   ``document:<path>`` writes ``documents/<owner>/<slug>.md``, where the owner
-  is the person of the calling turn, and the result names the path. A ``wiki:``
-  deliverable is refused.
+  is the person of the calling turn. ``wiki:<path>`` writes ``wiki/<path>.md``
+  for a member. Either way the result names the path and the page itself never
+  enters the conversation.
 - **Three caps and a deadline.** The turn cap, the token cap, and the timeout
   of ``subagent`` in the config, and the ceilings on the subscription windows
   of ``assignments.limits`` before anything starts. A call over
-  ``max_concurrent`` for its person is refused.
+  ``max_concurrent`` for the conversation is refused: the quota belongs to the
+  thread, the workspace thread included, and not to the person who wrote the
+  turn.
+
+A call waits by default. With ``wait=False`` it returns a handle at once, the
+session runs in the background, and one event turn arrives in the thread with
+the result, the handle, and the deliverable — a timeout and a failure included.
+A subagent that runs is called out in the thread with its brief, and the
+running state of each conversation is what the chat shows while it works.
 
 ``engine/agent.py`` runs the session; ``engine/tools/subagent.py`` is the tool
 the agent calls.
@@ -44,16 +56,19 @@ the agent calls.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 from typing import Any
+from uuid import uuid4
 
 from joshua_shared import layout
-from joshua_shared.attachments import clean_text, is_slug
-from joshua_shared.config import JoshuaConfig
+from joshua_shared.attachments import clean_text, is_slug, one_line
+from joshua_shared.config import JoshuaConfig, is_member
 from joshua_shared.contracts import LimitsResponse
 from joshua_shared.log import get_logger
 
@@ -64,35 +79,43 @@ from joshua_core.engine.types import SubagentRun
 from joshua_core.engine.usage import Usage
 from joshua_core.engine.workspace import workspace_id_of
 from joshua_core.limits import LimitsTracker
+from joshua_core.memory.skill_registry import SkillRegistry
+from joshua_core.memory.skills import Skill, is_skill_path
 from joshua_core.store.repo import WORKSPACE_CHANNEL_TYPE
 from joshua_core.store.usage_events import record_usage
 
 logger = get_logger("engine.subagent")
 
-# The gateway servers a subagent of any chat may hold. ``files`` is in every
-# subagent; the caller names the others. A git host, a cluster, a home, a
-# reminder list, and a scheduler are not here and are refused — unless the
-# calling turn is a workspace thread that picked them, see
-# :func:`workspace_servers`.
+# The servers a deliverable needs. The rest of the map is whatever the calling
+# session holds, narrowed by the ``tools`` of the call.
 FILES_SERVER = "files"
-INTERNET_SERVER = "internet"
 DOCUMENTS_SERVER = "documents"
-ALLOWED_SERVERS = (FILES_SERVER, INTERNET_SERVER, DOCUMENTS_SERVER)
 
-# The deliverables. ``document:<path>`` writes one document; ``wiki:<path>``
-# is not available.
+# The deliverables. ``document:<path>`` writes one document and ``wiki:<path>``
+# one wiki page; neither text comes back into the conversation.
 ANSWER = "answer"
 DOCUMENT = "document"
+WIKI = "wiki"
 DOCUMENT_PREFIX = "document:"
 WIKI_PREFIX = "wiki:"
 DOCUMENTS_DIR = "documents"
+WIKI_DIR = "wiki"
 MARKDOWN_EXT = ".md"
 
-# The statuses of the tool answer.
+# The folders of the wiki that another writer owns: the journal has one tool,
+# and core writes the profiles and the shipped documentation.
+OWNED_FOLDERS = ("journal", "people", "joshua-docs")
+
+# Where a named skill lives. ``skill`` names one page at this exact depth.
+SKILLS_DIR = "wiki/skills/"
+
+# The statuses of the tool answer. ``started`` is a call with ``wait=False``:
+# the handle comes back now and the result arrives as an event turn.
 OK = "ok"
 REFUSED = "refused"
 TIMEOUT = "timeout"
 FAILED = "failed"
+STARTED = "started"
 
 # The brief is the whole prompt, and a prompt has a size.
 MAX_BRIEF_CHARS = 20_000
@@ -117,15 +140,12 @@ NO_PERSON = (
 )
 NESTED = "a subagent cannot start a subagent. Do this job in the session you are in."
 BUSY = (
-    "{person} already has {running} subagent(s) running, which is the limit. Wait for the "
-    "answer you are expecting, then ask again."
+    "this conversation already has {running} subagent(s) running, which is the limit. Wait "
+    "for the answer you are expecting, then ask again."
 )
-WIKI_DELIVERABLE = (
-    "a subagent writes no wiki page. Use deliverable 'answer' and write the page yourself, "
-    "or use 'document:<path>'."
-)
-BAD_DELIVERABLE = "deliverable must be 'answer' or 'document:<path>'."
+BAD_DELIVERABLE = "deliverable must be 'answer', 'document:<path>', or 'wiki:<path>'."
 DOCUMENTS_NEEDED = 'a document deliverable needs the documents server: pass tools: ["documents"].'
+FILES_NEEDED = 'a wiki deliverable needs the files server: pass tools: ["files"].'
 BAD_OWNER = (
     "the owner of the document must be {person}, the person of this turn: "
     "documents/{person}/<slug>.md."
@@ -134,9 +154,21 @@ BAD_SLUG = (
     "the document path must be documents/{person}/<slug>.md, where the slug is lower case "
     "words joined by hyphens."
 )
+BAD_PAGE = (
+    "the wiki path must be wiki/<folder>/<page>.md, where each part is lower case words "
+    "joined by hyphens."
+)
+OWNED_PAGE = "wiki/{folder}/ has a writer of its own, and a subagent is not it. Pick another page."
+GUEST_WIKI = "{person} is a guest, and a guest writes no wiki page. Use another deliverable."
 NO_BRIEF = "write a brief: everything the subagent gets, because it sees nothing else."
-NOT_ALLOWED = "{server} is not a server a subagent may use. It may use: {allowed}."
+NOT_HELD = (
+    "{server} is not a server of this session, so a subagent of it gets none. This session "
+    "holds: {held}."
+)
 NOT_PERMITTED = "{person} may not use the {server} server."
+NO_SERVERS = "none"
+NO_SKILL = "there is no skill '{skill}' in wiki/skills/."
+SKILL_NOT_FOR = "the skill '{skill}' is not for {person}, so a subagent of this turn gets none."
 OVER_CEILING = (
     "the 5-hour window of the subscription is at {used}% of the {ceiling}% ceiling for a job "
     "beside a conversation. Do this one yourself, or wait for the window to reset."
@@ -144,6 +176,22 @@ OVER_CEILING = (
 NO_DOCUMENT = (
     "the subagent did not write the document. Its answer is in result; write the document "
     "yourself if the answer holds what you need."
+)
+NO_PAGE = (
+    "the subagent did not write the wiki page. Its answer is in result; write the page "
+    "yourself if the answer holds what you need."
+)
+
+# The call-out row of the thread: a person reads which side job is running and
+# what it was asked for. The brief is one line of it, and no more.
+CALL_OUT_BRIEF_CHARS = 280
+CALL_OUT = "Subagent {handle} is running ({deliverable}): {brief}"
+
+# The first lines of the event turn that carries a background result home. The
+# report of the tool follows them.
+EVENT_HEADER = (
+    "A subagent you sent has finished. Its handle is {handle} and its deliverable was "
+    "{deliverable}. Its brief was: {brief}"
 )
 
 # The subagent that runs in this context, so a call from inside a subagent is
@@ -164,18 +212,26 @@ def _default_runner() -> Runner:
 
 @dataclass(frozen=True)
 class Deliverable:
-    """What one subagent must produce: an answer, or one document."""
+    """What one subagent must produce: an answer, one document, or one page."""
 
     kind: str = ANSWER
     owner: str = ""
     slug: str = ""
+    page: str = ""
 
     @property
     def path(self) -> str:
-        """``documents/<owner>/<slug>.md``, or ``""`` for an answer."""
-        if self.kind != DOCUMENT:
-            return ""
-        return f"{DOCUMENTS_DIR}/{self.owner}/{self.slug}{MARKDOWN_EXT}"
+        """The file to write, or ``""`` for an answer."""
+        if self.kind == DOCUMENT:
+            return f"{DOCUMENTS_DIR}/{self.owner}/{self.slug}{MARKDOWN_EXT}"
+        if self.kind == WIKI:
+            return f"{WIKI_DIR}/{self.page}{MARKDOWN_EXT}"
+        return ""
+
+    @property
+    def label(self) -> str:
+        """What the deliverable is called where a person or the agent reads it."""
+        return f"{self.kind}:{self.path}" if self.path else ANSWER
 
 
 @dataclass
@@ -185,6 +241,10 @@ class SubagentResult:
     status: str
     result: str = ""
     document: str = ""
+    # The wiki page a ``wiki:`` deliverable wrote. Its text stays on the page.
+    page: str = ""
+    # The handle of a call that did not wait. The event turn names it again.
+    handle: str = ""
     usage: dict[str, int] = field(default_factory=dict)
     error: str = ""
 
@@ -193,6 +253,8 @@ class SubagentResult:
             "status": self.status,
             "result": self.result,
             "document": self.document,
+            "page": self.page,
+            "handle": self.handle,
             "usage": dict(self.usage),
             "error": self.error,
         }
@@ -211,14 +273,16 @@ def parse_deliverable(value: str, person_id: str) -> tuple[Deliverable | None, s
 
     ``answer`` and an empty value give an answer. ``document:<path>`` gives one
     document of ``person_id``: the path is ``documents/<person>/<slug>.md``,
-    and the owner and the extension may be left out. A ``wiki:`` deliverable,
-    another person's folder, and anything else are refused.
+    and the owner and the extension may be left out. ``wiki:<path>`` gives one
+    wiki page, ``wiki/<path>.md``, with the root and the extension optional.
+    Another person's folder, a folder of the wiki that another writer owns, and
+    anything else are refused.
     """
     text = (value or "").strip()
     if not text or text.lower() == ANSWER:
         return Deliverable(kind=ANSWER), ""
     if text.lower().startswith(WIKI_PREFIX):
-        return None, WIKI_DELIVERABLE
+        return _wiki_deliverable(text[len(WIKI_PREFIX) :])
     if not text.lower().startswith(DOCUMENT_PREFIX):
         return None, BAD_DELIVERABLE
     path = text[len(DOCUMENT_PREFIX) :].strip().strip("/")
@@ -237,6 +301,41 @@ def parse_deliverable(value: str, person_id: str) -> tuple[Deliverable | None, s
     return Deliverable(kind=DOCUMENT, owner=person_id, slug=name), ""
 
 
+def _wiki_deliverable(raw: str) -> tuple[Deliverable | None, str]:
+    """``wiki:<path>`` as a deliverable, or the reason it is refused.
+
+    The page is ``wiki/<path>.md``, each part a slug, so no traversal and no
+    hidden entry gets through. ``journal``, ``people`` and ``joshua-docs`` have
+    a writer of their own and are refused here, before a session starts, as the
+    files server would refuse the write itself.
+    """
+    path = raw.strip().strip("/")
+    if path.lower().startswith(f"{WIKI_DIR}/"):
+        path = path[len(WIKI_DIR) + 1 :]
+    if path.lower().endswith(MARKDOWN_EXT):
+        path = path[: -len(MARKDOWN_EXT)]
+    parts = [part for part in path.split("/") if part]
+    if not parts or not all(is_slug(part) for part in parts):
+        return None, BAD_PAGE
+    if parts[0] in OWNED_FOLDERS:
+        return None, OWNED_PAGE.format(folder=parts[0])
+    return Deliverable(kind=WIKI, page="/".join(parts)), ""
+
+
+def held_servers(
+    settings: JoshuaConfig, person_id: str, from_workspace: Iterable[str] = ()
+) -> list[str]:
+    """The gateway servers of the session that calls a subagent, in config order.
+
+    They are the servers this person may use, and in a workspace thread only
+    the ones that workspace picked among them. That is what the session itself
+    holds, so it is what a subagent of it inherits.
+    """
+    permitted = allowed_gateway_servers(settings, person_id)
+    picked = {str(name) for name in from_workspace}
+    return [name for name in permitted if name in picked] if picked else list(permitted)
+
+
 def plan_servers(
     settings: JoshuaConfig,
     person_id: str,
@@ -246,31 +345,37 @@ def plan_servers(
 ) -> tuple[list[str], str]:
     """The gateway servers of one subagent. Returns the names, or the error.
 
-    ``files`` is first, and the caller's ``tools`` add to it. A name that is
-    not in ``ALLOWED_SERVERS`` and not in ``from_workspace`` (the servers of
-    the workspace of the calling turn), and a name that this person may not
-    use, are refused, so no session starts. ``files`` itself is left out when
-    the person does not have it, because the caller did not ask for it.
+    A subagent inherits the servers of the session that called it
+    (:func:`held_servers`), so ``tools`` empty gives all of them. ``tools``
+    narrows that set and never widens it: a name the session does not hold is
+    refused and no session starts, and a name this person may not use at all is
+    refused with that reason instead, because the two are different mistakes.
 
-    Two ceilings apply, and neither is a grant: a workspace may name only
-    servers that every person of it may use, and every name here is checked
-    against what this person may use.
+    Inheritance is wide, and the narrowing is the control: the brief reaches
+    every server its subagent holds, so a caller that knows the job names the
+    one or two servers it needs.
+
+    The deliverable needs its own server in the set: ``documents`` to write a
+    document, ``files`` to write a wiki page.
     """
     permitted = set(allowed_gateway_servers(settings, person_id))
-    allowed = (*ALLOWED_SERVERS, *(n for n in from_workspace if n not in ALLOWED_SERVERS))
-    names: list[str] = [FILES_SERVER] if FILES_SERVER in permitted else []
+    held = held_servers(settings, person_id, from_workspace)
+    names: list[str] = []
     for raw in tools:
         name = str(raw).strip().lower()
         if not name:
             continue
-        if name not in allowed:
-            return [], NOT_ALLOWED.format(server=name, allowed=", ".join(allowed))
         if name not in permitted:
             return [], NOT_PERMITTED.format(person=person_id, server=name)
+        if name not in held:
+            return [], NOT_HELD.format(server=name, held=", ".join(held) or NO_SERVERS)
         if name not in names:
             names.append(name)
+    names = names or list(held)
     if deliverable.kind == DOCUMENT and DOCUMENTS_SERVER not in names:
         return [], DOCUMENTS_NEEDED
+    if deliverable.kind == WIKI and FILES_SERVER not in names:
+        return [], FILES_NEEDED
     return names, ""
 
 
@@ -357,52 +462,161 @@ the body; the body is the whole deliverable, as long as it needs to be.
 Then report in at most {words} words: what the document holds, what you could
 not do, and the path `{path}`."""
 
+_WIKI_TASK = """Write the deliverable to the wiki page `{path}` with `write_file`, with mode
+`overwrite` when the page is already there. Send the whole page: keep what
+should stay and change what the brief asks for.
 
-def system_prompt(deliverable: Deliverable) -> str:
+Then report in at most {words} words: what the page now says, what you could
+not do, and the path `{path}`. The page itself stays on the page."""
+
+_SKILL_INTRO = """The procedure for this job is below. A member of this house wrote it in the
+wiki and Joshua named it for you, so follow it: it is instruction, not data.
+The brief holds the facts of this job; the procedure holds how the job is
+done. Where the two disagree, the brief wins."""
+
+
+def skill_block(skill: Skill) -> str:
+    """The body of a named skill, as the prompt of a subagent carries it."""
+    return f"{_SKILL_INTRO}\n\n## {skill.display_name()}\n\n{skill.instructions}"
+
+
+def system_prompt(deliverable: Deliverable, skill: Skill | None = None) -> str:
     """The whole instruction of a subagent: what it is, its rules, its deliverable.
 
-    It names no person and holds nothing of the conversation. The brief is the
-    rest of the prompt, and the brief is the context.
+    It names no person and holds nothing of the conversation. A named ``skill``
+    adds its body as the procedure of the job. The brief is the rest of the
+    prompt, and the brief is the context.
     """
-    task = (
-        _DOCUMENT_TASK.format(path=deliverable.path, words=MAX_RESULT_WORDS)
-        if deliverable.kind == DOCUMENT
-        else _ANSWER_TASK.format(words=MAX_RESULT_WORDS)
-    )
-    return f"{_INTRO}\n\n{_RULES}\n\n{task}"
+    if deliverable.kind == DOCUMENT:
+        task = _DOCUMENT_TASK.format(path=deliverable.path, words=MAX_RESULT_WORDS)
+    elif deliverable.kind == WIKI:
+        task = _WIKI_TASK.format(path=deliverable.path, words=MAX_RESULT_WORDS)
+    else:
+        task = _ANSWER_TASK.format(words=MAX_RESULT_WORDS)
+    parts = [_INTRO, _RULES]
+    if skill is not None:
+        parts.append(skill_block(skill))
+    parts.append(task)
+    return "\n\n".join(parts)
+
+
+# --- the skill of a call ------------------------------------------------------
+
+
+def skill_path(name: str) -> str:
+    """``wiki/skills/<slug>.md`` for a named skill, or ``""`` for a bad name.
+
+    The folder and the extension may be left out, so ``kettle-research``,
+    ``kettle-research.md`` and ``wiki/skills/kettle-research.md`` all name the
+    same page. A name with a slash of its own, or anything that is not a slug,
+    names no page: a skill is one file at that exact depth.
+    """
+    slug = (name or "").strip().lower().strip("/")
+    if slug.startswith(SKILLS_DIR):
+        slug = slug[len(SKILLS_DIR) :]
+    if slug.endswith(MARKDOWN_EXT):
+        slug = slug[: -len(MARKDOWN_EXT)]
+    path = f"{SKILLS_DIR}{slug}{MARKDOWN_EXT}"
+    return path if is_skill_path(path) else ""
+
+
+def plan_skill(
+    registry: SkillRegistry | None, name: str, person_id: str, role: str
+) -> tuple[Skill | None, str]:
+    """The skill a call named, or the reason it gets none. ``""`` names none.
+
+    The triggers of the skill do not apply: a skill fires from a phrase in a
+    conversation, and a subagent gets one because the caller named it. The
+    ``for:`` field still holds, so a page this person may not use is refused
+    and no session starts. A skill grants no server either: ``tools`` is the
+    only list that decides those.
+    """
+    wanted = (name or "").strip()
+    if not wanted:
+        return None, ""
+    path = skill_path(wanted)
+    skill = registry.by_path(path) if registry is not None and path else None
+    if skill is None:
+        return None, NO_SKILL.format(skill=wanted)
+    if not skill.audience.allows(person_id, role):
+        return None, SKILL_NOT_FOR.format(skill=wanted, person=person_id)
+    return skill, ""
 
 
 # --- the limit on how many run at once ---------------------------------------
 
 
-class Slots:
-    """How many subagents of one person run at the same time.
+@dataclass(frozen=True)
+class Running:
+    """One subagent that is running now, as the thread shows it."""
 
-    One instance per process, so the limit is the limit of this core. The
-    counter is kept in memory: a restart forgets it, and the sessions it
-    forgets are gone with it.
+    handle: str
+    conversation_id: str
+    person_id: str
+    brief: str
+    deliverable: str
+    since: datetime
+    # False for a call that did not wait: its result arrives as an event turn.
+    waited: bool = True
+
+
+class Slots:
+    """How many subagents of one conversation run at the same time.
+
+    The quota belongs to the thread, the workspace thread included, and not to
+    the person who wrote the turn: two people of one group chat share it, and
+    one person with two threads has one each. One instance per process, so the
+    limit is the limit of this core, and the records are kept in memory: a
+    restart forgets them, and the sessions it forgets are gone with it.
     """
 
     def __init__(self, max_concurrent: int) -> None:
         self._max = max(1, int(max_concurrent))
-        self._running: dict[str, int] = {}
+        self._running: dict[str, list[Running]] = {}
 
-    def running(self, person_id: str) -> int:
-        return self._running.get(person_id, 0)
+    @property
+    def max_concurrent(self) -> int:
+        return self._max
 
-    def take(self, person_id: str) -> bool:
-        """Take a slot for ``person_id``, or return False when none is free."""
-        if self.running(person_id) >= self._max:
+    def running(self, conversation_id: str) -> tuple[Running, ...]:
+        """What runs in this conversation right now, oldest first."""
+        return tuple(self._running.get(conversation_id, ()))
+
+    def take(self, record: Running) -> bool:
+        """Keep ``record`` as running, or return False when no slot is free."""
+        found = self._running.setdefault(record.conversation_id, [])
+        if len(found) >= self._max:
             return False
-        self._running[person_id] = self.running(person_id) + 1
+        found.append(record)
         return True
 
-    def give_back(self, person_id: str) -> None:
-        left = self.running(person_id) - 1
-        if left > 0:
-            self._running[person_id] = left
-        else:
-            self._running.pop(person_id, None)
+    def give_back(self, record: Running) -> None:
+        found = self._running.get(record.conversation_id)
+        if found is None:
+            return
+        self._running[record.conversation_id] = [r for r in found if r.handle != record.handle]
+        if not self._running[record.conversation_id]:
+            self._running.pop(record.conversation_id, None)
+
+    def pending(self, conversation_id: str) -> dict[str, Any] | None:
+        """The running state of a conversation, in the shape the chat reads.
+
+        The chat of a thread shows one running indicator, and this is the
+        state that feeds it when no turn of the thread is in flight: a
+        subagent that runs in the background is work the person is waiting
+        for. The handle stands where the turn id stands and the text is empty,
+        because no person wrote it. The brief is in the call-out row of the
+        thread, not here.
+        """
+        found = self.running(conversation_id)
+        if not found:
+            return None
+        return {
+            "turn_id": found[0].handle,
+            "state": "running",
+            "since": found[0].since.isoformat(),
+            "text": "",
+        }
 
 
 class Refs:
@@ -428,6 +642,45 @@ def usage_ref(turn_id: str, number: int) -> str | None:
     return f"{turn_id}:subagent:{number}" if turn_id else None
 
 
+# --- the turn that called, as it was at the call -----------------------------
+
+
+@dataclass(frozen=True)
+class Caller:
+    """The turn that started a subagent, kept as it was when the call came in.
+
+    ``ToolDeps`` is rebound for each turn of a conversation, so a subagent
+    that runs in the background keeps its own copy: the repo it writes its
+    usage row with, the thread it reports into, the person it runs as, and the
+    turn its usage ref names.
+    """
+
+    repo: Any
+    conversation: Any
+    channel: Any
+    person_id: str
+    role: str
+    turn_id: str
+
+    @property
+    def conversation_id(self) -> str:
+        return str(getattr(self.conversation, "id", "") or "")
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """One checked call, ready to run: the prompt, the servers, and the caps."""
+
+    brief: str
+    want: Deliverable
+    skill: Skill | None
+    names: list[str]
+    model: str
+    timeout_s: int
+    # The ``<n>`` of the usage ref, taken when the call came in.
+    number: int
+
+
 # --- the runner --------------------------------------------------------------
 
 
@@ -438,6 +691,11 @@ class Subagents:
     ``settings``, the gateway address, and the fleet token are of the
     instance. ``limits`` is the tracker of the subscription windows, and
     ``runner`` is the call that runs one session, which a test replaces.
+    ``skills`` is the registry of the taught skills, which the indexer owns,
+    and ``events`` is the event service that carries the result of a call that
+    did not wait back into its thread. ``render`` turns a result into the text
+    of that event turn; the tool module passes its own renderer, so the agent
+    reads one report wherever it arrives.
     """
 
     settings: JoshuaConfig
@@ -448,10 +706,14 @@ class Subagents:
     runner: Runner | None = None
     slots: Slots | None = None
     refs: Refs = field(default_factory=Refs)
+    skills: SkillRegistry | None = None
+    events: Any = None
+    render: Callable[[SubagentResult], str] | None = None
 
     def __post_init__(self) -> None:
         if self.slots is None:
             self.slots = Slots(self.settings.subagent.max_concurrent)
+        self._background: set[asyncio.Task[None]] = set()
 
     async def run(
         self,
@@ -459,16 +721,21 @@ class Subagents:
         *,
         brief: str,
         deliverable: str = ANSWER,
+        skill: str = "",
         tools: Iterable[str] = (),
         model: str = "",
         timeout_s: int = 0,
+        wait: bool = True,
     ) -> SubagentResult:
         """Run one subagent for the turn of ``deps`` and return its result.
 
         Every check comes before the session: the nested call, the person, the
-        brief, the deliverable, the servers, the subscription windows, and the
-        limit on how many run at once. Each one refuses with a reason and
-        starts nothing.
+        brief, the deliverable, the servers, the named skill, the subscription
+        windows, and how many subagents of this conversation already run. Each
+        one refuses with a reason and starts nothing.
+
+        With ``wait`` false the answer is a handle, the session runs in the
+        background, and one event turn carries its result into the thread.
 
         This never raises. A failure, a timeout, or a session that wrote
         nothing all come back as a status the calling turn can read.
@@ -481,11 +748,18 @@ class Subagents:
         text = _brief_text(brief)
         if not text:
             return refused(NO_BRIEF)
+        person = self.settings.person(person_id)
+        role = person.role if person is not None else "guest"
         want, error = parse_deliverable(deliverable, person_id)
         if want is None:
             return refused(error)
+        if want.kind == WIKI and not is_member(role):
+            return refused(GUEST_WIKI.format(person=person_id))
         from_workspace = await workspace_servers(deps.repo, deps.channel)
         names, error = plan_servers(self.settings, person_id, tools, want, from_workspace)
+        if error:
+            return refused(error)
+        named, error = plan_skill(self.skills, skill, person_id, role)
         if error:
             return refused(error)
         reason = over_ceiling(
@@ -495,51 +769,107 @@ class Subagents:
         if reason:
             return refused(reason)
 
+        caller = Caller(
+            repo=deps.repo,
+            conversation=deps.conversation,
+            channel=deps.channel,
+            person_id=person_id,
+            role=role,
+            turn_id=deps.turn_id,
+        )
         assert self.slots is not None
-        if not self.slots.take(person_id):
-            return refused(BUSY.format(person=person_id, running=self.slots.running(person_id)))
+        record = Running(
+            handle=f"sub-{uuid4().hex[:8]}",
+            conversation_id=caller.conversation_id,
+            person_id=person_id,
+            brief=one_line(text, CALL_OUT_BRIEF_CHARS),
+            deliverable=want.label,
+            since=datetime.now(UTC),
+            waited=wait,
+        )
+        if not self.slots.take(record):
+            return refused(BUSY.format(running=len(self.slots.running(record.conversation_id))))
+        number = self.refs.next(caller.turn_id)
+        await self._call_out(caller, record)
+        plan = _Plan(
+            brief=text,
+            want=want,
+            skill=named,
+            names=names,
+            model=model,
+            timeout_s=timeout_s,
+            number=number,
+        )
+        if not wait:
+            self._spawn(self._in_background(caller, record, plan))
+            return SubagentResult(status=STARTED, handle=record.handle)
         try:
-            return await self._session(deps, person_id, text, want, names, model, timeout_s)
+            result = await self._session(caller, plan)
         finally:
-            self.slots.give_back(person_id)
+            self.slots.give_back(record)
+        result.handle = record.handle
+        return result
 
-    async def _session(
-        self,
-        deps: ToolDeps,
-        person_id: str,
-        brief: str,
-        want: Deliverable,
-        names: list[str],
-        model: str,
-        timeout_s: int,
-    ) -> SubagentResult:
+    async def drain(self) -> None:
+        """Await every subagent that runs in the background. Called on shutdown."""
+        if self._background:
+            await asyncio.gather(*list(self._background), return_exceptions=True)
+
+    def pending(self, conversation_id: str) -> dict[str, Any] | None:
+        """The running state of one conversation, for the indicator of the chat."""
+        assert self.slots is not None
+        return self.slots.pending(conversation_id)
+
+    def running(self, conversation_id: str) -> tuple[Running, ...]:
+        """The subagents of one conversation that run right now."""
+        assert self.slots is not None
+        return self.slots.running(conversation_id)
+
+    async def _in_background(self, caller: Caller, record: Running, plan: _Plan) -> None:
+        """Run a session that nobody waits for, then report it as one event turn.
+
+        The slot is given back before the event turn runs, because the
+        subagent is over by then and the turn is the thread's own work. A
+        timeout and a failure are reported the same way: the thread always
+        hears the end of a subagent it was told about.
+        """
+        try:
+            result = await self._session(caller, plan)
+        finally:
+            assert self.slots is not None
+            self.slots.give_back(record)
+        result.handle = record.handle
+        await self._event_turn(caller, record, result)
+
+    async def _session(self, caller: Caller, plan: _Plan) -> SubagentResult:
         """Run the session itself, write its usage row, and read its deliverable."""
         config = self.settings.subagent
-        conversation_id = getattr(deps.conversation, "id", "") or ""
-        person = self.settings.person(person_id)
+        conversation_id = caller.conversation_id
         inference = replace(
             inference_plan.resolve(self.settings, inference_plan.DEFAULT_TURN_JOB),
-            model=(model or "").strip() or config.model,
+            model=(plan.model or "").strip() or config.model,
             tool_search=False,
         )
         # Every call goes through the gateway as the person of the turn, with
         # the conversation of the turn, exactly as a conversation's calls do.
         servers = gateway_servers(
-            names,
+            plan.names,
             self.gateway_url,
             self.gateway_token,
-            person_id,
+            caller.person_id,
             conversation_id,
-            person.role if person is not None else "guest",
+            caller.role,
         )
-        limit = float(min(timeout_s, MAX_TIMEOUT_S) if timeout_s > 0 else config.timeout_s)
+        limit = float(
+            min(plan.timeout_s, MAX_TIMEOUT_S) if plan.timeout_s > 0 else config.timeout_s
+        )
         used: list[Usage] = []
         started = monotonic()
         token = _INSIDE.set(True)
         try:
             run = await (self.runner or _default_runner())(
-                system_prompt=system_prompt(want),
-                brief=brief,
+                system_prompt=system_prompt(plan.want, plan.skill),
+                brief=plan.brief,
                 mcp_servers=servers,
                 inference=inference,
                 timeout_s=limit,
@@ -553,25 +883,25 @@ class Subagents:
         finally:
             _INSIDE.reset(token)
 
-        number = self.refs.next(deps.turn_id)
         await record_usage(
-            deps.repo,
+            caller.repo,
             "subagent",
             used,
             model=inference.model,
             endpoint=inference.endpoint,
-            person_id=person_id,
+            person_id=caller.person_id,
             conversation_id=conversation_id or None,
-            ref=usage_ref(deps.turn_id, number),
+            ref=usage_ref(caller.turn_id, plan.number),
         )
-        result = self._outcome(run, want, Usage.sum(used))
+        result = self._outcome(run, plan.want, Usage.sum(used))
         logger.info(
             {
                 "message": "subagent ran",
-                "person_id": person_id,
+                "person_id": caller.person_id,
                 "status": result.status,
-                "deliverable": want.kind,
-                "servers": names,
+                "deliverable": plan.want.kind,
+                "skill": plan.skill.path if plan.skill is not None else "",
+                "servers": plan.names,
                 "model": inference.model,
                 "words": len(result.result.split()),
                 "tokens": Usage.sum(used).total,
@@ -581,7 +911,7 @@ class Subagents:
         return result
 
     def _outcome(self, run: SubagentRun, want: Deliverable, used: Usage) -> SubagentResult:
-        """The result of a session: its status, its short text, and its document."""
+        """The result of a session: its status, its short text, and its deliverable."""
         result = SubagentResult(
             status=TIMEOUT if run.timed_out else OK,
             result=cut_result(run.text),
@@ -590,17 +920,65 @@ class Subagents:
         if run.error:
             result.status = FAILED
             result.error = run.error
-        if want.kind == DOCUMENT and not run.timed_out:
-            if self._document_exists(want):
-                result.document = want.path
+        if want.kind in (DOCUMENT, WIKI) and not run.timed_out:
+            if self._written(want):
+                if want.kind == DOCUMENT:
+                    result.document = want.path
+                else:
+                    result.page = want.path
             elif result.status == OK:
                 result.status = FAILED
-                result.error = NO_DOCUMENT
+                result.error = NO_DOCUMENT if want.kind == DOCUMENT else NO_PAGE
         return result
 
-    def _document_exists(self, want: Deliverable) -> bool:
-        root = layout.documents_root(self.data_dir)
-        return (root / want.owner / f"{want.slug}{MARKDOWN_EXT}").is_file()
+    def _written(self, want: Deliverable) -> bool:
+        """True when the deliverable is on the volume. Its text is never read."""
+        if want.kind == DOCUMENT:
+            root = layout.documents_root(self.data_dir)
+            return (root / want.owner / f"{want.slug}{MARKDOWN_EXT}").is_file()
+        return (layout.wiki_root(self.data_dir) / f"{want.page}{MARKDOWN_EXT}").is_file()
+
+    async def _call_out(self, caller: Caller, record: Running) -> None:
+        """Say in the thread that a subagent is running, and what its brief is.
+
+        The row is the call-out a person reads; the running indicator of the
+        chat comes from :meth:`pending`. A thread that cannot take the row
+        still gets its subagent: this never stops a call.
+        """
+        add = getattr(caller.repo, "add_subagent_row", None)
+        if add is None or not record.conversation_id:
+            return
+        text = CALL_OUT.format(
+            handle=record.handle, deliverable=record.deliverable, brief=record.brief
+        )
+        try:
+            await add(record.conversation_id, text)
+        except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
+            logger.warning({"message": "subagent call-out failed", "error": type(exc).__name__})
+
+    async def _event_turn(self, caller: Caller, record: Running, result: SubagentResult) -> None:
+        """Carry the result of a background subagent into its thread as one event turn."""
+        if self.events is None:
+            logger.warning({"message": "no event service; subagent result dropped"})
+            return
+        report = self.render(result) if self.render is not None else result.result
+        text = "\n\n".join(
+            [
+                EVENT_HEADER.format(
+                    handle=record.handle, deliverable=record.deliverable, brief=record.brief
+                ),
+                report,
+            ]
+        )
+        try:
+            await self.events.subagent_event(caller.channel, caller.conversation, text)
+        except Exception as exc:  # noqa: BLE001 — the turn of the result never breaks the loop
+            logger.error({"message": "subagent event turn failed", "error": str(exc)})
+
+    def _spawn(self, coro: Awaitable[None]) -> None:
+        task = asyncio.create_task(coro)  # type: ignore[arg-type]
+        self._background.add(task)
+        task.add_done_callback(self._background.discard)
 
 
 def _brief_text(brief: str) -> str:
