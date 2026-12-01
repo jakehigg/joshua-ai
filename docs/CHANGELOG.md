@@ -18,7 +18,8 @@ with the images and the packaged chart, are at
   The end of the job takes the line away, and the count of the messages
   Joshua wrote takes its place. A job that failed leaves one line in the
   thread that says that it failed and why, so you never wait on something that
-  has already stopped. See
+  has already stopped. The schema adds the table `workspace_jobs`, which the
+  first start after the update creates. Nothing is dropped. See
   [workspaces.md](workspaces.md#the-running-charm).
 
 - **A scheduled task belongs to you, not to the channel you made it on.** A
