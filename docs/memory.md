@@ -344,27 +344,50 @@ still holds: a skill the person of the turn may not use is refused. A page
 carries no flag about subagents, and any session can use any skill.
 [subagent.md](subagent.md#a-skill-as-the-procedure) has the rules.
 
-## The history of a conversation
+## The history of a person
 
-The agent can read back the messages of the conversation that it is in, with
-the in-process `history` server. Every session has it: a direct message, a
-group, a voice call, a guest, an event, and a scheduled task.
+The agent can read back the messages of a person's history, with the
+in-process `history` server. Every session has it: a direct message, a group,
+a voice call, a guest, an event, and a scheduled task.
 
-- `search_history(query, limit)` finds messages by words. It gives the time,
-  who wrote it, and a short snippet, newest first. `limit` is 10 by default,
-  and 50 at most. The words use web search syntax: `"a phrase"`, `or`, and
-  `-word`. The search uses the English word stems of PostgreSQL full text
-  search, so "paints" finds "paint".
-- `read_history(start, end, cursor)` gives the full messages from `start` to
-  `end` (default: now), oldest first. A time with no offset is in
-  `timezone`. One result holds at most 60 messages and 12000 characters. When
-  more remain, the result says so and gives a cursor for the next page. A
-  message that alone is longer than the limit is cut and marked.
+- `search_history(query, limit, scope)` finds messages by words. It gives the
+  time, the place it was said in, who wrote it, and a short snippet, newest
+  first. `limit` is 10 by default, and 50 at most. The words use web search
+  syntax: `"a phrase"`, `or`, and `-word`. The search uses the English word
+  stems of PostgreSQL full text search, so "paints" finds "paint".
+- `read_history(start, end, cursor, scope)` gives the full messages from
+  `start` to `end` (default: now), oldest first, each with its place. A time
+  with no offset is in `timezone`. One result holds at most 60 messages and
+  12000 characters. When more remain, the result says so and gives a cursor
+  for the next page. A message that alone is longer than the limit is cut and
+  marked.
 
-**The scope is the current conversation only.** Neither tool takes a
-conversation, a channel, or a person. A direct message reads that direct
-message, and a group reads that group. A message of another conversation
-never comes back, even when it matches better.
+**The scope is the whole history of the person who talks.** A person's
+conversation is spread over the viewer, iMessage, Telegram, the voice of a
+room, and many workspaces, so a read of one channel answers the wrong
+question. By default both tools read every conversation of that person, across
+channels and workspaces, and each line names the place it comes from: the
+channel, or `workspace <title>`.
+
+**A shared place reads itself alone.** One rule limits the scope, and it is
+the rule of the place the turn runs in:
+
+- a group channel and a shared workspace hold other people's words. A read
+  there returns the rows of that place alone, and never reaches the person's
+  private history. A `scope` that asks for more is refused with one sentence;
+- a one-to-one channel and a personal workspace reach every one-to-one channel
+  and personal workspace of that person, and no shared place. A `scope` that
+  names a shared workspace is refused there.
+
+So a shared place never leaks a private conversation, and a private place
+never leaks a shared one. A turn with no verified person, a group thread for
+one, reads its own conversation.
+
+`scope` narrows a read: `all` is the default, `here` is the current
+conversation, and a workspace slug or id is that one personal workspace.
+Neither tool takes a conversation, a channel, or a person: a model that names
+another person's conversation in the arguments still reads the history of the
+person who talks.
 
 **Only the messages are visible.** A reader sees the message of a person
 (`in`) and the reply (`out`). It does not see a failed turn (status
@@ -373,9 +396,10 @@ never comes back, even when it matches better.
 
 The queries are in the store (`Repo.search_transcript` and
 `Repo.read_transcript`), and each takes a list of the conversations that the
-caller may read. The `history` server gives the current conversation only. A
-later external MCP server can use the same functions with the conversations
-of its caller. There is no HTTP route for them.
+caller may read. `engine/tools/history_scope.py` holds the rule that turns a
+turn and a `scope` into that list, and `Repo.conversation_sources` names each
+place. A later external MCP server can use the same functions with the
+conversations of its caller. There is no HTTP route for them.
 
 ## The journal is Joshua's, not a person's
 
@@ -567,7 +591,9 @@ server declares it destructive and not read-only. See
 
 `server: scheduling` runs a listing tool of core's own scheduling server in
 core, with no gateway. Only `list_tasks` is allowed. Any other tool fails
-validation. The output is a JSON list with one task in each item.
+validation. The output is a JSON list with one task in each item: the active
+and paused tasks the person of the scope owns, and for `scope: shared` the
+tasks that no person owns.
 
 ### Scope
 

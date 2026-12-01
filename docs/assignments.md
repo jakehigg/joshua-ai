@@ -521,8 +521,8 @@ The session has these tools, and no other:
 
 | Tool | What it does |
 |---|---|
-| `search_history(query, limit)` | Finds messages by words, newest first, with the time, who wrote it, and a snippet of each. `limit` is 1 to 50, 10 by default. |
-| `read_history(start, end, cursor)` | Gives the full messages of a time window, oldest first. Times with no offset are local. A long window comes in pages: the reply ends with the cursor of the next page. |
+| `search_history(query, limit)` | Finds messages by words, newest first, with the time, the place it was said in, who wrote it, and a snippet of each. `limit` is 1 to 50, 10 by default. |
+| `read_history(start, end, cursor)` | Gives the full messages of a time window, oldest first, each with its time and place. Times with no offset are local. A long window comes in pages: the reply ends with the cursor of the next page. |
 
 The session loads no settings and no other MCP configuration from the disk. A
 check refuses to start a session with any other built-in tool, or any MCP
@@ -551,7 +551,8 @@ read, and the store query takes those ids only, so a row of another
 conversation never comes back. Core is the one place the scope is applied.
 
 A message comes back as it is, so a report may quote a turn verbatim. There is
-no redaction rule.
+no redaction rule. One read covers several conversations, so each message
+names the place it was said in: the channel, or `workspace <title>`.
 
 `tools` of the spec names the `history` server, as it names a gateway server,
 so an assignment that must not read the chat history simply leaves it out: its

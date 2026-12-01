@@ -6,6 +6,51 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A scheduled task belongs to you, not to the channel you made it on.** A
+  task now carries an owner, the person of the turn that made it, and its own
+  delivery channel, where the fired turn goes. So you set a reminder on
+  Telegram, list it and cancel it from the viewer, and it still arrives on
+  Telegram. `list_tasks` gives your tasks from every channel, and
+  `update_task` moves the delivery with `delivery: here` or a channel id such
+  as `telegram:12345`.
+
+  You manage your own tasks and nobody else's, whether you are a member or a
+  guest. A person with the `owner` role manages the tasks of everyone, and
+  that listing names the owner of each task. A task of a thread that no one
+  person owns, a group chat or a shared workspace, is managed in that thread
+  and by an owner. A task that the voice of a room creates belongs to the
+  speaker of that room, `house` by default, so anybody in the room manages it
+  and no single human owns it.
+
+  The first start after the update maps each task you already have to a
+  person: the person of the conversation that made it, with that
+  conversation's channel as the delivery channel. A task of a group thread
+  gets no owner, and a task of the house voice stays with `house`. Core logs
+  one line at start that counts the tasks no single person owns, so you can
+  see them. See
+  [operations.md](operations.md#the-scheduler-and-the-nightly-reflection) and
+  [security.md](security.md#scheduled-tasks).
+- **A search of your history covers your whole history.** `search_history`
+  and `read_history` read every conversation you take part in, across the
+  viewer, iMessage, Telegram, the voice of a room, and your workspaces, so a
+  question you ask in one place finds what you said in another. Each line
+  names the place it comes from and the time. `scope` narrows a read: `here`
+  is this conversation, and a workspace slug is that workspace.
+
+  A shared place reads itself alone. In a group chat or a shared workspace,
+  the read returns the rows of that place only and never reaches your private
+  history; in your own chat or a personal workspace, the read reaches your
+  one-to-one channels and your personal workspaces, and no shared place. So a
+  shared place never leaks a private conversation, and a private place never
+  leaks a shared one. See
+  [memory.md](memory.md#the-history-of-a-person) and
+  [security.md](security.md#a-persons-history-and-a-shared-place).
+- **The `owner` role manages the scheduled tasks of everyone.** The role you
+  set with `people[].role` in your own `joshua.yaml` already kept the roster
+  in the viewer; it now also lists, changes, and cancels any person's
+  scheduled task. An instance with no owner keeps working with members only.
+  See [auth.md](auth.md#the-owner).
+
 - **A workspace runs an agent, and the agents are pages of the wiki.** An
   agent is `wiki/agents/<slug>.md`: the frontmatter holds a `name`, a
   `description`, a `kind`, and a `tools` list, and the body goes in the
@@ -2078,7 +2123,7 @@ section. When the `internet` job moves off Anthropic, web search stops unless
   channel, or a person. Failed turns, scheduled task prompts, event texts,
   and `[IGNORE]` replies are not shown. Core adds the index
   `idx_transcript_fts` at start, so the first start after the update can take
-  longer on a large transcript. See [memory.md](memory.md#the-history-of-a-conversation).
+  longer on a large transcript. See [memory.md](memory.md#the-history-of-a-person).
 
 - **`allow:` with no value on an `mcp` entry is the empty list.** No person
   reaches that server. Before, the value failed the config load.

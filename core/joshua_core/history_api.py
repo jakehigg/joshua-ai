@@ -25,8 +25,10 @@ conversation is never returned:
 
 Both routes are read-only, create no conversation, and take the fleet bearer
 of the ``assignments`` container. They return the visible rows of the
-transcript as they are, so a report may quote a turn verbatim. The query and
-the messages are never logged.
+transcript as they are, so a report may quote a turn verbatim, and each
+message names the place it was said in (``Repo.conversation_sources``),
+because one read covers every conversation of the person. The query and the
+messages are never logged.
 """
 
 from __future__ import annotations
@@ -86,17 +88,18 @@ def _iso_utc(value: Any) -> str:
     return value.astimezone(UTC).isoformat()
 
 
-def hit_json(hit: TranscriptHit) -> HistoryMessage:
+def hit_json(hit: TranscriptHit, sources: dict[str, str] | None = None) -> HistoryMessage:
     """One search match as a message of the answer."""
     return HistoryMessage(
         at=_iso_utc(hit.created_at),
         direction=hit.direction,
         speaker=hit.speaker,
         text=hit.snippet,
+        source=(sources or {}).get(str(hit.conversation_id), ""),
     )
 
 
-def row_json(row: TranscriptRow) -> HistoryMessage:
+def row_json(row: TranscriptRow, sources: dict[str, str] | None = None) -> HistoryMessage:
     """One read message of the answer."""
     return HistoryMessage(
         at=_iso_utc(row.created_at),
@@ -104,6 +107,7 @@ def row_json(row: TranscriptRow) -> HistoryMessage:
         speaker=row.speaker,
         text=row.content,
         cut=row.cut,
+        source=(sources or {}).get(str(row.conversation_id), ""),
     )
 
 
@@ -129,7 +133,8 @@ def build_history_router() -> APIRouter:
         repo = request.app.state.ctx.repo
         ids = await scope_of(repo, body.person, body.workspace)
         hits = await repo.search_transcript(ids, body.query, limit=body.limit)
-        answer = HistorySearchResponse(messages=[hit_json(hit) for hit in hits])
+        sources = await repo.conversation_sources({hit.conversation_id for hit in hits})
+        answer = HistorySearchResponse(messages=[hit_json(hit, sources) for hit in hits])
         return JSONResponse(answer.model_dump(mode="json"))
 
     @router.post(HISTORY_READ_PATH)
@@ -160,8 +165,9 @@ def build_history_router() -> APIRouter:
             )
         except ValueError:
             return JSONResponse({"error": "the cursor is not valid"}, status_code=400)
+        sources = await repo.conversation_sources({row.conversation_id for row in page.rows})
         answer = HistoryReadResponse(
-            messages=[row_json(row) for row in page.rows], cursor=page.cursor
+            messages=[row_json(row, sources) for row in page.rows], cursor=page.cursor
         )
         return JSONResponse(answer.model_dump(mode="json"))
 

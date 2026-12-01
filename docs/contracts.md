@@ -1127,8 +1127,8 @@ bearer):
 | channels `POST /v1/events` | the report, the question, or the request of an assignment, and the comments of the person on the plan or the report of a completed one | `{"destination": str, "text": str}`, and `"workspace": <id>` for an assignment that a workspace started (the `destination` is then optional). Channels accepts it only when `assignments` is in `channels.webhooks.allowed_callers`. |
 | core `GET /v1/limits` | before each slice, and at `start_assignment` when `when_unknown` is `refuse` and the spec has no `budget.tokens` | none |
 | core `POST /v1/usage` | after each slice that used tokens | one row: kind and name `assignment`, `worker` the model name of the spec, `run_id` the id, `person_id`, `model`, `calls`, `usage`, and `ref` `<id>:slice:<n>` |
-| core `POST /v1/history/search` | a `search_history` call of a session | `{"person", "workspace", "query", "limit"}`: who started the run, and the words. The scope of the read is core's. |
-| core `POST /v1/history/read` | a `read_history` call of a session | `{"person", "workspace", "start", "end", "cursor"}`, the same scope |
+| core `POST /v1/history/search` | a `search_history` call of a session | `{"person", "workspace", "query", "limit"}`: who started the run, and the words. The scope of the read is core's. Each message of the answer carries `at`, `direction`, `speaker`, `text`, `cut`, and `source`, the place it was said in. |
+| core `POST /v1/history/read` | a `read_history` call of a session | `{"person", "workspace", "start", "end", "cursor"}`, the same scope and the same messages, with the cursor of the next page |
 | core `ANY /v1/model/{path}` | each model call of a session, from the Claude CLI | a Claude API request |
 | gateway MCP routes | each MCP call of a session | MCP, with `X-Joshua-Person` the person, `X-Joshua-Role` `member`, and `X-Joshua-Conversation` `assignment:<id>` |
 | a git host, `https://<host>/<repo>.git/...` | a clone or a fetch of a session, through the git proxy | the git request, with HTTP Basic: the token of `assignments.platforms.<host>.token_env`. Never a push. |

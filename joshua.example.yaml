@@ -14,7 +14,9 @@ people:
   - id: alex
     name: Alex
     role: owner                   # owner | member | guest — one person is the owner, who
-                                  # writes what a member writes and manages the roster
+                                  # writes what a member writes, manages the roster, and
+                                  # manages the scheduled tasks of everyone. With no owner
+                                  # the instance keeps working with members only.
     journal: auto                 # auto | ask | off — may Joshua's journal record this person (default auto)
     handles:
       telegram: "998877"

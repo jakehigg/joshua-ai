@@ -148,8 +148,10 @@ people:
 ```
 
 An owner is a member everywhere else. Sam writes the wiki, corrects a journal
-entry, writes documents, and runs assignments, exactly as Robin does. The
-owner alone gets the admin interface.
+entry, writes documents, and runs assignments, exactly as Robin does. Two
+things are Sam's alone: the admin interface, and the scheduled tasks of
+everyone. Sam lists, changes, and cancels any person's scheduled task, and the
+listing names its owner; Robin and Kit each manage their own.
 
 Nothing promotes a person to owner. The first person on the roster is not the
 owner, a member who adds people from chat is not the owner, and no number of
@@ -163,8 +165,10 @@ ok: /etc/joshua/joshua.yaml
   warning: no person has role 'owner'
 ```
 
-The file is still valid and the instance runs. What is missing is the person
-who keeps the roster from the viewer, not a capability.
+The file is still valid and the instance runs: an instance with no owner keeps
+working with members only. What is missing is the person who keeps the roster
+from the viewer and manages everyone's scheduled tasks, not a capability of a
+member.
 
 ## The Users section
 

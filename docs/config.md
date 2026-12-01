@@ -35,12 +35,14 @@ Each `people[]` entry takes:
 - `id`: the person slug (`^[a-z0-9][a-z0-9-]{0,31}$`).
 - `name`: the display name.
 - `role`: `member` (default), `owner`, or `guest`. An `owner` is a member who
-  also manages the roster: in the viewer, under Admin → Users, the owner adds
-  a person, changes a role, sets a sign-in secret, and takes a person off the
-  roster. Every check that asks "is this person a member" admits an owner, so
-  an owner writes the wiki, a journal entry, and their own profile. Give one
-  person the role. `validate` prints `warning: no person has role 'owner'` when
-  nobody is, and the file still loads: an instance with no owner runs, and
+  also manages the roster and the scheduled tasks of everyone: in the viewer,
+  under Admin → Users, the owner adds a person, changes a role, sets a sign-in
+  secret, and takes a person off the roster, and in chat the owner lists,
+  changes, and cancels any person's scheduled task. Every check that asks "is
+  this person a member" admits an owner, so an owner writes the wiki, a
+  journal entry, and their own profile. Give one person the role. `validate`
+  prints `warning: no person has role 'owner'` when nobody is, and the file
+  still loads: an instance with no owner keeps working with members only, and
   nobody manages the roster from the viewer. See
   [auth.md](auth.md#the-owner).
 - `handles`: a map of channel to handle. A value is one handle or a list of

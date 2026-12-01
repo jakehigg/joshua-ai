@@ -178,19 +178,22 @@ stays theirs. A group turn reaches the corpus and reaches no upstream of a
 person, so a family chat writes the family wiki and touches nobody's private
 store.
 
-## Members and guests
+## Owners, members, and guests
 
-A person is a `member` or a `guest`. The role is a trust tier inside one
-instance. It is not a hosting concept.
+A person is an `owner`, a `member`, or a `guest`. The role is a trust tier
+inside one instance. It is not a hosting concept. You set it on the person in
+your own `joshua.yaml`, under `people[].role`.
 
-| | Member | Guest |
-|---|---|---|
-| Read the corpus, through `files` and `search_memory` | yes | yes |
-| Write the wiki and a journal post | yes | no |
-| The shared profile in the prompt | yes | no |
-| Add a person | yes | no |
-| Shapes the shared profile from group chats | yes | no |
-| MCP servers | per `allow` | per `allow` |
+| | Owner | Member | Guest |
+|---|---|---|---|
+| Read the corpus, through `files` and `search_memory` | yes | yes | yes |
+| Write the wiki and a journal post | yes | yes | no |
+| The shared profile in the prompt | yes | yes | no |
+| Add a person | yes | yes | no |
+| Shapes the shared profile from group chats | yes | yes | no |
+| Manage the roster in the viewer | yes | no | no |
+| Manage the scheduled tasks of everyone | yes | no | no |
+| MCP servers | per `allow` | per `allow` | per `allow` |
 
 **Write is the only real difference.** A guest is a person you trust for a
 while: a visitor, a friend who tries Joshua. A guest reads the whole corpus and
@@ -200,9 +203,12 @@ gets that server.
 
 The `owner` is the third role, and there is normally one. An owner is a member
 everywhere a member writes: the wiki, a journal entry, their own profile, the
-shared profile from group chats. The owner alone manages the roster in the
-viewer: add a person, set a sign-in secret, change a role, and take a person
-off the roster. Those four are the `/api/v1/admin/*` routes, which refuse a
+shared profile from group chats. Two things are the owner's alone: the roster
+in the viewer, and the scheduled tasks of everyone. An instance with no owner
+keeps working with members only; nobody manages the roster from the viewer,
+and every person manages their own scheduled tasks. The owner alone manages
+the roster in the viewer: add a person, set a sign-in secret, change a role,
+and take a person off the roster. Those four are the `/api/v1/admin/*` routes, which refuse a
 member and a guest before any call to core, and which reach core's
 `/admin/people` routes with the `viewer` fleet token. Core admits `viewer`
 there, and on no other admin route, because it is one of `AUTH_CALLERS`: the
@@ -395,6 +401,51 @@ document page. The chat frames the document page itself, with no `sandbox` on
 that outer frame, because the comment form of the viewer needs its cookie and
 its CSRF token. So the isolation of an HTML artifact is the policy of this
 address and the `sandbox` of the inner frame.
+
+## Scheduled tasks
+
+A scheduled task belongs to a person, and the owner of a task is a person id
+that core writes from the verified person of the turn (`deps.person_id`),
+never from the message text. A task also carries its own delivery channel:
+where the fired turn goes, which is the channel that made the task until the
+person moves it.
+
+- Joshua owns every scheduled task. A person manages the tasks they own, on
+  every channel: a task made on Telegram is listed, changed, and cancelled
+  from the viewer, and it still fires on Telegram.
+- A member and a guest manage their own tasks and nobody else's. Another
+  person's task is "no task you can manage", whether they list it, update it,
+  pause it, resume it, or cancel it.
+- A person with the `owner` role manages the tasks of everyone, and the
+  listing names the owner of each task.
+- A turn with no verified person manages the tasks of its own conversation
+  alone. So a recurring task of a group thread or a shared workspace still
+  stops itself, and reaches no task of a person.
+
+A speaker of a shared room is a person id like any other. A task that the
+voice of a room creates belongs to that speaker, `house` by default, so anyone
+who speaks in the room manages it and no single human owns it. Core cannot
+tell such a speaker from one human today, which is the limit of this rule.
+
+## A person's history, and a shared place
+
+`search_history` and `read_history` read the whole history of the person who
+talks, across channels and workspaces, because a person's conversation is
+spread over all of them. One rule limits the scope, and it is the rule of the
+place the turn runs in:
+
+- a group channel and a shared workspace hold other people's words. A read
+  there returns the rows of that place alone, and never reaches the person's
+  private history;
+- a one-to-one channel and a personal workspace reach every one-to-one channel
+  and personal workspace of that person, and no shared place.
+
+So a shared place never leaks a private conversation, and a private place
+never leaks a shared one. Neither tool takes a conversation, a channel, or a
+person: the scope comes from the verified person and the channel of the turn,
+so a message that names another person's conversation changes nothing. The
+store query takes the list of conversations the rule returns and nothing else.
+`memory.md` has the `scope` argument and the shape of a result.
 
 ## Secrets
 
