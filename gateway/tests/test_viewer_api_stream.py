@@ -9,6 +9,7 @@ them, and the hub itself.
 
 from __future__ import annotations
 
+import asyncio
 import textwrap
 
 import httpx
@@ -413,3 +414,41 @@ async def test_a_feed_publishes_nothing_before_the_turn_has_an_id(monkeypatch) -
     assert first["turnId"] == "t-9"
     subscriber.close()
     assert await subscriber.get() is None
+
+
+# -- the running charm ------------------------------------------------------
+
+
+async def test_the_watcher_sends_the_charm_that_changed_and_nothing_else(monkeypatch) -> None:
+    """The socket reads the charm of its thread and offers one ``status`` event
+    for each change: the same charm twice is one event, a read that core did
+    not answer is none, and the charm that has gone is a null ``running``."""
+    charm = {"label": "Waiting on the developer run", "since": "2026-01-01T10:00:00+00:00"}
+    reads = [charm, dict(charm), stream._UNREAD, None, None]
+
+    async def answers(person: str, reference: str):
+        return reads.pop(0) if reads else stream._UNREAD
+
+    monkeypatch.setattr(stream, "_charm", answers)
+    monkeypatch.setattr(stream, "CHARM_S", 0.0)
+    hub = viewer_stream.Hub()
+    subscriber = hub.subscribe("workspace:w-shared")
+    watcher = asyncio.create_task(stream._watch_charm(subscriber, "alex", "plan", "w-shared"))
+    first = await subscriber.get()
+    gone = await subscriber.get()
+    watcher.cancel()
+    assert first is not None and gone is not None
+    assert first["type"] == "status" and first["running"] == charm
+    assert first["workspace"] == "w-shared" and first["row"] is None
+    assert gone["type"] == "status" and gone["running"] is None
+
+
+def test_a_workspace_screen_gets_the_charm_of_its_thread(client, core, monkeypatch) -> None:
+    """A long job of the workspace runs, so the socket of that thread says so
+    with no call of the screen's own."""
+    monkeypatch.setattr(stream, "CHARM_S", 0.01)
+    core.answer = httpx.Response(200, json={**SHARED, "running": {"label": "Still thinking"}})
+    with client.websocket_connect(f"{SOCKET}?workspace=plan", headers=cookie(ALEX)) as socket:
+        (status,) = events_of(socket, 1)
+    assert status["type"] == "status"
+    assert status["running"] == {"label": "Still thinking"}
