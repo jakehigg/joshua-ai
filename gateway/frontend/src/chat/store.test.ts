@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { HistoryMessage, HistoryPage } from "../api/client";
+import type { HistoryMessage, HistoryPage, Running } from "../api/client";
 import type { LiveEvent, LiveRow } from "../api/stream";
 import {
   EMPTY_VIEW,
   appendMessage,
   applyLive,
   applyReady,
+  applyStatus,
   fromServer,
   keepLocal,
   prependOlder,
@@ -289,6 +290,41 @@ describe("pending and files in the view", () => {
     const files = [{ name: "a.jpg", mime: "image/jpeg", url: "/api/v1/files/wiki/a.jpg" }];
     expect(fromServer(row(4, { attachments: files })).attachments).toEqual(files);
     expect("attachments" in fromServer(row(5))).toBe(false);
+  });
+});
+
+describe("the running charm of the thread", () => {
+  const charm = { label: "Waiting on the developer run", since: "2026-01-01T10:00:00Z" };
+  const event = (type: LiveEvent["type"], extra: Partial<LiveEvent> = {}): LiveEvent => ({
+    type,
+    chat: "alex",
+    workspace: "w-1",
+    turnId: "t-1",
+    client: "c-other",
+    row: null,
+    ...extra,
+  });
+  const status = (running: Running | null): LiveEvent => event("status", { running });
+
+  it("goes on screen while the job runs and off when it ends", () => {
+    const working = applyStatus(EMPTY_VIEW, status(charm));
+    expect(working.running).toEqual(charm);
+    // The end of the last job carries null, which takes the line away.
+    expect(applyStatus(working, status(null)).running).toBeNull();
+  });
+
+  it("changes nothing on another event, and survives an older page", () => {
+    const working = applyStatus(EMPTY_VIEW, status(charm));
+    expect(applyStatus(working, event("done"))).toBe(working);
+    // A `status` with no charm of its own, from a client of a later release.
+    expect(applyStatus(working, event("status"))).toBe(working);
+    expect(prependOlder(working, page([1])).running).toEqual(charm);
+  });
+
+  it("is what the newest page says", () => {
+    const working = applyStatus(EMPTY_VIEW, status(charm));
+    expect(reconcile(working, page([1])).running).toBeNull();
+    expect(reconcile(working, { ...page([1]), running: charm }).running).toEqual(charm);
   });
 });
 
