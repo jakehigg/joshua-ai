@@ -265,3 +265,22 @@ def test_a_job_with_no_id_still_says_that_it_is_running() -> None:
     what the charm means."""
     marks = charms([row()], None, addon_of(job(id="")))
     assert marks[WS] == vw.Charm(vw.WORKING, "a developer task is running")
+
+
+def test_a_long_job_of_the_workspace_gives_the_charm_its_line() -> None:
+    """Core says ``running`` on the row while a long job of the workspace has
+    not ended, and the name of the workspace then says what the thread says."""
+    rows = [row(running={"label": "Waiting on the developer run", "since": "2026-01-01T10:00:00Z"})]
+    assert charms(rows, None)[WS] == vw.Charm(vw.WORKING, "Waiting on the developer run")
+    # Two jobs are one charm, because core answers one `running` for the row.
+    assert len(charms(rows, None)) == 1
+    # A row with no job of its own, and a charm with no line, say nothing.
+    assert charms([row(running=None)], None) == {}
+    assert charms([row(running={"label": " "})], None) == {}
+
+
+def test_a_long_job_and_an_assignment_of_one_workspace_are_one_charm() -> None:
+    """Both sources say working, and the workspace carries one charm."""
+    rows = [row(running={"label": "Waiting on the developer run"})]
+    marks = charms(rows, client_of(in_progress=[waiting()]))
+    assert marks[WS] == vw.Charm(vw.WORKING, "Waiting on the developer run")

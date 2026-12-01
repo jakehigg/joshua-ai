@@ -37,6 +37,14 @@ thread, and a ``ping`` every ``PING_S`` seconds, so a proxy with a read
 timeout keeps it open and a client with no event knows the line is dead. The
 server reads nothing from the client: a frame from the browser is ignored, and
 a close ends the socket.
+
+**The running charm.** A workspace thread also carries one ``status`` event
+whenever the running charm of the workspace changes: the line that says that
+Joshua is still working on a long job, and ``null`` once the job has ended
+(``core/joshua_core/workspace_jobs.py``). Core owns the charm and calls no
+screen, so the socket reads it from core every :data:`CHARM_S` seconds and
+sends what changed, down this one socket. A read that does not answer leaves
+the charm as the screen has it.
 """
 
 from __future__ import annotations
@@ -66,6 +74,15 @@ logger = get_logger("viewer.stream")
 # A ``ping`` event goes out after this long with nothing to send.
 PING_S = 25.0
 
+# How long a workspace socket waits between two reads of the running charm of
+# its thread. A job starts and ends in core, which calls no screen, so this is
+# how late the charm of an open screen can be.
+CHARM_S = 5.0
+
+# The charm of a read that core did not answer. It is neither a charm nor the
+# absence of one, so the socket sends nothing and asks again.
+_UNREAD = object()
+
 NO_SESSION = 4401
 NOT_YOURS = 4403
 UNKNOWN_PERSON = 4404
@@ -73,8 +90,8 @@ BAD_WORKSPACE = 4422
 UNREACHABLE = 4503
 
 
-async def _workspace_id(person: str, reference: str) -> str | int:
-    """The id of the workspace ``reference`` names for ``person``.
+async def _workspace(person: str, reference: str) -> dict[str, Any] | int:
+    """The workspace ``reference`` names for ``person``, as core answers it.
 
     An int is the close code of a refusal: core did not give that person the
     workspace, or it could not be asked. The screen then polls, as a browser
@@ -97,8 +114,25 @@ async def _workspace_id(person: str, reference: str) -> str | int:
         answer: Any = response.json()
     except ValueError:
         return UNREACHABLE
-    found = answer.get("id") if isinstance(answer, dict) else None
+    return answer if isinstance(answer, dict) else UNREACHABLE
+
+
+async def _workspace_id(person: str, reference: str) -> str | int:
+    """The id of the workspace ``reference`` names for ``person``, or a code."""
+    answer = await _workspace(person, reference)
+    if isinstance(answer, int):
+        return answer
+    found = answer.get("id")
     return found if isinstance(found, str) and found else UNREACHABLE
+
+
+async def _charm(person: str, reference: str) -> Any:
+    """The running charm of a workspace, None when none runs, or :data:`_UNREAD`."""
+    answer = await _workspace(person, reference)
+    if isinstance(answer, int):
+        return _UNREAD
+    found = answer.get("running")
+    return found if isinstance(found, dict) else None
 
 
 async def _keys(socket: WebSocket, person: Person) -> tuple[str, ...] | int:

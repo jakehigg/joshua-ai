@@ -497,37 +497,6 @@ class SnapshotResponse(_Model):
     fetched_at: str
 
 
-# The path of the gateway route that pushes the running charm of a workspace
-# to the chat sockets of its thread. Core calls it when a long job of a
-# workspace starts and when it ends.
-CHAT_STATUS_PATH = "/v1/chat/status"
-# The most characters of the line a charm says.
-CHAT_STATUS_MAX_LABEL_CHARS = 200
-
-
-class RunningCharm(_Model):
-    """The persistent running charm of a chat: Joshua is still working.
-
-    ``label`` is the one line the charm says, and ``since`` is when the oldest
-    job behind it started, in ISO 8601. The charm carries no kind of job and no
-    count: several jobs at once are one charm.
-    """
-
-    label: str = Field(min_length=1, max_length=CHAT_STATUS_MAX_LABEL_CHARS)
-    since: str = ""
-
-
-class ChatStatusRequest(_Model):
-    """The body of the gateway ``POST /v1/chat/status``.
-
-    ``workspace`` is the id of the workspace whose thread the charm belongs
-    to. ``running`` is the charm, or None once nothing of the workspace runs.
-    """
-
-    workspace: str = Field(min_length=1, max_length=200)
-    running: RunningCharm | None = None
-
-
 # The path of the gateway web search route, and the limits of its shapes.
 WEB_SEARCH_PATH = "/v1/search"
 WEB_SEARCH_MAX_QUERY_CHARS = 500

@@ -28,22 +28,18 @@ A turn of the thread and a subagent that runs in the background have their own
 indicator already (``engine/manager.py`` ``pending_for``), and the chat draws
 one element for both: there is no second charm for either.
 
-The charm reaches an open chat screen over the chat socket of the viewer: core
-calls the gateway's ``POST /v1/chat/status`` on each start and each end
-(:func:`announce`), and the gateway publishes it to every socket of that
-thread. The call is best-effort: a gateway that is away leaves the charm to
-the next read of the thread, and never fails a job.
+Every read of the workspace carries the charm as it stands: the thread
+(``GET /v1/transcript``) and each workspace route answer ``running``, the
+charm or null. An open chat screen gets it over its own chat socket, which
+reads the charm of its thread from here and sends what changed
+(``gateway/joshua_gateway/viewer_api/stream.py``): core calls no screen.
 """
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
-import httpx
-from joshua_shared.contracts import CHAT_STATUS_PATH
-from joshua_shared.http import FleetClient
 from joshua_shared.log import get_logger
 
 from joshua_core.store.models import Workspace, WorkspaceJob
@@ -71,13 +67,6 @@ FAILED = "failed"
 # The line the thread gets when a job fails. It says what failed and why.
 FAILED_LINE = "A job of this workspace failed: {detail}"
 FAILED_NO_DETAIL = "A job of this workspace failed. It gave no reason."
-
-# How long the push of the charm to the viewer may take. It is one line on a
-# socket, so a gateway that does not answer quickly is a gateway that is away.
-PUSH_TIMEOUT_S = 2.0
-
-GATEWAY_URL_ENV = "GATEWAY_URL"
-CORE_TOKEN_ENV = "JOSHUA_TOKEN_CORE"
 
 
 def _clean(value: str | None, limit: int) -> str:
@@ -137,7 +126,6 @@ async def start(
             "job": job.id,
         }
     )
-    await announce(repo, workspace)
     return job
 
 
@@ -178,7 +166,6 @@ async def end(
     )
     if said == FAILED:
         await _failed_line(repo, workspace, reason)
-    await announce(repo, workspace)
     return ended
 
 
@@ -205,7 +192,6 @@ async def ended_by_event(repo: Repo, workspace: Workspace, text: str) -> list[Wo
                 "jobs": len(ended),
             }
         )
-        await announce(repo, workspace)
     return ended
 
 
@@ -222,25 +208,3 @@ async def _failed_line(repo: Repo, workspace: Workspace, detail: str) -> None:
         await repo.add_transcript(conversation.id, "inject", text, meta={"event": True})
     except Exception as exc:  # noqa: BLE001 — the feedback never fails the end
         logger.warning({"message": "failed job line not written", "error": type(exc).__name__})
-
-
-async def announce(repo: Repo, workspace: Workspace) -> None:
-    """Push the charm of ``workspace`` to the chat screens of its thread.
-
-    The gateway holds the chat sockets, so core tells it the charm as it
-    stands. Nothing here raises: with no gateway address, no token, or no
-    answer, the charm is what the next read of the thread says.
-    """
-    base = os.environ.get(GATEWAY_URL_ENV, "").strip()
-    token = os.environ.get(CORE_TOKEN_ENV, "").strip()
-    if not base or not token:
-        return
-    body: dict[str, Any] = {
-        "workspace": workspace.id,
-        "running": await running_charm(repo, workspace),
-    }
-    try:
-        async with FleetClient(base, token, PUSH_TIMEOUT_S) as client:
-            await client.request("POST", CHAT_STATUS_PATH, json=body)
-    except httpx.HTTPError as exc:
-        logger.info({"message": "charm not pushed", "error": type(exc).__name__})
