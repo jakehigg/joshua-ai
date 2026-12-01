@@ -8,13 +8,11 @@ oldest first.
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-import httpx
 import pytest
 from joshua_core import workspace_jobs
 from joshua_core.store.models import Workspace, WorkspaceJob
@@ -94,13 +92,6 @@ class JobRepo:
 @pytest.fixture
 def repo() -> JobRepo:
     return JobRepo()
-
-
-@pytest.fixture(autouse=True)
-def _no_gateway(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No gateway address, so a test never pushes the charm over HTTP."""
-    monkeypatch.delenv(workspace_jobs.GATEWAY_URL_ENV, raising=False)
-    monkeypatch.delenv(workspace_jobs.CORE_TOKEN_ENV, raising=False)
 
 
 async def test_a_started_job_lights_the_charm_with_its_line(repo: JobRepo) -> None:
@@ -223,46 +214,3 @@ async def test_the_charm_of_a_workspace_in_a_list_says_the_one_line() -> None:
         "since": "",
     }
     assert workspace_jobs.charm_if_running(False) is None
-
-
-async def test_the_charm_is_pushed_to_the_viewer_on_a_start_and_an_end(
-    repo: JobRepo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    sent: list[dict[str, Any]] = []
-
-    async def record(self: Any, request: httpx.Request, **_: Any) -> httpx.Response:
-        sent.append(
-            {
-                "path": request.url.path,
-                "bearer": request.headers.get("authorization"),
-                "body": json.loads(request.content),
-            }
-        )
-        return httpx.Response(200, json={"ok": True})
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", record)
-    monkeypatch.setenv(workspace_jobs.GATEWAY_URL_ENV, "http://gateway:8080")
-    monkeypatch.setenv(workspace_jobs.CORE_TOKEN_ENV, "core-token")
-
-    await workspace_jobs.start(repo, _ws(), "developer", ref="task-7", label="The developer run")
-    await workspace_jobs.end(repo, _ws(), kind="developer", ref="task-7")
-    assert [one["path"] for one in sent] == ["/v1/chat/status", "/v1/chat/status"]
-    assert sent[0]["bearer"] == "Bearer core-token"
-    assert sent[0]["body"] == {
-        "workspace": WS_ID,
-        "running": {"label": "The developer run", "since": START.isoformat()},
-    }
-    assert sent[1]["body"] == {"workspace": WS_ID, "running": None}
-
-
-async def test_a_gateway_that_is_away_never_fails_a_job(
-    repo: JobRepo, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def refuse(self: Any, request: httpx.Request, **_: Any) -> httpx.Response:
-        raise httpx.ConnectError("no gateway", request=request)
-
-    monkeypatch.setattr(httpx.AsyncClient, "send", refuse)
-    monkeypatch.setenv(workspace_jobs.GATEWAY_URL_ENV, "http://gateway:8080")
-    monkeypatch.setenv(workspace_jobs.CORE_TOKEN_ENV, "core-token")
-    job = await workspace_jobs.start(repo, _ws(), "developer")
-    assert job.running

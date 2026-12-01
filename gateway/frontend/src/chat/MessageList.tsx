@@ -327,7 +327,7 @@ export function MessageList({
             </div>
           )}
           {!pending && running && (
-            <div className="reading running-charm">
+            <div className="reading">
               <Thinking label={running.label} />
             </div>
           )}

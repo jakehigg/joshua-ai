@@ -135,6 +135,30 @@ async def _charm(person: str, reference: str) -> Any:
     return found if isinstance(found, dict) else None
 
 
+async def _watch_charm(
+    subscriber: viewer_stream.Subscriber, person: str, reference: str, workspace: str
+) -> None:
+    """Read the running charm of one workspace and send what changed.
+
+    The loop offers the ``status`` event to this socket alone, so each screen
+    of the thread reads its own charm and a read that failed costs no other
+    screen anything. It starts with the charm unknown, so the first read sends
+    what it finds, the charm of the thread or the absence of one.
+    """
+    last: Any = _UNREAD
+    while True:
+        await asyncio.sleep(CHARM_S)
+        found = await _charm(person, reference)
+        if found is _UNREAD or found == last:
+            continue
+        last = found
+        subscriber.offer(
+            viewer_stream.event(
+                viewer_stream.STATUS, person=person, workspace=workspace, running=found
+            )
+        )
+
+
 async def _keys(socket: WebSocket, person: Person) -> tuple[str, ...] | int:
     """The thread keys this socket may read, or the close code that refuses it.
 
@@ -212,12 +236,24 @@ async def stream(socket: WebSocket) -> None:
     pushing = asyncio.create_task(
         _push(socket, subscriber, {**opened, "type": "ping"}), name="viewer-stream-push"
     )
+    # Only a workspace thread has a running charm: the main chat of a person
+    # holds no job of its own.
+    watching = (
+        [
+            asyncio.create_task(
+                _watch_charm(subscriber, person.id, workspace, workspace),
+                name="viewer-stream-charm",
+            )
+        ]
+        if workspace
+        else []
+    )
     try:
         await asyncio.wait({leaving, pushing}, return_when=asyncio.FIRST_COMPLETED)
     finally:
         subscriber.close()
         viewer_stream.hub().drop(subscriber)
-        for task in (leaving, pushing):
+        for task in (leaving, pushing, *watching):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task

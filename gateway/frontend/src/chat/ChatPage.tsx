@@ -33,10 +33,10 @@
 //
 // A long job of a workspace that the person waits on shows one charm while it
 // runs: the line the workspace gave it, at the bottom of the thread and beside
-// the name of the workspace. Core pushes a `status` event of the socket on each
-// start and each end (store.ts `applyStatus`), and the end takes the line away.
-// Several jobs at once are one charm, because core answers one for the
-// workspace.
+// the name of the workspace. The thread carries the charm, and the `status`
+// event of the socket keeps it current (store.ts `applyStatus`); the end of
+// the job takes the line away. Several jobs at once are one charm, because core
+// answers one for the workspace.
 //
 // A row another screen wrote arrives over the chat socket of the thread
 // (useLive.ts): the message of another person of a shared workspace, and
