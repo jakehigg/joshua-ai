@@ -46,6 +46,10 @@ export interface Workspace {
   // of any writer moves it. The list of the sidebar orders by it, newest
   // first (`byActivity`).
   last_activity_at?: string;
+  // When the workspace was closed, as core stamps it. Null, or absent, while
+  // it is not closed. The Profile page shows the day of it beside the title
+  // (pages/Me.tsx).
+  archived_at?: string | null;
   // Whether Joshua is working for this workspace, or something of it waits
   // for a person. Null, or absent, when neither is true. The viewer composes
   // it (`gateway/joshua_gateway/viewer_workspaces.py`); the list and the read

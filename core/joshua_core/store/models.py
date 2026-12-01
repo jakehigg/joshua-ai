@@ -150,6 +150,10 @@ class Workspace:
     # stamps this, whoever wrote it. ``updated_at`` is the last edit of the
     # row, so the list of the threads orders by this one.
     last_activity_at: datetime | None = None
+    # When the workspace was closed, and None while it is not: the change of
+    # the status to ``archived`` stamps it, and a change away from ``archived``
+    # clears it (store/repo.py).
+    archived_at: datetime | None = None
 
     @property
     def channel_id(self) -> str:

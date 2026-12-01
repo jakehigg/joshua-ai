@@ -224,6 +224,34 @@ async def test_closing_a_workspace_frees_its_name_and_keeps_its_own_slug(seeded)
     assert (await seeded.find_workspace_for("mia", shared.id)).id == shared.id
 
 
+async def test_closing_a_workspace_stamps_the_day_and_opening_it_again_clears_it(
+    client, seeded
+) -> None:
+    made = await seeded.create_workspace("alex", "Test")
+    assert made.archived_at is None
+    assert (await seeded.update_workspace(made.id, title="Test again")).archived_at is None
+
+    closed = await seeded.update_workspace(made.id, status="archived")
+    assert closed.archived_at is not None
+    # A second close keeps the day the workspace was closed, and an edit of the
+    # closed row never moves it.
+    again = await seeded.update_workspace(made.id, status="archived", goal="done")
+    assert again.archived_at == closed.archived_at
+    assert (await seeded.update_workspace(made.id, goal="done for good")).archived_at == (
+        closed.archived_at
+    )
+
+    # The stamp is on the answer the viewer reads: the Profile page says the
+    # day each closed workspace was closed.
+    answer = await client.get("/v1/workspaces", params={"person": "alex"}, headers=_h())
+    assert answer.json()["workspaces"][0]["archived_at"] == closed.archived_at.isoformat()
+
+    # A workspace that is opened again is not closed, so it carries no stamp.
+    assert (await seeded.update_workspace(made.id, status="active")).archived_at is None
+    answer = await client.get("/v1/workspaces", params={"person": "alex"}, headers=_h())
+    assert answer.json()["workspaces"][0]["archived_at"] is None
+
+
 async def test_a_slug_that_only_archived_rows_hold_names_the_newest(seeded) -> None:
     older = await seeded.create_workspace("alex", "Test")
     await seeded.update_workspace(older.id, status="archived")

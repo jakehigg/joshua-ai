@@ -189,6 +189,7 @@ def _workspace(row: dict[str, Any]) -> Workspace:
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         last_activity_at=row.get("last_activity_at"),
+        archived_at=row.get("archived_at"),
     )
 
 
@@ -1888,7 +1889,10 @@ class Repo:
         because the uniqueness of a slug holds among the live rows only
         (store/db.py): a new workspace of the same title takes the plain slug.
         The closed row keeps the slug it was created with, and stays reachable
-        at its permanent address, ``/chat/w/<id>``."""
+        at its permanent address, ``/chat/w/<id>``. The close stamps
+        ``archived_at``, which says the day the Profile page of the viewer
+        shows; a workspace that is opened again clears it. A row that is closed
+        again keeps the first stamp."""
         unknown = set(fields) - set(WORKSPACE_FIELDS)
         if unknown:
             raise ValueError(f"cannot update {sorted(unknown)}")
@@ -1899,6 +1903,12 @@ class Repo:
         for name, value in fields.items():
             sets.append(f"{name} = %s")
             args.append(Json(list(value)) if name == "servers" else value)
+        if "status" in fields:
+            sets.append(
+                "archived_at = COALESCE(archived_at, now())"
+                if fields["status"] == "archived"
+                else "archived_at = NULL"
+            )
         args.append(workspace_id)
         async with self._pool.connection() as conn:
             cur = await conn.execute(

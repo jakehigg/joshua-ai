@@ -28,7 +28,7 @@ reads them.
 | `model` | The model of the workspace. Empty keeps the model of the chat job. |
 | `notify` | `none` (default), `questions`, or `questions+finishes`. |
 | `agent` | The agent of the workspace: the slug of an agent of the library, or `""` (default) for none. It sets how Joshua writes here and the servers the thread may call. See [The agent](#the-agent). |
-| `status` | `active`, `paused`, or `archived`. `archived` means closed: it frees the name for a new workspace, and the closed row keeps its own slug. |
+| `status` | `active`, `paused`, or `archived`. `archived` means closed: it frees the name for a new workspace, and the closed row keeps its own slug. `archived_at` is the stamp of the close, and null for every other status. |
 
 An item is a link: a `kind` (`document`, `artifact`, `plan`, `wiki`,
 `tasks_project`, `task`, `assignment`, `developer_task`, `pr`, `link`, or
@@ -621,7 +621,11 @@ thread. Every row of the thread stamps it, whoever wrote the row — a person,
 Joshua, a row that normal chat injected, the text of a notification — and the
 list orders by it, newest first, so a workspace a message arrives in stands at
 the top. `updated_at` is the last edit of the workspace row, and a message
-leaves it where it was.
+leaves it where it was. A closed workspace also carries `archived_at`: when it
+was closed. The change of the status to `archived` stamps it, a second close
+keeps the first stamp, and a change away from `archived` clears it, so an open
+workspace carries null. The Profile page of the viewer shows the day of it
+beside each closed workspace.
 
 `GET /v1/workspaces` and `GET /v1/workspaces/{slug}` also give
 `turn_in_flight`: a turn of that thread has not finished. It comes from the
@@ -849,11 +853,15 @@ compose and on Kubernetes, and it adds no container.
   reserved, so no person can have it.
 - The one list of the threads is in the app sidebar, under Chat: the normal
   chat, the workspaces, "Show all", and "+ New workspace". From 760px the
-  sidebar is a column, and below it the drawer of the phone. The collapsed list
-  shows the five workspaces with the newest activity, active and paused
-  together, and the workspace on screen whatever its activity; an archived one
-  shows after "Show all" and says it is archived. "Show all" is kept on the
-  device, so the open list survives a reload. A shared workspace carries a
+  sidebar is a column, and below it the drawer of the phone. The list holds the
+  open workspaces, active and paused together, and no closed one: the collapsed
+  list shows the five with the newest activity, and the open workspace on
+  screen whatever its activity. "Show all" is kept on the
+  device, so the open list survives a reload. The closed workspaces are on the
+  Profile page, "archived workspaces", with how many there are and the day each
+  one was closed; that list is the one route to a closed workspace, and
+  "Unarchive" there opens one again. A closed workspace still opens at its own
+  address, where a person reads the thread and the items and writes no turn. A shared workspace carries a
   small two-person icon beside its name, in the list and in the header of the
   workspace; the icon is the only mark, and no row says "Shared". A workspace
   whose thread holds rows the person has not read shows the count after the

@@ -6,6 +6,18 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **The list of the threads holds your open workspaces, and the Profile page
+  holds the closed ones.** The rail under Chat no longer carries an archived
+  workspace, so the threads you work in are the list, and a person who closes
+  a workspace every week keeps a short one. "Archived workspaces" on the
+  Profile page names how many you have closed and lists each one with the day
+  it was closed and a link to its thread. A closed workspace still opens at
+  its own address, where you read the thread and the items and write no new
+  turn, and "Unarchive" on the Profile page, or in the header of the
+  workspace, opens it again. The schema adds `workspaces.archived_at`, which
+  the first start after the update fills from the last edit of each closed
+  workspace. See [workspaces.md](workspaces.md#the-viewer).
+
 - **A workspace chat shows that Joshua is still working on a long job.** When
   Joshua starts work that takes a while in a workspace — a developer run, an
   assignment, a reading subagent — the chat says so in one line at the bottom

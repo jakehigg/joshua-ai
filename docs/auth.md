@@ -220,6 +220,11 @@ signs in changes three things about themselves there:
 - **Journal entries about you.** `auto`, `ask`, or `off`: the `journal`
   consent of your roster entry.
 
+The page also lists your **archived workspaces**: how many there are, the day
+each one was closed, and a link that opens its thread. It is the one route to
+a closed workspace, because the list of the threads under Chat holds the open
+ones only. A closed workspace is read-only, and "Unarchive" opens it again.
+
 A person cannot change their own name, role, or handles. The owner changes a
 role under Admin → Users.
 
