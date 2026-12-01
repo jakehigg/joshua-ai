@@ -31,8 +31,8 @@ one element for both: there is no second charm for either.
 Every read of the workspace carries the charm as it stands: the thread
 (``GET /v1/transcript``) and each workspace route answer ``running``, the
 charm or null. An open chat screen gets it over its own chat socket, which
-reads the charm of its thread from here and sends what changed
-(``gateway/joshua_gateway/viewer_api/stream.py``): core calls no screen.
+reads the charm of its thread from here and sends what changed: core calls no
+screen.
 """
 
 from __future__ import annotations

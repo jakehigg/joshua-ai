@@ -41,9 +41,9 @@ a close ends the socket.
 **The running charm.** A workspace thread also carries one ``status`` event
 whenever the running charm of the workspace changes: the line that says that
 Joshua is still working on a long job, and ``null`` once the job has ended
-(``core/joshua_core/workspace_jobs.py``). Core owns the charm and calls no
-screen, so the socket reads it from core every :data:`CHARM_S` seconds and
-sends what changed, down this one socket. A read that does not answer leaves
+(core's workspace jobs). Core owns the charm and calls no screen, so the
+socket reads it from core every :data:`CHARM_S` seconds and sends what
+changed, down this one socket. A read that does not answer leaves
 the charm as the screen has it.
 """
 

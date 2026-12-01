@@ -37,9 +37,9 @@ file is on that screen as well, after a reload.
 
 ``status`` carries no row either. It is the running charm of a workspace
 thread: one long job of the workspace has started and has not ended
-(``core/joshua_core/workspace_jobs.py``). Core owns the charm and calls no
-screen, so the socket of the thread reads it from core and offers this event
-when it changes (``viewer_api.stream``). It has ``running``, the charm or null:
+(core's workspace jobs). Core owns the charm and calls no screen, so the
+socket of the thread reads it from core and offers this event when it changes
+(``viewer_api.stream``). It has ``running``, the charm or null:
 
     {"v": 1, "type": "status", "chat": "", "workspace": "w-1",
      "turnId": "", "client": "", "row": null,

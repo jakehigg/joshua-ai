@@ -3,9 +3,8 @@
 A workspace carries one charm wherever its name shows, next to the two-person
 mark of a shared one: Joshua is **working** for this workspace, or something
 of it is **waiting** for a person. Working is a long job of the workspace that
-has not ended, which core answers as ``running`` on each workspace
-(``core/joshua_core/workspace_jobs.py``), or a turn of its thread that has not
-finished. Waiting is a question of an assignment or
+has not ended, which core answers as ``running`` on each workspace, or a turn
+of its thread that has not finished. Waiting is a question of an assignment or
 of a developer task, which the person answers. An unstarted draft is not a
 question, so a workspace whose only open item is a draft carries no charm. A
 workspace with nothing running and nothing waiting carries no charm. The charm

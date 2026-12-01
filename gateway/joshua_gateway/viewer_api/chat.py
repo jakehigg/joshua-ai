@@ -58,8 +58,8 @@ still running. It lives in core, so a reload or a closed tab never loses one.
 
 The answer of a workspace thread also carries ``running``: ``{label, since}``
 while a long job of that workspace has not ended, and ``null`` otherwise. It
-is the running charm of the chat, and core owns it
-(``core/joshua_core/workspace_jobs.py``). Every other thread has ``null``.
+is the running charm of the chat, and core owns it. Every other thread has
+``null``.
 
 ``GET /api/v1/chat/<person>/held`` lists them (``{held: [{id, text, at,
 attachments}]}``, each attachment ``{name, mime}``), ``POST`` adds one
@@ -1000,9 +1000,9 @@ def map_pending(value: Any) -> dict[str, Any] | None:
 def map_running(value: Any) -> dict[str, Any] | None:
     """The running charm of a workspace thread, or None.
 
-    A long job of the workspace has not ended, and the thread says so until it
-    does (``core/joshua_core/workspace_jobs.py``). ``label`` is the one line
-    the charm says and ``since`` when the oldest job behind it started.
+    A long job of the workspace has not ended, and the thread says so until
+    it does. ``label`` is the one line the charm says and ``since`` when the
+    oldest job behind it started.
     """
     if not isinstance(value, dict) or not isinstance(value.get("label"), str):
         return None
