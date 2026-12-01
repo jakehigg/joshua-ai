@@ -15,6 +15,7 @@ import httpx
 import pytest
 from engine_fakes import FakeComposer, fake_derive_profile
 from fastapi import FastAPI
+from joshua_core import workspace_jobs
 from joshua_core.engine.manager import ConversationManager
 from joshua_core.engine.usage import Usage
 from joshua_core.engine.workspace import WorkspaceBlock
@@ -1166,6 +1167,7 @@ async def test_the_transcript_reads_a_workspace_by_slug_or_id_for_its_owner(clie
             "messages": [],
             "next_before": None,
             "pending": None,
+            "running": None,
         }
 
 
@@ -1364,6 +1366,88 @@ async def test_the_by_id_route_checks_the_caller_the_workspace_and_the_body(clie
         {**good, "url": "javascript:alert(1)"},
     ):
         assert (await client.post(path, headers=_h(GATEWAY), json=bad)).status_code == 422, bad
+
+
+# --- the running charm of a long job ------------------------------------------------------
+
+
+async def test_a_job_lights_the_charm_until_it_ends_and_two_jobs_are_one(client, seeded) -> None:
+    """The start of a long job puts the charm on the workspace and its thread,
+    two jobs at once are one charm, and the end of the last one takes it off."""
+    made = await _create(client)
+    jobs = f"/v1/workspaces/by-id/{made['id']}/jobs"
+
+    started = await client.post(
+        jobs,
+        headers=_h(GATEWAY),
+        json={"kind": "developer", "ref": "task-7", "label": "Waiting on the developer run"},
+    )
+    assert started.status_code == 200
+    assert started.json()["running"]["label"] == "Waiting on the developer run"
+
+    # The list, the read of one workspace, and the thread all carry the charm.
+    listed = (
+        await client.get("/v1/workspaces", params={"person": "alex"}, headers=_h(VIEWER))
+    ).json()
+    assert listed["workspaces"][0]["running"]["label"] == workspace_jobs.RUNNING_LABEL
+    read = await client.get(
+        f"/v1/workspaces/{made['slug']}", params={"person": "alex"}, headers=_h(VIEWER)
+    )
+    assert read.json()["running"]["label"] == "Waiting on the developer run"
+    thread = await client.get(
+        "/v1/transcript",
+        params={"channel": f"workspace:{made['id']}", "person": "alex"},
+        headers=_h(CHANNELS),
+    )
+    assert thread.json()["running"]["label"] == "Waiting on the developer run"
+
+    # A second job of another kind joins it, and the charm stays the one of the
+    # oldest job: two jobs at once are one charm.
+    await client.post(jobs, headers=_h(GATEWAY), json={"kind": "assignment", "ref": "a-3"})
+    ended = await client.post(
+        jobs + "/end", headers=_h(GATEWAY), json={"kind": "developer", "ref": "task-7"}
+    )
+    assert ended.json()["ended"] == 1
+    assert ended.json()["running"]["label"] == workspace_jobs.RUNNING_LABEL
+
+    # The failed end of the last job takes the charm off and leaves a line in
+    # the thread that says what failed.
+    last = await client.post(
+        jobs + "/end",
+        headers=_h(GATEWAY),
+        json={"kind": "assignment", "ref": "a-3", "outcome": "failed", "detail": "the build broke"},
+    )
+    assert last.json() == {"ended": 1, "running": None}
+    conv = await seeded.find_conversation(f"workspace:{made['id']}", "alex")
+    rows, _ = await seeded.transcript_page(conv.id, 10, None)
+    assert [row["content"] for row in rows] == [
+        workspace_jobs.FAILED_LINE.format(detail="the build broke")
+    ]
+    assert (
+        await client.get(
+            "/v1/transcript",
+            params={"channel": f"workspace:{made['id']}", "person": "alex"},
+            headers=_h(CHANNELS),
+        )
+    ).json()["running"] is None
+
+
+async def test_the_job_routes_check_the_caller_the_workspace_and_the_body(client) -> None:
+    made = await _create(client)
+    jobs = f"/v1/workspaces/by-id/{made['id']}/jobs"
+    good = {"kind": "developer"}
+    assert (await client.post(jobs, json=good)).status_code == 401
+    assert (await client.post(jobs, headers=_h(CHANNELS), json=good)).status_code == 403
+    missing = "/v1/workspaces/by-id/22222222-2222-4222-8222-222222222222/jobs"
+    assert (await client.post(missing, headers=_h(GATEWAY), json=good)).status_code == 404
+    for bad in ({"kind": "Developer run"}, {}, {**good, "nope": 1}):
+        assert (await client.post(jobs, headers=_h(GATEWAY), json=bad)).status_code == 422, bad
+    for bad in ({"outcome": "broke"}, {"kind": "x" * 40}):
+        assert (
+            await client.post(jobs + "/end", headers=_h(GATEWAY), json=bad)
+        ).status_code == 422, bad
+    # An end with neither a kind nor a ref is the end of every job of it.
+    assert (await client.post(jobs + "/end", headers=_h(GATEWAY), json={})).json()["ended"] == 0
 
 
 # --- normal chat and workspaces -----------------------------------------------------------

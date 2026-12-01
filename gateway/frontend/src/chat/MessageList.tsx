@@ -20,6 +20,11 @@
 // message sent from another device): the list ends with the same working line,
 // and with the message of the person when the transcript does not hold it yet.
 //
+// `running` is the charm of a long job of this workspace that has not ended:
+// the list ends with the line the workspace gave it, which says what the
+// person waits on. A turn that runs says the same thing in its own line, so
+// the charm shows only while no turn and no `pending` does.
+//
 // `held` are the messages written while a turn runs. They end the list, each
 // marked as waiting, with a button that takes one back before it goes.
 // `dropped` are the messages that were not sent, after them: each shows its
@@ -31,7 +36,8 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Held as HeldRow, Pending } from "../api/client";
 import type { ChatMessage, HeldMessage } from "./store";
-import { Dropped, Held, Message, Working } from "./Message";
+import type { Running } from "../api/client";
+import { Dropped, Held, Message, Thinking, Working } from "./Message";
 import { formatStamp, needsStamp } from "./stamps";
 import { toneOf } from "./tone";
 import type { LoadStatus } from "./useHistory";
@@ -87,6 +93,8 @@ interface Props {
   loadingEarlier?: boolean;
   onLoadEarlier?: () => void;
   pending?: Pending | null;
+  /** The running charm of the thread: one long job of it has not ended. */
+  running?: Running | null;
   held?: HeldMessage[];
   onDropHeld?: (id: string) => void;
   /** The messages that were not sent, with their full text. */
@@ -117,6 +125,7 @@ export function MessageList({
   loadingEarlier = false,
   onLoadEarlier,
   pending = null,
+  running = null,
   held = [],
   onDropHeld,
   dropped = [],
@@ -315,6 +324,11 @@ export function MessageList({
           {pending && (
             <div className="reading pending-turn">
               <Working since={pending.since} waiting={pending.state === "queued"} />
+            </div>
+          )}
+          {!pending && running && (
+            <div className="reading">
+              <Thinking label={running.label} />
             </div>
           )}
           {held.map((m) => (

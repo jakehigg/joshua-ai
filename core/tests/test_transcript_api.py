@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from joshua_core.main import build_app
-from joshua_core.store.models import Conversation, Workspace
+from joshua_core.store.models import Conversation, Workspace, WorkspaceJob
 from joshua_core.store.repo import TRANSCRIPT_PAGE_MAX
 from joshua_core.transcript_api import (
     SAFE_META_KEYS,
@@ -60,6 +60,11 @@ class FakeRepo:
     async def get_or_create_conversation(self, channel_id: str, person_id: str | None) -> Any:
         self.created += 1
         raise AssertionError("the transcript route must never create a conversation")
+
+    async def running_workspace_jobs(self, workspace_id: str) -> list[Any]:
+        """The long jobs of a workspace: none runs, so no thread has the charm.
+        A test of the charm gives the route its own list."""
+        return []
 
     async def transcript_page(
         self, conversation_id: str, limit: int = 50, before: int | None = None
@@ -122,7 +127,13 @@ async def _none() -> None:
 
 # --- a workspace thread ------------------------------------------------------
 
-EMPTY = {"conversation_id": None, "messages": [], "next_before": None, "pending": None}
+EMPTY = {
+    "conversation_id": None,
+    "messages": [],
+    "next_before": None,
+    "pending": None,
+    "running": None,
+}
 
 SHARED = Workspace(
     id="11111111-1111-4111-8111-111111111111",
@@ -197,6 +208,33 @@ def test_a_workspace_the_person_does_not_reach_is_empty(client: TestClient) -> N
     assert client.repo.lookups == [] and client.repo.created == 0
 
 
+def test_a_workspace_thread_carries_the_running_charm_of_its_jobs(client: TestClient) -> None:
+    """A long job of the workspace has not ended, so the read of its thread
+    says what the person waits on. Two jobs at once are one charm."""
+    _workspaces(client)
+
+    async def running(workspace_id: str) -> list[WorkspaceJob]:
+        return [
+            WorkspaceJob(
+                id="j-1",
+                workspace_id=workspace_id,
+                kind="developer",
+                label="Waiting on the developer run",
+                started_at=BASE,
+            ),
+            WorkspaceJob(id="j-2", workspace_id=workspace_id, kind="assignment", started_at=BASE),
+        ]
+
+    client.repo.running_workspace_jobs = running
+    body = _get(client, channel="workspace:solar", person="alex").json()
+    assert body["running"] == {
+        "label": "Waiting on the developer run",
+        "since": BASE.isoformat(),
+    }
+    # A normal chat has no workspace and no charm.
+    assert _get(client).json()["running"] is None
+
+
 # --- auth ------------------------------------------------------------------
 
 
@@ -255,6 +293,7 @@ def test_an_unknown_conversation_is_empty(client: TestClient) -> None:
         "messages": [],
         "next_before": None,
         "pending": None,
+        "running": None,
     }
     assert client.repo.created == 0
 

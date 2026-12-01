@@ -429,6 +429,44 @@ change on its own.
 The nightly rollover skips workspace conversations. The nightly reflection
 still reads them.
 
+## The running charm
+
+A long job of a workspace — a developer run, an assignment, a reading
+subagent, anything a job kind registers — lights one charm in the chat of that
+workspace while it runs. The charm says only that Joshua is still thinking: it
+carries no kind of job and no elapsed time, and several jobs at once are one
+charm, never several. It sits in two places: at the bottom of the thread,
+where it says what the person waits on, and beside the name of the workspace
+in the rail and the header. While it is there the name carries the charm and
+no unread count.
+
+The charm is a row of `workspace_jobs`, so a restart of core and a reload of
+the page both keep it. There is no timeout: the end of the job is what takes
+it away, and three things end a job:
+
+- the end call of the job kind, `POST /v1/workspaces/by-id/{id}/jobs/end`;
+- the event a worker posts into the thread, when it names the `ref` of a job
+  that runs;
+- Joshua, with the `job_ended` tool, for a job that reports no ref.
+
+An end with `failed` writes one line into the thread that says that the job
+failed and why, so a failure always gives the person feedback. Once the charm
+has gone, a message Joshua writes brings the unread count back in its place.
+
+Joshua lights the charm himself for the work he starts: `workspace.md` tells
+him to call `job_started` with one line saying what the person waits on, and
+to give the id of the job in `ref` so its own event ends it, or to end it with
+`job_ended`.
+
+A turn of the thread and a subagent that runs in the background have their own
+indicator already, and the chat draws one element for both: there is no second
+charm for either.
+
+The thread carries the charm as it stands (`GET /v1/transcript` answers
+`running`), and the chat socket of an open screen keeps it current with a
+`status` event ([contracts.md](contracts.md)). Core owns the charm and calls no
+screen: the socket reads it from core.
+
 ## Tools
 
 The `workspace` builtin server has these tools.
@@ -439,6 +477,8 @@ The `workspace` builtin server has these tools.
 | `update_workspace_notes(notes)` | workspace | Replace all of the notes document, at most `workspaces.notes_max_chars` (16000) characters. A call that drops or changes a line of `## Rules` is refused. |
 | `update_workspace_notes_section(heading, text)` | workspace | Replace one `## <heading>` section of the notes document and keep the rest. A section that is not there is added at the end, and an empty text removes it. With the heading `Rules` the call may only add lines; anything else is refused. |
 | `send_to_normal_chat(text)` | workspace | Send `text` and a link to the workspace to the main chat of the person who wrote the turn. A turn with no person, a job event or a scheduled task, sends to the owner. One recipient, never the whole workspace. |
+| `job_started(label, kind?, ref?)` | workspace | Say that a long job of this workspace has started: the chat shows `label` until the job ends (see [The running charm](#the-running-charm)). `ref` is the id the job has in its own service, which lets its own event end it. |
+| `job_ended(outcome, detail?, kind?, ref?)` | workspace | Say that a long job is over, which takes the charm off. `outcome` is `done` or `failed`, and a failed job leaves one line in the thread that says what failed. No `kind` and no `ref` ends every job of the workspace. |
 | `notify_user(person, text, url?)` | shared workspace | Reach one person of this workspace: a notification on their devices, or a line and a link in their normal chat when they have none. `url` is the path the tap opens, this thread by default. A person who is not in the workspace is refused. See [Notifying one person](#notifying-one-person). |
 
 A normal chat (a direct chat that is not a workspace) has four more tools.
@@ -568,6 +608,8 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | `POST /v1/workspaces/{slug}/read` | Mark the thread read up to `turn_id`, for that person alone. |
 | `GET`, `POST /v1/workspaces/{slug}/notify` | Read or write the notify mode of that person in that workspace: `off`, `decide`, or `all`. |
 | `POST /v1/workspaces/by-id/{id}/items` | Add an item for a tool call. The gateway calls it (see Items from tools). It takes no `person`. |
+| `POST /v1/workspaces/by-id/{id}/jobs` | Register one long job of the workspace, which lights the running charm: `kind`, and the optional `ref` and `label` (see The running charm). It takes no `person`. |
+| `POST /v1/workspaces/by-id/{id}/jobs/end` | End the jobs of the workspace that match: `kind`, `ref`, `outcome` (`done` or `failed`) and `detail`. Neither a `kind` nor a `ref` ends every job of it. It takes no `person`. |
 
 `GET /v1/workspaces` gives each workspace an `unread` count: the rows of its
 thread after the `last_read_turn_id` of that person that somebody else wrote,
@@ -585,6 +627,10 @@ leaves it where it was.
 `turn_in_flight`: a turn of that thread has not finished. It comes from the
 manager's memory, so it costs no query and a restart of core clears it. The
 viewer uses it for the charm beside the name of a workspace (below).
+
+They also give `running`: the running charm of the workspace, `{"label",
+"since"}` while a long job of it has not ended and null otherwise (see The
+running charm). The viewer uses it for the same charm beside the name.
 
 `POST /v1/workspaces/{slug}/read` takes
 `{"turn_id"}`, the id of a transcript row (0 or more), and answers
@@ -860,8 +906,11 @@ rail, and the header of the workspace chat, next to the two-person icon of a
 shared one. It has two states, and a workspace with nothing running and nothing
 waiting carries no charm at all.
 
-- **Working.** Joshua has something in flight for this workspace: a turn of the
-  thread, an assignment that is running, or a developer job that has not ended.
+- **Working.** Joshua has something in flight for this workspace: a long job
+  that has not ended (see [The running charm](#the-running-charm)), a turn of
+  the thread, an assignment that is running, or a developer job that has not
+  ended. While a long job runs, the charm stands in the place of the unread
+  count, and the count comes back when the job ends.
 - **Waiting.** Something of it asks the person: an assignment that stopped with
   a question or a request, or a developer job that asked a question. A draft is
   no charm: it asks nothing, so a workspace whose only open item is a draft
@@ -875,7 +924,7 @@ charm stands for no text on screen. It is read-only: nothing on it acts.
 The viewer composes the state in `gateway/joshua_gateway/viewer_workspaces.py`,
 and `GET /api/v1/workspaces` and `GET /api/v1/workspaces/{slug}` carry it as
 `charm`: `{"state": "working" | "waiting", "reason": "..."}` or null. The
-sources are core's `turn_in_flight`, the assignments manager, which gives the
+sources are core's `running` and `turn_in_flight`, the assignments manager, which gives the
 runs and the drafts of the signed-in person with the workspace of each, and the
 developer addon, which gives its jobs with the channel each one reports to. A
 source that is not configured, or that does not answer, is left out, so the

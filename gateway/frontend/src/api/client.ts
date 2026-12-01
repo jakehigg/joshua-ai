@@ -207,6 +207,17 @@ export interface Pending {
   attachments?: FileRef[];
 }
 
+// The running charm of a workspace thread: one long job of that workspace has
+// started and has not ended, so the person waits on Joshua
+// (core/joshua_core/workspace_jobs.py). `label` is the one line the charm
+// says, and `since` is when the oldest job behind it started. It carries no
+// kind of job and no count: several jobs at once are one charm, and the end of
+// the last one takes it away.
+export interface Running {
+  label: string;
+  since: string;
+}
+
 // One message of the hold: written while a turn of the thread still ran, and
 // waiting on the server to go with the next turn.
 export interface Held {
@@ -231,6 +242,8 @@ export interface HistoryPage {
   messages: HistoryMessage[];
   nextBefore: number | null;
   pending: Pending | null;
+  // The running charm of a workspace thread, or null. Another thread has null.
+  running: Running | null;
 }
 
 export type TurnFrame =
@@ -502,6 +515,14 @@ function pendingOf(raw: unknown): Pending | null {
   };
 }
 
+export function runningOf(raw: unknown): Running | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const label = typeof r.label === "string" ? r.label.trim() : "";
+  if (label === "") return null;
+  return { label, since: typeof r.since === "string" ? r.since : "" };
+}
+
 function historyMessage(raw: unknown): HistoryMessage | null {
   if (!raw || typeof raw !== "object") return null;
   const m = raw as Record<string, unknown>;
@@ -554,13 +575,19 @@ export async function getHistory(
     if (isAbort(err)) throw err;
     throw new ConnectionLost("the history answer was not readable");
   }
-  const page = (body ?? {}) as { messages?: unknown; nextBefore?: unknown; pending?: unknown };
+  const page = (body ?? {}) as {
+    messages?: unknown;
+    nextBefore?: unknown;
+    pending?: unknown;
+    running?: unknown;
+  };
   const list = Array.isArray(page.messages) ? page.messages : [];
   return {
     messages: list.map(historyMessage).filter((m): m is HistoryMessage => m !== null),
     nextBefore:
       typeof page.nextBefore === "number" && Number.isInteger(page.nextBefore) ? page.nextBefore : null,
     pending: pendingOf(page.pending),
+    running: runningOf(page.running),
   };
 }
 

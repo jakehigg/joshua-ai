@@ -35,6 +35,19 @@ A screen that shows a placeholder for that file swaps it for the picture. The
 event reaches the screen that wrote the turn too: the placeholder of a sent
 file is on that screen as well, after a reload.
 
+``status`` carries no row either. It is the running charm of a workspace
+thread: one long job of the workspace has started and has not ended
+(core's workspace jobs). Core owns the charm and calls no screen, so the
+socket of the thread reads it from core and offers this event when it changes
+(``viewer_api.stream``). It has ``running``, the charm or null:
+
+    {"v": 1, "type": "status", "chat": "", "workspace": "w-1",
+     "turnId": "", "client": "", "row": null,
+     "running": {"label": "Joshua is still thinking", "since": "2026-12-01T09:00:00+00:00"}}
+
+A screen of that thread shows the line at the bottom of it until the event
+that carries ``null``.
+
 The hub is in this process and holds no history: it forgets an event as soon
 as it has offered it. A client that was away reads what it missed from the
 history route, so no message is lost, and a client whose queue is full loses
@@ -64,6 +77,10 @@ QUEUE_MAX = 256
 # own screen knows its events by it and shows them once.
 CLIENT_HEADER = "X-Joshua-Client"
 
+# The event of the running charm of a thread. It is the one event that carries
+# ``running``, and it carries it even when the charm is gone (``null``).
+STATUS = "status"
+
 
 def thread_key(person: str, workspace: str = "") -> str:
     """The key of one thread: a workspace, or the main chat of a person.
@@ -90,11 +107,13 @@ def event(
     client: str = "",
     row: dict[str, Any] | None = None,
     file: dict[str, Any] | None = None,
+    running: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One event of the chat socket, in the shape of ``docs/contracts.md``.
 
     ``file`` is on an ``attachment`` event alone, and no other event carries
-    the key.
+    the key. ``running`` is on a :data:`STATUS` event alone, which always
+    carries it: ``null`` says that the charm is gone.
     """
     payload: dict[str, Any] = {
         "v": EVENT_VERSION,
@@ -107,6 +126,8 @@ def event(
     }
     if file is not None:
         payload["file"] = file
+    if kind == STATUS:
+        payload["running"] = running
     return payload
 
 

@@ -70,6 +70,11 @@ When the notes say to keep working, the work goes on without the person:
 - An event from a job you started is a step of the work: report it in one
   line, then go on with the next piece.
 
+When you start a long job the person waits on — a developer run, an assignment,
+a reading subagent — call `job_started` with one line saying what they wait on;
+the chat shows it until the job ends. Give the job's id in `ref` so its own
+event ends it, or end it with `job_ended`: `done`, or `failed` with the reason.
+
 Before you say that you did not do something, or that a thing never
 happened, search the thread with `search_history`. Work from before a reset is
 not in your context, but it is in the thread.

@@ -118,6 +118,22 @@ describe("one event of the chat socket", () => {
     ).toBeNull();
   });
 
+  it("carries the running charm of the thread on a status event", () => {
+    const charm = { label: "Waiting on the developer run", since: "2026-01-01T10:00:00Z" };
+    expect(parseLive(frame({ type: "status", row: null, running: charm }))).toMatchObject({
+      type: "status",
+      row: null,
+      running: charm,
+    });
+    // The charm that has gone, and one with no line of its own, are both null,
+    // and the key is on the event whatever its value.
+    expect(parseLive(frame({ type: "status", row: null, running: null }))?.running).toBeNull();
+    expect(
+      parseLive(frame({ type: "status", row: null, running: { label: " " } }))?.running,
+    ).toBeNull();
+    expect(parseLive(frame({ type: "status", row: null }))).toHaveProperty("running", null);
+  });
+
   it("is ignored when the screen does not know it", () => {
     // Not JSON, another version of the shape, and a type of a later release.
     expect(parseLive("ping")).toBeNull();

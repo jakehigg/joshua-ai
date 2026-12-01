@@ -58,13 +58,19 @@ describe("getHistory", () => {
       ],
       nextBefore: 3,
       pending: null,
+      running: null,
     });
   });
 
   it("asks with no query when no option is given, and reads a bad cursor as null", async () => {
     const fetch = vi.fn(async () => json({ messages: "nope", nextBefore: "3" }));
     vi.stubGlobal("fetch", fetch);
-    expect(await getHistory("mia")).toEqual({ messages: [], nextBefore: null, pending: null });
+    expect(await getHistory("mia")).toEqual({
+      messages: [],
+      nextBefore: null,
+      pending: null,
+      running: null,
+    });
     expect(fetch).toHaveBeenCalledWith("/api/v1/chat/mia/history", expect.anything());
   });
 

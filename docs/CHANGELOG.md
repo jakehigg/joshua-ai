@@ -6,6 +6,22 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace chat shows that Joshua is still working on a long job.** When
+  Joshua starts work that takes a while in a workspace — a developer run, an
+  assignment, a reading subagent — the chat says so in one line at the bottom
+  of the thread, and the name of the workspace carries the same indicator in
+  the rail and the header. The line says what you are waiting on, and it stays
+  until the job ends: a reload of the page and a restart of Joshua both keep
+  it, and there is no timeout. Several jobs at once are one indicator, never
+  several.
+
+  The end of the job takes the line away, and the count of the messages
+  Joshua wrote takes its place. A job that failed leaves one line in the
+  thread that says that it failed and why, so you never wait on something that
+  has already stopped. The schema adds the table `workspace_jobs`, which the
+  first start after the update creates. Nothing is dropped. See
+  [workspaces.md](workspaces.md#the-running-charm).
+
 - **A scheduled task belongs to you, not to the channel you made it on.** A
   task now carries an owner, the person of the turn that made it, and its own
   delivery channel, where the fired turn goes. So you set a reminder on

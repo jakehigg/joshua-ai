@@ -7,6 +7,8 @@ channels app over an ``httpx.ASGITransport``. No DB, no SDK, no network.
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,17 +29,19 @@ from joshua_core.events import (
     append_event_payload,
     build_channels_resolver,
 )
-from joshua_core.store.models import Channel, Conversation
+from joshua_core.store.models import Channel, Conversation, WorkspaceJob
 from joshua_shared.config import VoiceChannel
 from joshua_shared.contracts import Attachment, Chat, EventOptions, TurnEvent
 from joshua_shared.http import FleetClient
 
 
 class EventsFakeRepo:
-    """In-memory channels, conversations, and transcript writes."""
+    """In-memory channels, conversations, transcript writes, and workspace jobs."""
 
     def __init__(self) -> None:
         self.channels: dict[str, Channel] = {}
+        # The long jobs of a workspace, behind the running charm of its chat.
+        self.jobs: list[WorkspaceJob] = []
         self.conversations: dict[tuple[str, str | None], Conversation] = {}
         self.transcripts: list[dict[str, Any]] = []
         self._next = 0
@@ -80,6 +84,45 @@ class EventsFakeRepo:
         return await self.get_or_create_conversation(
             workspace.channel_id, None if workspace.shared else workspace.owner
         )
+
+    async def start_workspace_job(
+        self, workspace_id: str, kind: str, *, ref: str = "", label: str = ""
+    ) -> WorkspaceJob:
+        job = WorkspaceJob(
+            id=f"j-{len(self.jobs) + 1}",
+            workspace_id=workspace_id,
+            kind=kind,
+            ref=ref,
+            label=label,
+            started_at=datetime(2026, 1, 1, 10, 0, tzinfo=UTC),
+        )
+        self.jobs.append(job)
+        return job
+
+    async def end_workspace_jobs(
+        self,
+        workspace_id: str,
+        *,
+        kind: str = "",
+        ref: str = "",
+        outcome: str = "done",
+        detail: str = "",
+    ) -> list[WorkspaceJob]:
+        ended = []
+        for place, job in enumerate(self.jobs):
+            if not job.running or (kind and job.kind != kind) or (ref and job.ref != ref):
+                continue
+            self.jobs[place] = replace(
+                job,
+                ended_at=datetime(2026, 1, 1, 11, 0, tzinfo=UTC),
+                outcome=outcome,
+                detail=detail,
+            )
+            ended.append(self.jobs[place])
+        return ended
+
+    async def running_workspace_jobs(self, workspace_id: str) -> list[WorkspaceJob]:
+        return [job for job in self.jobs if job.workspace_id == workspace_id and job.running]
 
     async def add_transcript(
         self,
@@ -635,6 +678,24 @@ async def test_a_shared_workspace_event_runs_in_the_thread_of_everyone(tmp_path)
     assert manager.calls[0].conversation.person_id is None
     assert list(repo.conversations) == [(f"workspace:{WS_ID}", None)]
     assert received == []
+
+
+async def test_the_event_of_a_job_takes_the_running_charm_off(tmp_path):
+    """The end event of a job names its id, so the charm of that job goes with
+    no action of the agent, and a job that is still running keeps the charm."""
+    service, repo, manager, received = build_service(tmp_path, repo=workspace_repo())
+    await repo.start_workspace_job(WS_ID, "developer", ref="task-7", label="The developer run")
+    await repo.start_workspace_job(WS_ID, "assignment", ref="a-3", label="The assignment")
+
+    resp = await service.handle(workspace_event(text="developer task task-7 finished"))
+    await service.drain()
+
+    assert resp.status_code == 202
+    assert [job.ref for job in await repo.running_workspace_jobs(WS_ID)] == ["a-3"]
+    # An event that names no running job leaves the charm of the other one on.
+    await service.handle(workspace_event(text="nothing of a job here"))
+    await service.drain()
+    assert [job.ref for job in await repo.running_workspace_jobs(WS_ID)] == ["a-3"]
 
 
 async def test_a_workspace_event_for_an_unknown_workspace_is_refused_with_a_reason(tmp_path):

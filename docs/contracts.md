@@ -141,7 +141,7 @@ Port 8000 in the container. Compose publishes it on the host as
 | `GET /readyz` | open | | `{"ok": bool, "checks": {"db": bool, "layout": bool, "embed": bool}, "inference_overrides": int}`. `200` when ready, `503` when not; `embed` does not hold `ok` down. `inference_overrides` counts the `inference` job blocks that set `base_url` or `model`. |
 | `POST /v1/turns` | `channels` | TurnEvent | `202 {"accepted": true, "turn_id": id}`, `202 {"accepted": true, "folded": true}` when a turn of the conversation runs and the message joins the next one, `200 {"accepted": false, "reason": "duplicate"}`, `403 unknown_sender`, `429 overloaded` |
 | `POST /v1/turns/stream` | `channels`, and `laptop` for a `cli` handle | TurnEvent | SSE (below), `403 unknown_sender`, `400 {"reason": "unknown_hold_take"}` for a `held_take` that is unknown, used, or of another thread |
-| `GET /v1/transcript?channel=&person=&limit=&before=` | `channels`, `laptop` | | `{"conversation_id", "messages", "next_before"}` (below), `400 bad_request` with no `channel`, `422` for a bad `limit` or `before` |
+| `GET /v1/transcript?channel=&person=&limit=&before=` | `channels`, `laptop` | | `{"conversation_id", "messages", "next_before", "pending", "running"}` (below), `400 bad_request` with no `channel`, `422` for a bad `limit` or `before` |
 | `GET /v1/holds?channel=&person=` | `channels`, `laptop` | | `{"held": [{"id", "text", "at", "attachments"?}], "dropped": [...]}`, oldest first. An `attachments` entry is `{"name", "mime"}`, never a path. |
 | `POST /v1/holds` | `channels`, `laptop` | `{"channel", "person", "text", "attachments"?}` | `{"held": [...], "dropped": [...]}`, `400` for an empty text, `429 {"reason": "hold_full"}` past 20 messages |
 | `POST /v1/holds/take` | `channels`, `laptop` | `{"channel", "person"}` | `{"text", "held": [...], "dropped": [...]}`, plus `take_ticket` when a taken message carried a file. It empties the hold and joins the messages, in order, one per line. |
@@ -600,9 +600,16 @@ messages.
      "at": "2026-03-04T12:00:01+00:00", "meta": {"turn_id": "t-…"}}
   ],
   "next_before": 41,
-  "pending": null
+  "pending": null,
+  "running": null
 }
 ```
+
+`running` is the running charm of a workspace thread: `{"label", "since"}`
+while a long job of that workspace has not ended, and null otherwise. Every
+other thread has null. The charm is a row of the store, so a restart of core
+and a reload of the page both keep it, and the end of the job is what takes it
+away ([workspaces.md](workspaces.md)).
 
 `pending` is null when no work of the conversation is in flight. Otherwise it
 is `{"turn_id", "state", "since", "text"}`: `state` is `queued` while the turn
@@ -1037,13 +1044,14 @@ Every event is one JSON object of this shape:
 | Field | Meaning |
 |---|---|
 | `v` | the version of the shape, `1`. A client that does not know a version ignores the event. |
-| `type` | `open`, `ping`, `message`, `delta`, `done`, `error`, or `attachment`. A client ignores a type it does not know, so a later release can send another one here. |
+| `type` | `open`, `ping`, `message`, `delta`, `done`, `error`, `attachment`, or `status`. A client ignores a type it does not know, so a later release can send another one here. |
 | `chat` | the person whose thread it is, as the path names them |
 | `workspace` | the id of the workspace thread, or `null` for the main chat |
 | `turnId` | the turn the row belongs to. It is empty on `open` and `ping`. |
 | `client` | the id of the screen that sent the turn, from the `X-Joshua-Client` header of the turn route, or empty. That screen shows the rows of its own turn already and drops the events it reads back. |
-| `row` | the row, or `null` on `open`, `ping`, and `attachment` |
+| `row` | the row, or `null` on `open`, `ping`, `attachment`, and `status` |
 | `file` | on `attachment` only: `{"messageId", "attachmentId", "name", "mime", "size", "url"}`, the file that is ready to serve |
+| `running` | on `status` only: `{"label", "since"}`, the running charm of the workspace thread, or `null` once the last long job of it has ended |
 
 A row is a history row without its `id`: `{"role", "text", "status", "at", "turnId"}`,
 with `who` on the message of a person of a shared workspace, `tools` on a
@@ -1060,7 +1068,14 @@ the address of the viewer's files route. The screen swaps the placeholder of
 that file for the picture. It reaches every screen of the thread, the screen
 that sent the turn too, and it carries no path of the data volume: the gateway
 maps the path of core's `attachment` frame to the address and sends nothing
-else. `open` is the first event of an
+else.
+
+`status` is the running charm of a workspace thread: a long job of the
+workspace has started and has not ended, so the thread says what the person
+waits on until it does ([workspaces.md](workspaces.md)). Core owns the charm
+and calls no screen, so a workspace socket reads it from core every five
+seconds and sends this event when it changes. The charm that has gone is a
+`null` `running`. `open` is the first event of an
 accepted socket, and `ping` goes out after 25 s with nothing to send, so a
 proxy with a read timeout keeps the socket open. The server reads nothing from
 the client: a frame from the browser is ignored, and a close ends the socket.

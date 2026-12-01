@@ -55,6 +55,12 @@ name of the person who wrote it.
 
 The hold is the messages the person wrote while a turn of the thread was
 still running. It lives in core, so a reload or a closed tab never loses one.
+
+The answer of a workspace thread also carries ``running``: ``{label, since}``
+while a long job of that workspace has not ended, and ``null`` otherwise. It
+is the running charm of the chat, and core owns it. Every other thread has
+``null``.
+
 ``GET /api/v1/chat/<person>/held`` lists them (``{held: [{id, text, at,
 attachments}]}``, each attachment ``{name, mime}``), ``POST`` adds one
 (``{"text", "workspace"}`` as JSON, or ``multipart/form-data`` with one
@@ -991,6 +997,24 @@ def map_pending(value: Any) -> dict[str, Any] | None:
     return turn
 
 
+def map_running(value: Any) -> dict[str, Any] | None:
+    """The running charm of a workspace thread, or None.
+
+    A long job of the workspace has not ended, and the thread says so until
+    it does. ``label`` is the one line the charm says and ``since`` when the
+    oldest job behind it started.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get("label"), str):
+        return None
+    label = value["label"].strip()
+    if not label:
+        return None
+    return {
+        "label": label,
+        "since": value.get("since") if isinstance(value.get("since"), str) else "",
+    }
+
+
 def map_message(row: Any, person: str = "") -> dict[str, Any] | None:
     """Map one transcript row to the browser shape. A row with no integer id is dropped."""
     if not isinstance(row, dict) or not isinstance(row.get("id"), int):
@@ -1032,6 +1056,7 @@ def map_page(page: dict[str, Any], person: str = "") -> dict[str, Any]:
         "messages": [message for message in mapped if message is not None],
         "nextBefore": next_before if isinstance(next_before, int) else None,
         "pending": map_pending(page.get("pending")),
+        "running": map_running(page.get("running")),
     }
 
 

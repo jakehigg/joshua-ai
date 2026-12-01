@@ -36,6 +36,12 @@ client shows a placeholder for each file until the ``attachment`` event of the
 turn stream names it. A client that sees ``pending`` knows that a reply is
 coming, whatever device sent the message. The turns in flight live in memory,
 so a restart of core clears them.
+
+A workspace thread also has ``running``: ``null``, or ``{label, since}``, the
+running charm of a long job of that workspace that has not ended
+(``joshua_core.workspace_jobs``). The charm is a row of the store, so a restart
+of core and a reload of the page both keep it, and the end of the job is what
+removes it. Every other thread has ``null``.
 """
 
 from __future__ import annotations
@@ -47,6 +53,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from joshua_shared.fleet_auth import require_identity
 
+from joshua_core import workspace_jobs
 from joshua_core.store.repo import TRANSCRIPT_PAGE_MAX
 
 TRANSCRIPT_PATH = "/v1/transcript"
@@ -92,6 +99,17 @@ def message(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _empty() -> dict[str, Any]:
+    """The answer for a conversation that does not exist."""
+    return {
+        "conversation_id": None,
+        "messages": [],
+        "next_before": None,
+        "pending": None,
+        "running": None,
+    }
+
+
 def build_transcript_router() -> APIRouter:
     """The transcript router. ``channels`` and ``laptop`` may call it."""
     router = APIRouter()
@@ -113,6 +131,7 @@ def build_transcript_router() -> APIRouter:
 
         repo = request.app.state.ctx.repo
         conversation = None
+        running: dict[str, Any] | None = None
         if channel_id.startswith("workspace:"):
             # The name after the colon is the id or the slug of a workspace the
             # person reaches. Another person's workspace is as good as none.
@@ -122,21 +141,18 @@ def build_transcript_router() -> APIRouter:
                 else None
             )
             if workspace is None:
-                return JSONResponse(
-                    {"conversation_id": None, "messages": [], "next_before": None, "pending": None}
-                )
+                return JSONResponse(_empty())
             # The thread the workspace already has: the one thread of everyone
             # when it is shared, the owner's thread when it is not.
             conversation = await repo.workspace_conversation(workspace)
+            running = await workspace_jobs.running_charm(repo, workspace)
         elif thread == "main" and channel_id.startswith("cli:") and person_id:
             # The terminal and the viewer read the person's main thread.
             conversation = await repo.main_conversation(person_id)
         if conversation is None:
             conversation = await repo.find_conversation(channel_id, person_id)
         if conversation is None:
-            return JSONResponse(
-                {"conversation_id": None, "messages": [], "next_before": None, "pending": None}
-            )
+            return JSONResponse(_empty())
 
         rows, next_before = await repo.transcript_page(conversation.id, limit, before)
         manager = getattr(request.app.state.ctx, "manager", None)
@@ -147,6 +163,7 @@ def build_transcript_router() -> APIRouter:
                 "messages": [message(r) for r in rows],
                 "next_before": next_before,
                 "pending": pending,
+                "running": running,
             }
         )
 
