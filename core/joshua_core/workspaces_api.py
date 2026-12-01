@@ -18,7 +18,8 @@ checked before the body is read. A ``person`` that is not a member of
   carries ``turn_in_flight``: a turn of its thread has not finished, and
   ``running``: the charm of a long job of the workspace that has not ended.
   The viewer composes the two with the workers of the workspace into the charm
-  beside the name.
+  beside the name. A closed workspace also carries ``archived_at``, the stamp
+  of its close; it is null for every other one.
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
   ``servers``, ``notify``, ``agent``, ``members``). The slug comes from the
   title. The create also makes the channel ``workspace:<id>`` and its
@@ -293,6 +294,7 @@ def workspace_json(workspace: Workspace) -> dict[str, Any]:
         "created_at": _iso(workspace.created_at),
         "updated_at": _iso(workspace.updated_at),
         "last_activity_at": _iso(workspace.last_activity_at),
+        "archived_at": _iso(workspace.archived_at),
     }
 
 

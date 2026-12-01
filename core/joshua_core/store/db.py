@@ -303,6 +303,15 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS members JSONB NOT NULL DEFAULT '
 -- "the shared workspaces that hold this person", for the list and the reach rule.
 CREATE INDEX IF NOT EXISTS ix_workspaces_members ON workspaces USING gin (members);
 
+-- When this workspace was closed: `update_workspace` stamps it with the change
+-- of the status to `archived` and clears it when the status leaves `archived`
+-- (store/repo.py), so the Profile page of the viewer says the day each closed
+-- workspace was closed. A row closed before the column takes its `updated_at`,
+-- the nearest stamp that database holds.
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+UPDATE workspaces SET archived_at = updated_at
+WHERE status = 'archived' AND archived_at IS NULL;
+
 -- The status is part of the uniqueness of a slug: a closed (archived)
 -- workspace frees its name at once, so a new workspace of the same title takes
 -- the plain slug, while the archived row keeps the slug it was created with.

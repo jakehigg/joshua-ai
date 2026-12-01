@@ -105,17 +105,32 @@ describe("the list of the threads", () => {
     expect(names()).toEqual(["Chat", "a", "b", "+ New workspace"]);
   });
 
-  it("keeps a paused workspace in the list and holds an archived one for Show all", async () => {
-    list([at("a", 1), at("b", 2, { status: "paused" }), at("c", 3, { status: "archived" })]);
+  it("keeps a paused workspace in the list and leaves every archived one out", async () => {
+    list([
+      at("a", 1),
+      at("b", 2, { status: "paused" }),
+      ...[3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((hour) =>
+        at(`c${hour}`, hour, { status: "archived" }),
+      ),
+    ]);
     await waitFor(() => expect(screen.getByRole("link", { name: "a" })).toBeTruthy());
-    // A paused workspace is a thread a person still reads and writes in.
-    expect(names()).toEqual(["Chat", "b", "a", "Show all", "+ New workspace"]);
-    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(names()).toEqual(["Chat", "b", "a", "c", "Show less", "+ New workspace"]);
-    // The archived one says so.
-    expect(
-      screen.getByRole("link", { name: /^c/ }).querySelector(".v-chat-status")?.textContent,
-    ).toBe("archived");
+    // A paused workspace is a thread a person still reads and writes in. The
+    // ten closed ones are on the Profile page, and no row and no control of
+    // the list reaches them, so the two open threads need no "Show all".
+    expect(names()).toEqual(["Chat", "b", "a", "+ New workspace"]);
+    expect(screen.queryByRole("button", { name: "Show all" })).toBeNull();
+    expect(screen.queryByText(/archived/i)).toBeNull();
+  });
+
+  it("shows one row for a person with ten archived workspaces and one active one", async () => {
+    list([
+      at("live", 1),
+      ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((hour) =>
+        at(`old${hour}`, hour, { status: "archived" }),
+      ),
+    ]);
+    await waitFor(() => expect(screen.getByRole("link", { name: "live" })).toBeTruthy());
+    expect(names()).toEqual(["Chat", "live", "+ New workspace"]);
   });
 
   it("shows the workspace on screen, however old it is", async () => {
@@ -130,10 +145,16 @@ describe("the list of the threads", () => {
     expect(screen.getByRole("link", { name: "a" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows an archived workspace on screen, and a paused one, by its slug address", async () => {
-    list([at("a", 1, { status: "archived", owner: "alex" })], "/chat/w/alex/a");
-    await waitFor(() => expect(screen.getByRole("link", { name: /^a/ })).toBeTruthy());
-    expect(screen.getByRole("link", { name: /^a/ }).getAttribute("aria-current")).toBe("page");
+  it("marks a paused workspace on screen by its slug address", async () => {
+    list([at("a", 1, { status: "paused", owner: "alex" })], "/chat/w/alex/a");
+    await waitFor(() => expect(screen.getByRole("link", { name: "a" })).toBeTruthy());
+    expect(screen.getByRole("link", { name: "a" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("holds no row for the archived workspace on screen", async () => {
+    list([at("a", 1), at("b", 2, { status: "archived", owner: "alex" })], "/chat/w/alex/b");
+    await waitFor(() => expect(screen.getByRole("link", { name: "a" })).toBeTruthy());
+    expect(names()).toEqual(["Chat", "a", "+ New workspace"]);
   });
 
   it("keeps Show all open after a reload", async () => {

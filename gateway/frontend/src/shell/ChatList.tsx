@@ -13,16 +13,18 @@
 // job ends and Joshua has written.
 // Every link is `/chat/w/<id>`, the permanent address of a workspace.
 //
-// Which workspaces the collapsed list shows:
+// The list holds the workspaces that are open, and no closed one: the list of
+// a person who closes a workspace every week would be mostly closed threads,
+// so the Profile page lists those ("Archived workspaces", pages/Me.tsx) and is
+// the one route to them. Which of the open ones the collapsed list shows:
 //
 // - An active one and a paused one, the newest activity first, up to RECENT of
 //   them. A paused workspace is still a thread a person reads and writes in,
 //   so it stands in the list; the header of the workspace says it is paused.
 // - The workspace the person is in, always, in its place by activity or at the
-//   end of the five when it is older than all of them. The thread on screen is
-//   never missing from the list.
-// - An archived one only after "Show all", and marked as archived there, so a
-//   closed workspace is reachable and never in the way.
+//   end of the five when it is older than all of them. An open thread on
+//   screen is never missing from the list; a closed one on screen is in no
+//   row of it, and its own header says it is closed.
 //
 // "Show all" is kept in localStorage (try/catch; without it the list starts
 // collapsed), so a person who opened the whole list keeps it open after a
@@ -75,13 +77,12 @@ export default function ChatList({
   // `<space>/<slug>` address a person may have opened it at.
   const here = (w: Workspace) => pathname === linkOf(w) || pathname === refLinkOf(w);
   const open = byActivity(list.filter((w) => w.status !== "archived"));
-  const archived = byActivity(list.filter((w) => w.status === "archived"));
-  // The collapsed list: the newest five, and the workspace the person is in
-  // when it is not one of them, whatever its status.
+  // The collapsed list: the newest five, and the open workspace the person is
+  // in when it is not one of them.
   const recent = open.slice(0, RECENT);
-  const current = list.find((w) => here(w) && !recent.includes(w));
-  const shown = all ? [...open, ...archived] : current ? [...recent, current] : recent;
-  const more = open.length > RECENT || archived.length > 0;
+  const current = open.find((w) => here(w) && !recent.includes(w));
+  const shown = all ? open : current ? [...recent, current] : recent;
+  const more = open.length > RECENT;
   const showAll = (next: boolean) => {
     setAll(next);
     saveAll(next);
@@ -106,7 +107,6 @@ export default function ChatList({
         >
           <span className="v-chat-name">{w.title}</span>
           <span className="v-chat-marks">
-            {w.status === "archived" && <span className="v-chat-status">archived</span>}
             {w.shared && <SharedMark />}
             <WorkCharm charm={w.charm} />
             {(w.unread ?? 0) > 0 && !w.running && (
