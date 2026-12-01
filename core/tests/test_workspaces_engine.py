@@ -21,6 +21,7 @@ from engine_fakes import (
     make_settings,
     resolved,
 )
+from joshua_core import workspace_jobs
 from joshua_core.delivery import workspace_delivery_target
 from joshua_core.engine import workspace as ws
 from joshua_core.engine.injection import kb_context
@@ -32,7 +33,14 @@ from joshua_core.engine.types import HANDOFF_PROMPT
 from joshua_core.memory import embed as embed_module
 from joshua_core.memory.models import KbChunk
 from joshua_core.push import SendReport
-from joshua_core.store.models import Channel, Conversation, Person, Workspace, WorkspaceItem
+from joshua_core.store.models import (
+    Channel,
+    Conversation,
+    Person,
+    Workspace,
+    WorkspaceItem,
+    WorkspaceJob,
+)
 from joshua_core.store.notify import NotifyPref, default_mode
 from joshua_core.workspace_notes import read_notes, write_notes
 from joshua_shared import config as config_module
@@ -170,6 +178,8 @@ class WsRepo(FakeRepo):
         self.mains: list[str] = []
         self.others: list[Workspace] = []
         self.chat_rows: list[dict[str, Any]] = []
+        # The long jobs of the workspace, behind the running charm of its chat.
+        self.jobs: list[WorkspaceJob] = []
         # (conversation, text) of each notification written into a chat.
         self.notification_rows: list[tuple[str, str]] = []
         self.conversations: list[tuple[str, str | None]] = []
@@ -248,6 +258,35 @@ class WsRepo(FakeRepo):
     async def add_chat_row(self, conversation_id, text):
         self.chat_rows.append({"id": len(self.chat_rows) + 1, "content": text, "seen": False})
         return len(self.chat_rows)
+
+    async def start_workspace_job(self, workspace_id, kind, *, ref="", label=""):
+        job = WorkspaceJob(
+            id=f"j-{len(self.jobs) + 1}",
+            workspace_id=workspace_id,
+            kind=kind,
+            ref=ref,
+            label=label,
+            started_at=datetime(2026, 1, 1, 10, 0, tzinfo=UTC) + timedelta(minutes=len(self.jobs)),
+        )
+        self.jobs.append(job)
+        return job
+
+    async def end_workspace_jobs(self, workspace_id, *, kind="", ref="", outcome="done", detail=""):
+        ended = []
+        for place, job in enumerate(self.jobs):
+            if not job.running or (kind and job.kind != kind) or (ref and job.ref != ref):
+                continue
+            self.jobs[place] = replace(
+                job,
+                ended_at=datetime(2026, 1, 1, 11, 0, tzinfo=UTC),
+                outcome=outcome,
+                detail=detail,
+            )
+            ended.append(self.jobs[place])
+        return ended
+
+    async def running_workspace_jobs(self, workspace_id):
+        return [job for job in self.jobs if job.workspace_id == workspace_id and job.running]
 
     async def add_notification_row(self, conversation_id, text):
         self.notification_rows.append((conversation_id, text))
@@ -1338,6 +1377,65 @@ async def test_the_tools_of_a_shared_workspace_act_for_each_of_its_people(tmp_pa
     assert read_notes(_shared_ws(), tmp_path) == "n"
 
 
+# --- the running charm of the chat ----------------------------------------------------------------
+
+
+async def test_job_started_lights_one_charm_and_job_ended_takes_it_off() -> None:
+    repo = WsRepo(_ws())
+    started = await ws_tools.do_job_started(
+        _deps(repo), label="Waiting on the developer run", kind="developer", ref="task-7"
+    )
+    assert "still working" in _text(started)
+    assert await workspace_jobs.running_charm(repo, _ws()) == {
+        "label": "Waiting on the developer run",
+        "since": datetime(2026, 1, 1, 10, 0, tzinfo=UTC).isoformat(),
+    }
+    ended = await ws_tools.do_job_ended(_deps(repo), kind="developer", ref="task-7")
+    assert "off" in _text(ended)
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
+    # Nothing runs any more, so a second end says so and writes nothing.
+    assert "No job" in _text(await ws_tools.do_job_ended(_deps(repo)))
+
+
+async def test_two_jobs_of_a_workspace_are_one_charm() -> None:
+    repo = WsRepo(_ws())
+    await ws_tools.do_job_started(_deps(repo), label="The developer run", kind="developer")
+    await ws_tools.do_job_started(_deps(repo), label="The reading subagent", kind="subagent")
+    assert len(await repo.running_workspace_jobs(WS_ID)) == 2
+    charm = await workspace_jobs.running_charm(repo, _ws())
+    assert charm is not None and charm["label"] == "The developer run"
+    # The end of both is one end, and the charm goes with the last of them.
+    assert "2 job(s)" in _text(await ws_tools.do_job_ended(_deps(repo)))
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
+
+
+async def test_a_failed_job_leaves_a_line_in_the_thread() -> None:
+    repo = WsRepo(_ws())
+    await ws_tools.do_job_started(_deps(repo), label="The developer run", kind="developer")
+    await ws_tools.do_job_ended(_deps(repo), outcome="failed", detail="the branch did not build")
+    assert [(row["direction"], row["content"]) for row in repo.transcripts] == [
+        ("inject", "A job of this workspace failed: the branch did not build")
+    ]
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
+
+
+async def test_a_job_that_names_no_kind_is_a_job_of_the_agent() -> None:
+    repo = WsRepo(_ws())
+    await ws_tools.do_job_started(_deps(repo), label="Reading the logs")
+    await ws_tools.do_job_started(_deps(repo), label="Reading the logs", kind="Not A Kind!")
+    assert [job.kind for job in repo.jobs] == [ws_tools.AGENT_JOB_KIND] * 2
+
+
+async def test_only_a_workspace_chat_has_a_running_indicator() -> None:
+    repo = WsRepo(_ws())
+    normal = Channel(id="cli:alex", channel_type="cli")
+    assert "Only a workspace chat" in _text(
+        await ws_tools.do_job_started(_deps(repo, normal), label="Reading the logs")
+    )
+    assert "Only a workspace chat" in _text(await ws_tools.do_job_ended(_deps(repo, normal)))
+    assert repo.jobs == []
+
+
 # --- notify_user ---------------------------------------------------------------------------------
 
 # The clock of the notify tests: every one of them passes `now`, so the
@@ -1670,12 +1768,14 @@ def test_a_shared_workspace_adds_notify_user_to_the_tools_of_a_workspace(
         "update_workspace_notes",
         "update_workspace_notes_section",
         "send_to_normal_chat",
+        "job_started",
+        "job_ended",
         "notify_user",
         "notify_person",
     }
 
 
-def test_the_server_has_five_tools_in_a_workspace_and_six_in_normal_chat(
+def test_the_server_has_seven_tools_in_a_workspace_and_six_in_normal_chat(
     listed_tools: None,
 ) -> None:
     settings = make_settings()
@@ -1689,6 +1789,8 @@ def test_the_server_has_five_tools_in_a_workspace_and_six_in_normal_chat(
         "update_workspace_notes",
         "update_workspace_notes_section",
         "send_to_normal_chat",
+        "job_started",
+        "job_ended",
         "notify_person",
     }
     assert _names(normal) == {

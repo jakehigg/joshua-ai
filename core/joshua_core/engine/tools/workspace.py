@@ -1137,7 +1137,7 @@ def build_workspace_server(
 ) -> Any | None:
     """Build the ``workspace`` MCP server for one conversation.
 
-    A workspace thread gets five tools, and a shared one ``notify_user`` as
+    A workspace thread gets seven tools, and a shared one ``notify_user`` as
     well: a personal workspace has nobody else to reach. ``job_started`` and
     ``job_ended`` are the running charm of its chat
     (``joshua_core.workspace_jobs``). A direct chat gets

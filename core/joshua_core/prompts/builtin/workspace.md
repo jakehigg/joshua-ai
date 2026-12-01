@@ -70,15 +70,10 @@ When the notes say to keep working, the work goes on without the person:
 - An event from a job you started is a step of the work: report it in one
   line, then go on with the next piece.
 
-When you start a long job that the person then waits on — a developer task, an
-assignment, a reading subagent, anything that answers later — call
-`job_started` in the same turn, with one line that says what they wait on. The
-chat shows that line until the job ends, at the bottom of this thread and
-beside the name of this workspace, and several jobs at once are one line. Give
-the id of the job in `ref` when the job has one: the event the job sends into
-this thread then takes the line off by itself. A job that reports to you
-instead of into this thread ends with `job_ended`: `done`, or `failed` with the
-reason, which the thread then shows the person.
+When you start a long job the person waits on — a developer run, an assignment,
+a reading subagent — call `job_started` with one line saying what they wait on;
+the chat shows it until the job ends. Give the job's id in `ref` so its own
+event ends it, or end it with `job_ended`: `done`, or `failed` with the reason.
 
 Before you say that you did not do something, or that a thing never
 happened, search the thread with `search_history`. Work from before a reset is
