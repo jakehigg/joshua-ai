@@ -86,6 +86,31 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks (next_run_at) WHERE status = 'active';
 
+-- Whose task it is. A task belongs to a person and not to the channel that
+-- made it, so the person manages it from any channel. The column is plain
+-- text and references nothing: the id can name a speaker of a shared room,
+-- which is a person row today and may stop being one. NULL is a task that no
+-- person owns, and only a person with the `owner` role manages it.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS owner_id TEXT;
+-- Where the fired turn goes: a channel id. The channel that made the task by
+-- default, and a person can change it. NULL falls back to the channel of the
+-- task's conversation.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS delivery_channel_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_tasks_owner ON tasks (owner_id, next_run_at)
+    WHERE status IN ('active', 'paused');
+
+-- The one-time migration of the tasks made before a task had an owner: the
+-- person of its conversation owns it, and it fires where it fires today. A
+-- group thread has no person, so its task gets no owner. A task of a shared
+-- room's voice speaker stays that speaker's, because the speaker is the
+-- person of its conversation. Every task written since sets the delivery
+-- channel, so this statement matches no new row.
+UPDATE tasks t
+   SET owner_id = c.person_id,
+       delivery_channel_id = COALESCE(c.last_channel_id, c.channel_id)
+  FROM conversations c
+ WHERE c.id = t.conversation_id AND t.delivery_channel_id IS NULL;
+
 CREATE TABLE IF NOT EXISTS transcript (
     id              BIGSERIAL PRIMARY KEY,
     conversation_id UUID NOT NULL,
@@ -432,6 +457,21 @@ CREATE INDEX IF NOT EXISTS ix_held_message_thread
 """
 
 
+# The live tasks that no single human owns. A task of a shared room's voice
+# speaker belongs to that speaker, and a task of a group thread belongs to
+# nobody, so neither is any one person's: only a person with the `owner` role
+# manages them. `init_schema` logs these two counts when either is not zero,
+# so an operator can see how many such tasks an instance carries.
+TASK_OWNER_REPORT_SQL = """
+SELECT count(*) FILTER (WHERE ch.channel_type = 'voice') AS room_voice,
+       count(*) FILTER (WHERE t.owner_id IS NULL) AS no_owner
+  FROM tasks t
+  JOIN conversations c ON c.id = t.conversation_id
+  LEFT JOIN channels ch ON ch.id = c.channel_id
+ WHERE t.status IN ('active', 'paused')
+"""
+
+
 class Database:
     """Owns the async connection pool and exposes it to the repo."""
 
@@ -458,7 +498,19 @@ class Database:
         assert self.pool is not None, "connect() first"
         async with self.pool.connection() as conn:
             await conn.execute(SCHEMA_SQL)
+            cur = await conn.execute(TASK_OWNER_REPORT_SQL)
+            report = await cur.fetchone()
         logger.info({"message": "Schema verified"})
+        room_voice = int((report or {}).get("room_voice") or 0)
+        no_owner = int((report or {}).get("no_owner") or 0)
+        if room_voice or no_owner:
+            logger.info(
+                {
+                    "message": "scheduled tasks that no single person owns",
+                    "room_voice": room_voice,
+                    "no_owner": no_owner,
+                }
+            )
 
     async def close(self) -> None:
         if self.pool is not None:

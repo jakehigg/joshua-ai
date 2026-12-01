@@ -106,15 +106,14 @@ class GatewayFetcher:
 
 
 class TaskLister(Protocol):
-    async def list_tasks_for_person(self, person_id: str | None) -> list[Any]: ...
+    async def list_tasks_for_owner(self, owner_id: str | None) -> list[Any]: ...
 
 
 class SchedulingFetcher:
     """Run the ``list_tasks`` tool of core's scheduling server in process.
 
-    The output is a JSON list with one object per active or paused task of
-    the scope's person, or of the conversations with no person for
-    ``shared``.
+    The output is a JSON list with one object per active or paused task the
+    scope's person owns, or per task that no person owns for ``shared``.
     """
 
     def __init__(self, tasks: TaskLister):
@@ -122,7 +121,7 @@ class SchedulingFetcher:
 
     async def __call__(self, snap: Snapshot) -> Fetched:
         try:
-            tasks = await self._tasks.list_tasks_for_person(snap.person_id)
+            tasks = await self._tasks.list_tasks_for_owner(snap.person_id)
         except Exception as exc:  # noqa: BLE001 — a failed read is one failure
             return Fetched(error=f"task list failed: {type(exc).__name__}")
         items = [

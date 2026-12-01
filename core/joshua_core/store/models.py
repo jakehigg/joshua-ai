@@ -31,11 +31,11 @@ class Channel:
 
 @dataclass(frozen=True)
 class Person:
-    """A member or guest. The roster mirrors ``people``."""
+    """A member, an owner, or a guest. The roster mirrors ``people``."""
 
     id: str
     display_name: str
-    role: str = "member"  # member | guest
+    role: str = "member"  # member | owner | guest
     created_at: datetime | None = None
 
 
@@ -77,12 +77,21 @@ class ConversationRead:
 
 @dataclass(frozen=True)
 class Task:
-    """An agent-schedulable task. One live row per task."""
+    """An agent-schedulable task. One live row per task.
+
+    ``owner_id`` is whose task it is: the person of the turn that made it. It
+    can name a speaker of a shared room as well as one human.
+    ``conversation_id`` is the thread the fired turn runs in, and
+    ``delivery_channel_id`` is where the reply goes; None falls back to the
+    channel of the conversation.
+    """
 
     id: str
     conversation_id: str
     prompt: str
     next_run_at: datetime
+    owner_id: str | None = None
+    delivery_channel_id: str | None = None
     cron_expr: str | None = None
     status: str = "active"  # active | paused | completed | failed | processing
     last_run_at: datetime | None = None

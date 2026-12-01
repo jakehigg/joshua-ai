@@ -6,16 +6,19 @@ text search configuration, the page limits, and the cursor.
 
 Each query takes an explicit collection of allowed conversation ids, and a row
 of any other conversation is never returned. The ``history`` tool of core
-passes the id of the current conversation only. An external reader, such as
-an MCP server for a person, can pass the ids that its caller may read, and use
-the same functions.
+passes the conversations of the person who talks, and
+``engine.tools.history_scope`` decides which those are. An external reader,
+such as an MCP server for a person, can pass the ids that its caller may read,
+and use the same functions. ``source_label`` names the place a row comes from,
+so a reader of several conversations sees where each row was said.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Any
 
 # A reader sees a message from a person (``in``) and a reply (``out``) only.
 # A scheduled task prompt (``task``) and an event text (``inject``) are input
@@ -28,6 +31,9 @@ FAILED_STATUS = "failed"
 SILENT_REPLY = "[IGNORE]"
 # The characters that ``is_visible`` and the SQL ``btrim`` remove from each end.
 BLANK_CHARS = " \t\r\n"
+
+# The name of a conversation whose channel and workspace are both gone.
+UNKNOWN_SOURCE = "unknown"
 
 # The text search configuration of the transcript. The GIN index in
 # ``SCHEMA_SQL`` uses the same one, so the two must stay equal.
@@ -68,6 +74,23 @@ class TranscriptPage:
 
     rows: list[TranscriptRow]
     cursor: str | None
+
+
+def source_label(row: Mapping[str, Any]) -> str:
+    """The name of the place a conversation is: the title of its workspace, or
+    the name or the type of its channel.
+
+    A reader of a search over several conversations needs to know where each
+    row was said, so ``Repo.conversation_sources`` and a test fake both build
+    the name here. A row that names nothing gives ``UNKNOWN_SOURCE``.
+    """
+    title = (row.get("workspace_title") or row.get("workspace_slug") or "").strip()
+    if title:
+        return f"workspace {title}"
+    name = (row.get("channel_name") or "").strip()
+    if name:
+        return name
+    return (row.get("channel_type") or "").strip() or UNKNOWN_SOURCE
 
 
 def is_visible(direction: str, status: str | None, content: str | None) -> bool:

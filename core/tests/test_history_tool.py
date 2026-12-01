@@ -1,9 +1,14 @@
 """Offline tests for the ``history`` builtin: the scope, the limits, the pages.
 
-``FakeTranscriptRepo`` is the in-memory equivalent of ``Repo.search_transcript``
-and ``Repo.read_transcript``. It uses the same visibility rule and page rule
+``FakeTranscriptRepo`` is the in-memory equivalent of ``Repo.search_transcript``,
+``Repo.read_transcript``, ``Repo.person_conversation_ids`` and
+``Repo.conversation_sources``. It uses the same visibility rule and page rule
 (``store.transcript``), and it records the conversation ids of each call. The
 SQL of the same rules is in ``test_history_integration.py``.
+
+The privacy rule of a place (``engine.tools.history_scope``) is tested here:
+a private place reaches every private conversation of the person, a shared
+place reaches its own rows alone, and neither reaches the other.
 """
 
 from __future__ import annotations
@@ -15,7 +20,8 @@ from typing import Any
 import pytest
 from joshua_core.delivery import IGNORE_MARKER
 from joshua_core.engine.tools import ToolDeps, history
-from joshua_core.store.models import Channel, Conversation
+from joshua_core.engine.tools.history_scope import SHARED_REFUSAL, SHARED_WORKSPACE_REFUSAL
+from joshua_core.store.models import Channel, Conversation, Workspace
 from joshua_core.store.transcript import (
     SILENT_REPLY,
     TranscriptHit,
@@ -28,7 +34,13 @@ from joshua_core.store.transcript import (
 
 T0 = datetime(2026, 3, 10, 14, 0, tzinfo=UTC)
 TZ = "America/New_York"
+# Alex talks on Telegram and on the viewer, works in a workspace of their own,
+# and sits in a group chat and in a shared workspace. Mia is somebody else.
 MINE = "11111111-1111-1111-1111-111111111111"
+VIEWER = "33333333-3333-3333-3333-333333333333"
+MY_WORKSPACE = "44444444-4444-4444-4444-444444444444"
+GROUP = "55555555-5555-5555-5555-555555555555"
+SHARED_WORKSPACE = "66666666-6666-6666-6666-666666666666"
 OTHER = "22222222-2222-2222-2222-222222222222"
 
 
@@ -37,6 +49,12 @@ class FakeTranscriptRepo:
         self.rows: list[dict[str, Any]] = []
         self.search_ids: list[list[str]] = []
         self.read_ids: list[list[str]] = []
+        # conversation id -> the name of its place, as ``source_label`` builds it
+        self.sources: dict[str, str] = {}
+        # person id -> their own conversations, never a shared thread
+        self.person_conversations: dict[str, list[str]] = {}
+        self.workspaces: dict[tuple[str, str], Workspace] = {}
+        self.conversations: dict[tuple[str, str | None], str] = {}
 
     def add(
         self,
@@ -125,19 +143,68 @@ class FakeTranscriptRepo:
         ]
         return page_rows(found, max_rows=max_rows, max_chars=max_chars)
 
+    # --- the scope of a read -------------------------------------------------
 
-def _deps(repo: FakeTranscriptRepo, conversation_id: str = MINE) -> ToolDeps:
+    async def person_conversation_ids(self, person_id: str) -> list[str]:
+        return list(self.person_conversations.get(person_id, []))
+
+    async def conversation_sources(self, conversation_ids: Collection[str]) -> dict[str, str]:
+        wanted = {str(i) for i in conversation_ids}
+        return {k: v for k, v in self.sources.items() if k in wanted}
+
+    async def find_workspace_for(self, person_id: str, ref: str) -> Workspace | None:
+        return self.workspaces.get((person_id, ref))
+
+    async def find_conversation(
+        self, channel_id: str, person_id: str | None
+    ) -> Conversation | None:
+        found = self.conversations.get((channel_id, person_id))
+        if found is None:
+            return None
+        return Conversation(id=found, channel_id=channel_id, person_id=person_id)
+
+
+# The places Alex talks in. A group chat and a shared workspace are shared
+# places (``session_mode`` 'shared'); the rest are Alex's own.
+DM = Channel(id="telegram:1", channel_type="telegram", display_name="Telegram")
+VIEWER_CHANNEL = Channel(id="viewer:alex", channel_type="viewer", display_name="the viewer")
+GROUP_CHANNEL = Channel(
+    id="telegram:group",
+    channel_type="telegram",
+    display_name="the book group",
+    session_mode="shared",
+)
+MY_WS = Workspace(id="ws-mine", slug="kitchen", title="Kitchen", owner="alex")
+SHARED_WS = Workspace(
+    id="ws-shared", slug="trip", title="Trip", owner="mia", shared=True, members=("alex",)
+)
+MY_WS_CHANNEL = Channel(id=MY_WS.channel_id, channel_type="workspace")
+SHARED_WS_CHANNEL = Channel(
+    id=SHARED_WS.channel_id, channel_type="workspace", session_mode="shared"
+)
+
+
+def _deps(
+    repo: FakeTranscriptRepo,
+    conversation_id: str = MINE,
+    *,
+    channel: Channel = DM,
+    person_id: str | None = "alex",
+) -> ToolDeps:
     return ToolDeps(
         repo=repo,  # type: ignore[arg-type]
-        conversation=Conversation(id=conversation_id, channel_id="telegram:1", person_id="alex"),
-        channel=Channel(id="telegram:1", channel_type="telegram"),
+        conversation=Conversation(id=conversation_id, channel_id=channel.id, person_id=person_id),
+        channel=channel,
         tz=TZ,
-        person_id="alex",
+        person_id=person_id,
     )
 
 
 def _seed() -> FakeTranscriptRepo:
+    """Alex on Telegram, and Mia in a chat of her own."""
     repo = FakeTranscriptRepo()
+    repo.sources = {MINE: "Telegram", OTHER: "Telegram"}
+    repo.person_conversations = {"alex": [MINE], "mia": [OTHER]}
     repo.add(MINE, "in", "What paint did we pick for the kitchen?", at=T0)
     repo.add(MINE, "out", "You picked a pale green paint.", at=T0 + timedelta(minutes=1))
     repo.add(OTHER, "in", "kitchen paint kitchen paint kitchen paint", at=T0 + timedelta(hours=1))
@@ -145,44 +212,178 @@ def _seed() -> FakeTranscriptRepo:
     return repo
 
 
+def _seed_places() -> FakeTranscriptRepo:
+    """Every place Alex talks in, one message each, plus Mia's own chat."""
+    repo = FakeTranscriptRepo()
+    repo.sources = {
+        MINE: "Telegram",
+        VIEWER: "the viewer",
+        MY_WORKSPACE: "workspace Kitchen",
+        GROUP: "the book group",
+        SHARED_WORKSPACE: "workspace Trip",
+        OTHER: "Telegram",
+    }
+    # A shared place is in nobody's own conversations, as the store builds them.
+    repo.person_conversations = {"alex": [MINE, VIEWER, MY_WORKSPACE], "mia": [OTHER]}
+    repo.workspaces = {("alex", "kitchen"): MY_WS, ("alex", "trip"): SHARED_WS}
+    repo.conversations = {
+        (MY_WS.channel_id, "alex"): MY_WORKSPACE,
+        (SHARED_WS.channel_id, None): SHARED_WORKSPACE,
+    }
+    repo.add(MINE, "in", "The kitchen paint is pale green.", at=T0)
+    repo.add(VIEWER, "in", "The kitchen floor is oak.", at=T0 + timedelta(minutes=1))
+    repo.add(MY_WORKSPACE, "in", "The kitchen plan is in the notes.", at=T0 + timedelta(minutes=2))
+    repo.add(GROUP, "in", "Whose kitchen are we meeting in?", at=T0 + timedelta(minutes=3))
+    repo.add(SHARED_WORKSPACE, "in", "The kitchen of the rental.", at=T0 + timedelta(minutes=4))
+    repo.add(OTHER, "in", "Mia's own kitchen secret.", at=T0 + timedelta(minutes=5))
+    return repo
+
+
 # ── the scope ───────────────────────────────────────────────────────────────
 
 
-async def test_search_finds_a_message_of_the_current_conversation() -> None:
+async def test_search_names_the_time_and_the_place_of_each_hit() -> None:
     repo = _seed()
     text = await history.do_search_history(_deps(repo), query="paint")
     assert "pale green" in text
-    assert "[2026-03-10 10:01] you:" in text  # 14:01 UTC is 10:01 in New York
+    # 14:01 UTC is 10:01 in New York.
+    assert "[2026-03-10 10:01, Telegram] you:" in text
     assert "alex:" in text
+    assert f"every conversation of alex. Times are in {TZ}" in text
 
 
-async def test_search_never_returns_a_row_of_another_conversation() -> None:
-    """The other conversation matches the query better, and is still absent."""
-    repo = _seed()
+async def test_search_reaches_every_private_place_of_the_person() -> None:
+    """The viewer, Telegram and a personal workspace, each named as its source."""
+    repo = _seed_places()
     text = await history.do_search_history(_deps(repo), query="kitchen", limit=50)
-    assert "Secret" not in text
-    assert "kitchen paint kitchen" not in text
+    assert "pale green" in text
+    assert "oak" in text
+    assert "in the notes" in text
+    assert "the viewer]" in text
+    assert "workspace Kitchen]" in text
+    assert repo.search_ids == [[MINE, VIEWER, MY_WORKSPACE]]
+
+
+async def test_a_private_place_never_reaches_a_shared_place() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(_deps(repo), query="kitchen", limit=50)
+    assert "meeting in" not in text
+    assert "rental" not in text
+    assert GROUP not in repo.search_ids[0]
+    assert SHARED_WORKSPACE not in repo.search_ids[0]
+
+
+async def test_another_person_never_sees_the_rows_of_this_one() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(
+        _deps(repo, OTHER, person_id="mia"), query="kitchen", limit=50
+    )
+    assert "pale green" not in text
+    assert "own kitchen secret" in text
+    assert repo.search_ids == [[OTHER]]
+
+
+async def test_a_group_channel_reads_its_own_rows_only() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(
+        _deps(repo, GROUP, channel=GROUP_CHANNEL, person_id="alex"), query="kitchen", limit=50
+    )
+    assert "meeting in" in text
+    assert "pale green" not in text
+    assert "this shared conversation" in text
+    assert repo.search_ids == [[GROUP]]
+
+
+async def test_a_shared_workspace_reads_its_own_rows_only() -> None:
+    repo = _seed_places()
+    text = await history.do_read_history(
+        _deps(repo, SHARED_WORKSPACE, channel=SHARED_WS_CHANNEL, person_id="alex"),
+        start="2026-03-10",
+        end="2026-03-11",
+    )
+    assert "rental" in text
+    assert "pale green" not in text
+    assert repo.read_ids == [[SHARED_WORKSPACE]]
+
+
+async def test_a_shared_place_refuses_a_wider_scope() -> None:
+    repo = _seed_places()
+    deps = _deps(repo, GROUP, channel=GROUP_CHANNEL)
+    assert await history.do_search_history(deps, query="kitchen", scope="kitchen") == SHARED_REFUSAL
+    assert (
+        await history.do_read_history(deps, start="2026-03-10", end="2026-03-11", scope="kitchen")
+        == SHARED_REFUSAL
+    )
+    assert repo.search_ids == []
+    assert repo.read_ids == []
+
+
+async def test_a_shared_place_still_reads_here() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(
+        _deps(repo, GROUP, channel=GROUP_CHANNEL), query="kitchen", scope="here"
+    )
+    assert "meeting in" in text
+    assert repo.search_ids == [[GROUP]]
+
+
+async def test_scope_here_narrows_to_this_conversation() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(_deps(repo), query="kitchen", limit=50, scope="here")
+    assert "pale green" in text
+    assert "oak" not in text
+    assert "this conversation" in text
     assert repo.search_ids == [[MINE]]
 
 
-async def test_read_never_returns_a_row_of_another_conversation() -> None:
-    repo = _seed()
+async def test_scope_names_one_personal_workspace() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(
+        _deps(repo, VIEWER, channel=VIEWER_CHANNEL), query="kitchen", scope="kitchen"
+    )
+    assert "in the notes" in text
+    assert "oak" not in text
+    assert "workspace kitchen" in text
+    assert repo.search_ids == [[MY_WORKSPACE]]
+
+
+async def test_a_private_place_cannot_scope_to_a_shared_workspace() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(_deps(repo), query="kitchen", scope="trip")
+    assert text == SHARED_WORKSPACE_REFUSAL
+    assert repo.search_ids == []
+
+
+async def test_an_unknown_workspace_says_so() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(_deps(repo), query="kitchen", scope="attic")
+    assert text == 'I found no workspace "attic".'
+    assert repo.search_ids == []
+
+
+async def test_a_turn_with_no_verified_person_reads_its_own_conversation() -> None:
+    repo = _seed_places()
+    text = await history.do_search_history(
+        _deps(repo, MINE, person_id=None), query="kitchen", limit=50
+    )
+    assert "pale green" in text
+    assert "oak" not in text
+    assert repo.search_ids == [[MINE]]
+
+
+async def test_read_reaches_every_private_place_of_the_person() -> None:
+    repo = _seed_places()
     text = await history.do_read_history(
         _deps(repo), start="2026-03-10T00:00", end="2026-03-11T00:00"
     )
     assert "pale green" in text
-    assert "Secret" not in text
-    assert repo.read_ids == [[MINE]]
+    assert "oak" in text
+    assert "meeting in" not in text
+    assert "own kitchen secret" not in text
+    assert repo.read_ids == [[MINE, VIEWER, MY_WORKSPACE]]
 
 
-async def test_a_session_of_the_other_conversation_sees_only_its_own_rows() -> None:
-    repo = _seed()
-    text = await history.do_search_history(_deps(repo, OTHER), query="paint")
-    assert "pale green" not in text
-    assert repo.search_ids == [[OTHER]]
-
-
-async def test_a_cursor_from_another_conversation_gives_nothing() -> None:
+async def test_a_cursor_from_another_person_gives_nothing() -> None:
     repo = _seed()
     other_row = next(r["id"] for r in repo.rows if r["conversation_id"] == OTHER)
     text = await history.do_read_history(
@@ -211,14 +412,21 @@ def _tools(monkeypatch: pytest.MonkeyPatch, deps: ToolDeps) -> dict[str, Any]:
 def test_no_tool_takes_a_conversation_channel_or_person(monkeypatch: pytest.MonkeyPatch) -> None:
     tools = _tools(monkeypatch, _deps(FakeTranscriptRepo()))
     assert set(tools) == {"search_history", "read_history"}
-    assert set(tools["search_history"].input_schema["properties"]) == {"query", "limit"}
-    assert set(tools["read_history"].input_schema["properties"]) == {"start", "end", "cursor"}
+    assert set(tools["search_history"].input_schema["properties"]) == {"query", "limit", "scope"}
+    assert set(tools["read_history"].input_schema["properties"]) == {
+        "start",
+        "end",
+        "cursor",
+        "scope",
+    }
     for t in tools.values():
-        assert "this conversation only" in t.description
+        assert "Narrow it with 'scope'." in t.description
 
 
-async def test_a_scope_argument_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A model that adds an id of another conversation still reads its own."""
+async def test_a_conversation_or_a_person_in_the_arguments_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A model that names another person's conversation still reads Alex's."""
     repo = _seed()
     tools = _tools(monkeypatch, _deps(repo))
     sneaky = {"conversation_id": OTHER, "channel": "telegram:2", "person": "mia"}
@@ -254,7 +462,7 @@ async def test_failed_task_and_silent_rows_are_not_returned() -> None:
     repo.add(MINE, "inject", "kitchen sensor event", at=T0)
     repo.add(MINE, "out", IGNORE_MARKER, at=T0)
     text = await history.do_search_history(_deps(repo), query="kitchen")
-    assert text == "No message in this conversation matches."
+    assert text == "No message in every conversation of alex matches."
 
 
 # ── the limits and the pages ────────────────────────────────────────────────
@@ -383,7 +591,7 @@ async def test_an_empty_window_says_so() -> None:
     text = await history.do_read_history(
         _deps(FakeTranscriptRepo()), start="2026-03-10", end="2026-03-11"
     )
-    assert text == "No message in this conversation in this window."
+    assert text == "No message in every conversation of alex in this window."
 
 
 def test_register_wires_the_builtin() -> None:

@@ -136,10 +136,23 @@ VIEWER_PW_PREFIX = "VIEWER_PW_"
 # ``guest`` reads.
 MEMBER_ROLES = frozenset({"member", "owner"})
 
+# The role of the person who keeps the instance: the roster, and the scheduled
+# tasks of everyone.
+OWNER_ROLE = "owner"
+
 
 def is_member(role: str | None) -> bool:
     """True when ``role`` writes: ``member`` or ``owner``, never ``guest``."""
     return role in MEMBER_ROLES
+
+
+def is_owner(role: str | None) -> bool:
+    """True for the ``owner`` role alone: the person who keeps the instance.
+
+    A check that asks "may this person act for everybody" asks this one. A
+    ``member`` and a ``guest`` act for themselves.
+    """
+    return role == OWNER_ROLE
 
 
 class Person(_Model):

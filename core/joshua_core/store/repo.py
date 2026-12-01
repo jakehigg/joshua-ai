@@ -52,6 +52,7 @@ from joshua_core.store.transcript import (
     TranscriptRow,
     decode_cursor,
     page_rows,
+    source_label,
 )
 from joshua_core.store.usage_events import UsageEvent
 
@@ -159,6 +160,8 @@ def _task(row: dict[str, Any]) -> Task:
         conversation_id=str(row["conversation_id"]),
         prompt=row["prompt"],
         next_run_at=row["next_run_at"],
+        owner_id=row.get("owner_id"),
+        delivery_channel_id=row.get("delivery_channel_id"),
         cron_expr=row.get("cron_expr"),
         status=row.get("status") or "active",
         last_run_at=row.get("last_run_at"),
@@ -905,15 +908,29 @@ class Repo:
         prompt: str,
         next_run_at: datetime,
         cron_expr: str | None = None,
+        *,
+        owner_id: str | None = None,
+        delivery_channel_id: str | None = None,
     ) -> Task:
+        """Write one task. ``owner_id`` is whose task it is, and
+        ``delivery_channel_id`` is where the fired turn goes."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
-                INSERT INTO tasks (conversation_id, prompt, cron_expr, next_run_at)
-                VALUES (%s, %s, %s, %s)
+                INSERT INTO tasks
+                    (conversation_id, prompt, cron_expr, next_run_at, owner_id,
+                     delivery_channel_id)
+                VALUES (%s, %s, %s, %s, %s, %s)
                 RETURNING *
                 """,
-                (conversation_id, prompt, cron_expr, next_run_at),
+                (
+                    conversation_id,
+                    prompt,
+                    cron_expr,
+                    next_run_at,
+                    owner_id,
+                    delivery_channel_id,
+                ),
             )
             row = await cur.fetchone()
         return _task(row)
@@ -940,22 +957,22 @@ class Repo:
             rows = await cur.fetchall()
         return [_task(r) for r in rows]
 
-    async def list_tasks_for_person(self, person_id: str | None) -> list[Task]:
-        """The active and paused tasks of every conversation of ``person_id``.
+    async def list_tasks_for_owner(self, owner_id: str | None) -> list[Task]:
+        """The active and paused tasks of one owner, on every channel.
 
-        None gives the tasks of the conversations with no person, such as a
-        group chat.
+        A task belongs to the person who made it and not to the channel, so
+        this is the task list a person sees wherever they talk. None gives the
+        tasks that no person owns, such as a task of a group thread.
         """
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
-                SELECT t.* FROM tasks t
-                JOIN conversations c ON c.id = t.conversation_id
-                WHERE c.person_id IS NOT DISTINCT FROM %s
-                  AND t.status IN ('active', 'paused')
-                ORDER BY t.next_run_at
+                SELECT * FROM tasks
+                WHERE owner_id IS NOT DISTINCT FROM %s
+                  AND status IN ('active', 'paused')
+                ORDER BY next_run_at
                 """,
-                (person_id,),
+                (owner_id,),
             )
             rows = await cur.fetchall()
         return [_task(r) for r in rows]
@@ -1081,15 +1098,27 @@ class Repo:
             )
 
     async def set_task_status(
-        self, task_id: str, status: str, conversation_id: str | None = None
+        self,
+        task_id: str,
+        status: str,
+        conversation_id: str | None = None,
+        *,
+        owner_id: str | None = None,
     ) -> bool:
-        """Set a task's status, optionally only if it belongs to a conversation.
+        """Set a task's status, optionally only if it belongs to an owner or a
+        conversation.
 
-        The agent-facing tools always pass ``conversation_id`` so a task can only
-        be cancelled or paused from the conversation that owns it.
+        The agent-facing tools pass the scope of the turn: ``owner_id`` for the
+        person who talks, so they change their own tasks from any channel, and
+        ``conversation_id`` for a turn with no person. Both None changes the
+        task whoever owns it, which only a person with the ``owner`` role may
+        ask for.
         """
         clauses = ["id = %s"]
         params: list[Any] = [status, task_id]
+        if owner_id:
+            clauses.append("owner_id = %s")
+            params.append(owner_id)
         if conversation_id:
             clauses.append("conversation_id = %s")
             params.append(conversation_id)
@@ -1106,6 +1135,9 @@ class Repo:
         cron_expr: str | None = None,
         next_run_at: datetime | None = None,
         conversation_id: str | None = None,
+        *,
+        delivery_channel_id: str | None = None,
+        owner_id: str | None = None,
     ) -> bool:
         sets = []
         params: list[Any] = []
@@ -1118,11 +1150,17 @@ class Repo:
         if next_run_at is not None:
             sets.append("next_run_at = %s")
             params.append(next_run_at)
+        if delivery_channel_id is not None:
+            sets.append("delivery_channel_id = %s")
+            params.append(delivery_channel_id)
         if not sets:
             return False
-        # Conversation-scoped for the same reason as set_task_status.
+        # Owner- and conversation-scoped for the same reason as set_task_status.
         clauses = ["id = %s"]
         params.append(task_id)
+        if owner_id:
+            clauses.append("owner_id = %s")
+            params.append(owner_id)
         if conversation_id:
             clauses.append("conversation_id = %s")
             params.append(conversation_id)
@@ -1223,6 +1261,32 @@ class Repo:
             }
             for r in rows
         ]
+
+    async def conversation_sources(self, conversation_ids: Collection[str]) -> dict[str, str]:
+        """The name of the place of each conversation in ``conversation_ids``.
+
+        A search over several conversations names the source of each row, so
+        the reader knows where it was said. ``store.transcript.source_label``
+        builds each name. A conversation that the store does not hold is not
+        in the answer.
+        """
+        ids = [str(i) for i in conversation_ids]
+        if not ids:
+            return {}
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT c.id, ch.channel_type, ch.display_name AS channel_name,
+                       w.title AS workspace_title, w.slug AS workspace_slug
+                FROM conversations c
+                LEFT JOIN channels ch ON ch.id = c.channel_id
+                LEFT JOIN workspaces w ON c.channel_id = 'workspace:' || w.id::text
+                WHERE c.id = ANY(%s::uuid[])
+                """,
+                (ids,),
+            )
+            rows = await cur.fetchall()
+        return {str(row["id"]): source_label(row) for row in rows}
 
     async def search_transcript(
         self, conversation_ids: Collection[str], query: str, *, limit: int

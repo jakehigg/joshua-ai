@@ -2,9 +2,14 @@
 
 One background loop per core process. Each tick claims the due tasks (atomically,
 so a slow turn never double-fires), runs each as a turn framed as a scheduled
-firing, delivers any reply to the conversation's channel, then re-arms a cron
+firing, delivers any reply to the task's delivery channel, then re-arms a cron
 task or completes a one-time task. Orphaned ``processing`` rows from a crash are
 re-queued on boot.
+
+A task belongs to a person and carries its own delivery channel, so the person
+manages it from any channel and the firing still arrives where they asked:
+``Task.delivery_channel_id``, and the channel of the task's conversation for a
+task written before a task had one.
 """
 
 from __future__ import annotations
@@ -130,7 +135,10 @@ class Scheduler:
             logger.warning({"message": "task has no conversation; dropping", "task_id": task.id})
             await self._repo.complete_task(task.id)
             return
-        target = conv.last_channel_id or conv.channel_id
+        # The task's own delivery channel: where the person asked the firing to
+        # arrive, which is the channel that made the task until they change it.
+        # A task written before a task had one falls back to the conversation.
+        target = task.delivery_channel_id or conv.last_channel_id or conv.channel_id
         channel = await self._repo.get_channel(target)
         if channel is None:
             logger.warning(

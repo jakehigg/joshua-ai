@@ -13,7 +13,15 @@ from datetime import datetime
 from typing import Any
 
 from joshua_core.engine.types import TurnResult
-from joshua_core.store.models import Channel, Conversation, Task
+from joshua_core.store.models import Channel, Conversation, Person, Task
+
+
+def _in_scope(task: Task, conversation_id: str | None, owner_id: str | None) -> bool:
+    """The scope rule of the store: an owner or a conversation narrows the row,
+    and neither one changes the task whoever owns it."""
+    if owner_id and task.owner_id != owner_id:
+        return False
+    return not (conversation_id and task.conversation_id != conversation_id)
 
 
 class FakeTaskRepo:
@@ -21,6 +29,7 @@ class FakeTaskRepo:
         self._tasks: dict[str, Task] = {}
         self._conversations: dict[str, Conversation] = {}
         self._channels: dict[str, Channel] = {}
+        self._people: dict[str, Person] = {}
         self._next_id = 1
 
     # --- test setup --------------------------------------------------------
@@ -31,13 +40,22 @@ class FakeTaskRepo:
     def add_channel(self, channel: Channel) -> None:
         self._channels[channel.id] = channel
 
-    # --- conversations / channels -----------------------------------------
+    def add_person(self, person_id: str, role: str = "member") -> None:
+        self._people[person_id] = Person(id=person_id, display_name=person_id, role=role)
+
+    def add_task(self, task: Task) -> None:
+        self._tasks[task.id] = task
+
+    # --- conversations / channels / people ---------------------------------
 
     async def get_conversation(self, conversation_id: str) -> Conversation | None:
         return self._conversations.get(conversation_id)
 
     async def get_channel(self, channel_id: str) -> Channel | None:
         return self._channels.get(channel_id)
+
+    async def get_person(self, person_id: str | None) -> Person | None:
+        return self._people.get(person_id or "")
 
     # --- tasks -------------------------------------------------------------
 
@@ -47,6 +65,9 @@ class FakeTaskRepo:
         prompt: str,
         next_run_at: datetime,
         cron_expr: str | None = None,
+        *,
+        owner_id: str | None = None,
+        delivery_channel_id: str | None = None,
     ) -> Task:
         task_id = str(self._next_id)
         self._next_id += 1
@@ -55,6 +76,8 @@ class FakeTaskRepo:
             conversation_id=conversation_id,
             prompt=prompt,
             next_run_at=next_run_at,
+            owner_id=owner_id,
+            delivery_channel_id=delivery_channel_id,
             cron_expr=cron_expr,
             status="active",
         )
@@ -72,6 +95,14 @@ class FakeTaskRepo:
             for t in self._tasks.values()
             if (conversation_id is None or t.conversation_id == conversation_id)
             and (include_inactive or t.status in ("active", "paused"))
+        ]
+        return sorted(rows, key=lambda t: t.next_run_at)
+
+    async def list_tasks_for_owner(self, owner_id: str | None) -> list[Task]:
+        rows = [
+            t
+            for t in self._tasks.values()
+            if t.owner_id == owner_id and t.status in ("active", "paused")
         ]
         return sorted(rows, key=lambda t: t.next_run_at)
 
@@ -118,10 +149,15 @@ class FakeTaskRepo:
             )
 
     async def set_task_status(
-        self, task_id: str, status: str, conversation_id: str | None = None
+        self,
+        task_id: str,
+        status: str,
+        conversation_id: str | None = None,
+        *,
+        owner_id: str | None = None,
     ) -> bool:
         task = self._tasks.get(task_id)
-        if task is None or (conversation_id and task.conversation_id != conversation_id):
+        if task is None or not _in_scope(task, conversation_id, owner_id):
             return False
         self._tasks[task_id] = replace(task, status=status)
         return True
@@ -133,9 +169,12 @@ class FakeTaskRepo:
         cron_expr: str | None = None,
         next_run_at: datetime | None = None,
         conversation_id: str | None = None,
+        *,
+        delivery_channel_id: str | None = None,
+        owner_id: str | None = None,
     ) -> bool:
         task = self._tasks.get(task_id)
-        if task is None or (conversation_id and task.conversation_id != conversation_id):
+        if task is None or not _in_scope(task, conversation_id, owner_id):
             return False
         changes: dict[str, Any] = {}
         if prompt is not None:
@@ -144,6 +183,8 @@ class FakeTaskRepo:
             changes["cron_expr"] = cron_expr or None
         if next_run_at is not None:
             changes["next_run_at"] = next_run_at
+        if delivery_channel_id is not None:
+            changes["delivery_channel_id"] = delivery_channel_id
         if not changes:
             return False
         self._tasks[task_id] = replace(task, **changes)
