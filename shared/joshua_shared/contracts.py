@@ -419,13 +419,16 @@ class HistoryMessage(_Model):
     ``direction`` is ``in`` for a person and ``out`` for Joshua. ``speaker``
     names the person of a row of a thread that several people write in.
     ``text`` is the snippet of a search and the whole message of a read, and
-    ``cut`` is True when a read cut it."""
+    ``cut`` is True when a read cut it. ``source`` names the place the message
+    was said in, the channel or ``workspace <title>``, because one read covers
+    every conversation of the person; it is empty when core cannot name it."""
 
     at: str
     direction: str
     speaker: str | None = None
     text: str
     cut: bool = False
+    source: str = ""
 
 
 class HistorySearchResponse(_Model):

@@ -224,7 +224,10 @@ second group gets a second instance: the same three containers, a second
 database, a second volume, and its own `joshua.yaml`. The two instances share
 nothing.
 
-Inside one instance, a person is a `member` or a `guest`. The role is a trust
+Inside one instance, a person is an `owner`, a `member`, or a `guest`, and
+`people[].role` in your own `joshua.yaml` says which. The role is a trust
 tier. A guest has their own notes and journal, but does not see the shared
-profile in the prompt and cannot add people. `security.md` states what each
-role can reach.
+profile in the prompt and cannot add people. An owner is a member who also
+keeps the roster in the viewer and manages the scheduled tasks of everyone; an
+instance with no owner keeps working with members only. `security.md` states
+what each role can reach.

@@ -176,6 +176,22 @@ async def test_a_search_gives_one_line_for_each_message() -> None:
     assert core.calls == [("search", "alex", None, "receipt", 10)]
 
 
+async def test_a_line_names_the_place_a_message_was_said_in() -> None:
+    """A read covers every conversation of the person, so each line says
+    where the message was said."""
+    core = FakeClient(
+        [
+            message("the receipt is in the drawer", source="telegram"),
+            message("and one in the notes", source="workspace Solar"),
+        ]
+    )
+    lines = text(await tools(core).search_history({"query": "receipt"})).splitlines()
+    assert lines[1] == "[2026-03-04 12:00, telegram] Alex: the receipt is in the drawer"
+    assert lines[2] == "[2026-03-04 12:00, workspace Solar] Alex: and one in the notes"
+    read = text(await tools(core).read_history({"start": "2026-03-04"})).splitlines()
+    assert read[1] == "[2026-03-04 12:00, telegram] Alex: the receipt is in the drawer"
+
+
 async def test_a_search_cuts_a_long_snippet_to_one_line() -> None:
     core = FakeClient([message("word " * 200)])
     line = text(await tools(core).search_history({"query": "word"})).splitlines()[1]

@@ -96,9 +96,10 @@ people:
 numbers, and hyphens only. `role` is `owner`, `member`, or `guest`. A member
 writes the wiki and can add people. A guest reads the wiki and cannot write
 it. Give one person `role: owner`: the owner writes everything a member
-writes and manages the roster in the viewer, where they add a person, change
-a role, set a sign-in secret, and remove a person. `make validate` warns when
-no one is the owner, and the file is still valid.
+writes, manages the roster in the viewer, where they add a person, change a
+role, set a sign-in secret, and remove a person, and manages the scheduled
+tasks of everyone. `make validate` warns when no one is the owner, the file is
+still valid, and the instance keeps working with members only.
 
 Delete the `groups` block of the example. It names the handles of the example
 people, which are not yours, and a group that stays keeps them on your

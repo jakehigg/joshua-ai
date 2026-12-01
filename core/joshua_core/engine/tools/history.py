@@ -1,16 +1,19 @@
-"""In-process ``history`` tool server: the transcript of the current conversation.
+"""In-process ``history`` tool server: the transcript of a person's history.
 
-Two tools, both read-only and both bound to ``ToolDeps.conversation``:
+Two tools, both read-only:
 
-- ``search_history(query, limit?)`` finds messages by words, newest first,
-  with a snippet of each.
-- ``read_history(start, end?, cursor?)`` gives the full messages of a time
-  window, oldest first, one page at a time.
+- ``search_history(query, limit?, scope?)`` finds messages by words, newest
+  first, with a snippet of each.
+- ``read_history(start, end?, cursor?, scope?)`` gives the full messages of a
+  time window, oldest first, one page at a time.
 
-Neither tool takes a conversation, a channel, or a person. The scope is the
-conversation that the session serves (that direct message, that group, that
-voice thread), and the store query gets that one id only. Times are in
-``ToolDeps.tz``; a time with no offset is read in that zone.
+Neither tool takes a conversation, a channel, or a person. The scope is every
+conversation of the person who talks, across channels and workspaces, and
+``history_scope`` holds the rule and the limit of a shared place: a group
+channel and a shared workspace read their own rows only. ``scope`` narrows a
+read to this conversation (``here``) or to one personal workspace. Each result
+names the place it comes from and its time. Times are in ``ToolDeps.tz``; a
+time with no offset is read in that zone.
 """
 
 from __future__ import annotations
@@ -21,7 +24,13 @@ from zoneinfo import ZoneInfo
 
 from joshua_core.engine.agent import create_sdk_mcp_server, tool
 from joshua_core.engine.tools import ToolDeps
-from joshua_core.store.transcript import TranscriptHit, TranscriptRow
+from joshua_core.engine.tools.history_scope import (
+    SCOPE_ALL,
+    SCOPE_HERE,
+    HistoryScope,
+    resolve_scope,
+)
+from joshua_core.store.transcript import UNKNOWN_SOURCE, TranscriptHit, TranscriptRow
 
 SERVER_NAME = "history"
 
@@ -73,29 +82,43 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def format_hits(hits: list[TranscriptHit], deps: ToolDeps) -> str:
-    """One line per hit: time, who, snippet."""
+def _source(conversation_id: str, sources: dict[str, str]) -> str:
+    return sources.get(str(conversation_id), UNKNOWN_SOURCE)
+
+
+def format_hits(
+    hits: list[TranscriptHit], deps: ToolDeps, scope: HistoryScope, sources: dict[str, str]
+) -> str:
+    """One line per hit: time, where it was said, who, snippet."""
     if not hits:
-        return "No message in this conversation matches."
-    lines = [f"{len(hits)} messages, newest first. Times are in {deps.tz}."]
+        return f"No message in {scope.label} matches."
+    lines = [f"{len(hits)} messages, newest first, in {scope.label}. Times are in {deps.tz}."]
     for hit in hits:
         snippet = _one_line(hit.snippet)
         if len(snippet) > SNIPPET_CHARS:
             snippet = snippet[: SNIPPET_CHARS - 3] + "..."
         who = _label(hit.direction, hit.speaker, deps)
-        lines.append(f"[{_stamp(hit.created_at, deps.tz)}] {who}: {snippet}")
+        where = _source(hit.conversation_id, sources)
+        lines.append(f"[{_stamp(hit.created_at, deps.tz)}, {where}] {who}: {snippet}")
     return "\n".join(lines)
 
 
-def format_rows(rows: list[TranscriptRow], cursor: str | None, deps: ToolDeps) -> str:
+def format_rows(
+    rows: list[TranscriptRow],
+    cursor: str | None,
+    deps: ToolDeps,
+    scope: HistoryScope,
+    sources: dict[str, str],
+) -> str:
     """The messages of one page, then what to do for the next page."""
     if not rows:
-        return "No message in this conversation in this window."
-    lines = [f"Times are in {deps.tz}."]
+        return f"No message in {scope.label} in this window."
+    lines = [f"{scope.label.capitalize()}. Times are in {deps.tz}."]
     for row in rows:
         who = _label(row.direction, row.speaker, deps)
         cut = " [message cut]" if row.cut else ""
-        lines.append(f"[{_stamp(row.created_at, deps.tz)}] {who}: {row.content}{cut}")
+        where = _source(row.conversation_id, sources)
+        lines.append(f"[{_stamp(row.created_at, deps.tz)}, {where}] {who}: {row.content}{cut}")
     if cursor is not None:
         lines.append(
             f'[More messages in this window: call read_history again with cursor "{cursor}".]'
@@ -105,8 +128,10 @@ def format_rows(rows: list[TranscriptRow], cursor: str | None, deps: ToolDeps) -
     return "\n".join(lines)
 
 
-async def do_search_history(deps: ToolDeps, *, query: str, limit: Any = None) -> str:
-    """Search the current conversation. ``limit`` is cut to 1..``SEARCH_MAX_LIMIT``."""
+async def do_search_history(
+    deps: ToolDeps, *, query: str, limit: Any = None, scope: Any = None
+) -> str:
+    """Search the person's history. ``limit`` is cut to 1..``SEARCH_MAX_LIMIT``."""
     query = (query or "").strip()
     if not query:
         return "Give words to search for."
@@ -115,8 +140,12 @@ async def do_search_history(deps: ToolDeps, *, query: str, limit: Any = None) ->
     except (TypeError, ValueError):
         n = SEARCH_DEFAULT_LIMIT
     n = max(1, min(n, SEARCH_MAX_LIMIT))
-    hits = await deps.repo.search_transcript([deps.conversation.id], query, limit=n)
-    return format_hits(hits, deps)
+    reach = await resolve_scope(deps, str(scope) if scope else None)
+    if reach.error:
+        return reach.error
+    hits = await deps.repo.search_transcript(reach.conversation_ids, query, limit=n)
+    sources = await deps.repo.conversation_sources({hit.conversation_id for hit in hits})
+    return format_hits(hits, deps, reach, sources)
 
 
 async def do_read_history(
@@ -125,9 +154,10 @@ async def do_read_history(
     start: Any,
     end: Any = None,
     cursor: Any = None,
+    scope: Any = None,
     now: datetime | None = None,
 ) -> str:
-    """Read the current conversation from ``start`` to ``end`` (default now)."""
+    """Read the person's history from ``start`` to ``end`` (default now)."""
     try:
         start_at = parse_time(start, deps.tz)
         end_at = parse_time(end, deps.tz) if end else (now or datetime.now(UTC))
@@ -135,9 +165,12 @@ async def do_read_history(
         return "start and end must be ISO times, for example 2026-01-31T18:00."
     if end_at <= start_at:
         return "end must be after start."
+    reach = await resolve_scope(deps, str(scope) if scope else None)
+    if reach.error:
+        return reach.error
     try:
         page = await deps.repo.read_transcript(
-            [deps.conversation.id],
+            reach.conversation_ids,
             start_at,
             end_at,
             cursor=str(cursor) if cursor else None,
@@ -146,7 +179,8 @@ async def do_read_history(
         )
     except ValueError:
         return "The cursor is not valid. Use the cursor from the last read_history result."
-    return format_rows(page.rows, page.cursor, deps)
+    sources = await deps.repo.conversation_sources({row.conversation_id for row in page.rows})
+    return format_rows(page.rows, page.cursor, deps, reach, sources)
 
 
 _SEARCH_SCHEMA = {
@@ -161,6 +195,16 @@ _SEARCH_SCHEMA = {
             "description": f"Maximum results (default {SEARCH_DEFAULT_LIMIT}, "
             f"most {SEARCH_MAX_LIMIT}).",
         },
+        "scope": {
+            "type": "string",
+            "description": (
+                f"Where to look: '{SCOPE_ALL}' (the default) is every conversation "
+                f"of the person, across channels and workspaces; '{SCOPE_HERE}' is "
+                "this conversation only; a workspace slug or id is that workspace "
+                "only. In a group chat or a shared workspace the read is always "
+                "that place alone."
+            ),
+        },
     },
     "required": ["query"],
 }
@@ -171,34 +215,55 @@ _READ_SCHEMA = {
         "start": {"type": "string", "description": "ISO time; the window starts here."},
         "end": {"type": "string", "description": "ISO time; the window ends here. Default: now."},
         "cursor": {"type": "string", "description": "The cursor from the last result."},
+        "scope": {
+            "type": "string",
+            "description": (
+                f"Where to look: '{SCOPE_ALL}' (the default) is every conversation "
+                f"of the person, across channels and workspaces; '{SCOPE_HERE}' is "
+                "this conversation only; a workspace slug or id is that workspace "
+                "only. In a group chat or a shared workspace the read is always "
+                "that place alone."
+            ),
+        },
     },
     "required": ["start"],
 }
 
 
 def build_history_server(deps: ToolDeps) -> Any:
-    """Build the in-process ``history`` MCP server bound to one conversation."""
+    """Build the in-process ``history`` MCP server bound to one turn."""
 
     @tool(
         "search_history",
-        "Search the messages of this conversation only, by words. Gives the time, "
-        "who wrote it, and a snippet, newest first.",
+        "Search the messages of the person's whole history by words, across "
+        "channels and workspaces. Gives the time, where it was said, who wrote "
+        "it, and a snippet, newest first. Narrow it with 'scope'.",
         _SEARCH_SCHEMA,
     )
     async def search_history(args: dict[str, Any]) -> dict[str, Any]:
-        text = await do_search_history(deps, query=args.get("query", ""), limit=args.get("limit"))
+        text = await do_search_history(
+            deps,
+            query=args.get("query", ""),
+            limit=args.get("limit"),
+            scope=args.get("scope"),
+        )
         return _reply(text)
 
     @tool(
         "read_history",
-        "Read the full messages of this conversation only, for a time window. "
-        "Times with no offset are local. A long window comes in pages: pass the "
-        "cursor of the last result for the next page.",
+        "Read the full messages of the person's history for a time window, "
+        "across channels and workspaces. Times with no offset are local. A long "
+        "window comes in pages: pass the cursor of the last result for the next "
+        "page. Narrow it with 'scope'.",
         _READ_SCHEMA,
     )
     async def read_history(args: dict[str, Any]) -> dict[str, Any]:
         text = await do_read_history(
-            deps, start=args.get("start"), end=args.get("end"), cursor=args.get("cursor")
+            deps,
+            start=args.get("start"),
+            end=args.get("end"),
+            cursor=args.get("cursor"),
+            scope=args.get("scope"),
         )
         return _reply(text)
 

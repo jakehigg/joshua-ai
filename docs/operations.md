@@ -682,8 +682,17 @@ the first start, the stack runs with no access.
 ## The scheduler and the nightly reflection
 
 `core` runs the scheduler every `core.scheduler_tick_seconds` seconds (default
-15). It fires due reminders and scheduled tasks, and delivers each reply to its
-destination.
+15). It fires due reminders and scheduled tasks, and delivers each reply to the
+delivery channel of the task: the channel that made it, until the person moves
+it with `update_task`. So a task made on Telegram still arrives on Telegram
+after the person lists it from the viewer.
+
+A task belongs to a person, not to the channel that made it. A person manages
+their own tasks from any channel with `list_tasks`, `update_task`,
+`pause_task`, `resume_task` and `cancel_task`, and a person with the `owner`
+role manages the tasks of everyone. A task of a thread that no one person
+owns, a group chat for one, is managed in that thread and by an owner.
+`memory.md` and [security.md](security.md#scheduled-tasks) have the rule.
 
 At `memory.nightly_at` local time (default `03:30`), `core` reads the previous
 day's transcripts, writes one journal page per person for that day at

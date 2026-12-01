@@ -41,18 +41,28 @@ async def test_a_first_failure_has_no_text(repo) -> None:
     assert [(r["name"], r["text"], r["fetched_at"]) for r in rows] == [("never-good", None, None)]
 
 
-async def test_the_tasks_of_one_person(repo) -> None:
+async def test_the_tasks_of_one_owner(repo) -> None:
+    """A task belongs to a person, so the list of an owner holds their tasks
+    from every channel, and None holds the tasks no person owns."""
     await repo.upsert_person("alex", "Alex")
     await repo.upsert_channel("cli:alex", "cli")
+    await repo.upsert_channel("telegram:1", "telegram")
     await repo.upsert_channel("telegram:-1", "telegram", session_mode="shared")
     mine = await repo.get_or_create_conversation("cli:alex", "alex")
+    telegram = await repo.get_or_create_conversation("telegram:1", "alex")
     group = await repo.get_or_create_conversation("telegram:-1", None)
-    await repo.create_task(mine.id, "Check the backup", AT)
-    done = await repo.create_task(mine.id, "Old task", AT)
+    await repo.create_task(mine.id, "Check the backup", AT, owner_id="alex")
+    await repo.create_task(
+        telegram.id, "Water the plants", AT + timedelta(minutes=1), owner_id="alex"
+    )
+    done = await repo.create_task(mine.id, "Old task", AT, owner_id="alex")
     await repo.complete_task(done.id)
     await repo.create_task(group.id, "Group reminder", AT)
-    assert [t.prompt for t in await repo.list_tasks_for_person("alex")] == ["Check the backup"]
-    assert [t.prompt for t in await repo.list_tasks_for_person(None)] == ["Group reminder"]
+    assert [t.prompt for t in await repo.list_tasks_for_owner("alex")] == [
+        "Check the backup",
+        "Water the plants",
+    ]
+    assert [t.prompt for t in await repo.list_tasks_for_owner(None)] == ["Group reminder"]
 
 
 async def test_a_person_snapshot_row_is_found_only_for_that_person(db, repo) -> None:

@@ -111,7 +111,7 @@ class TurnCtx:
     person_id: str | None
     turn_id: str
     profile: str = ""
-    # The role this conversation carries: "member" or "guest". A taught skill
+    # The role this conversation carries: "owner", "member", or "guest". A taught skill
     # whose ``for`` names a role is matched against it. A guest is the safe
     # default, as it is everywhere else.
     role: str = "guest"

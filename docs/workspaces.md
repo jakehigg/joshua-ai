@@ -82,8 +82,10 @@ reply, not the result of a scheduled task, and not the reply to an event. The
 agent sends one message to the normal chat with `send_to_normal_chat`. It does
 so when the person asked ("text me when done") or when `notify` allows it.
 
-A scheduled task belongs to the conversation that made it, so a task that was
-made in a workspace runs in that workspace.
+A scheduled task made in a workspace runs in that workspace and delivers
+nothing outside it: the workspace is the delivery target of the task. The task
+still belongs to the person who made it, so they list it, change it, and
+cancel it from any channel.
 
 A scheduled or event turn in a workspace starts with this line: "This is a
 scheduled task in a workspace. Nothing you write here reaches the person. If
@@ -180,6 +182,13 @@ person takes a new one. The screen of a personal workspace is unchanged.
 **What it writes.** A document that Joshua writes in a shared workspace goes to
 `documents/shared/<slug>.md`, where every member reads it. RAG skips the
 documents of the workspace under that path, as it does for a personal one.
+
+**What it reads of a history.** `search_history` and `read_history` in a shared
+workspace return the rows of that thread alone. They never reach the private
+history of the person who talks, and a `scope` that asks for more is refused.
+In a personal workspace the same tools read every private conversation of the
+owner, and no shared thread. [security.md](security.md#a-persons-history-and-a-shared-place)
+has the rule.
 
 **One message, one person.** `send_to_normal_chat` sends to the main chat of
 the person who wrote the turn, and never to everybody. On a turn with no

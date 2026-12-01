@@ -233,8 +233,8 @@ async def test_a_scheduling_snapshot_runs_in_core() -> None:
     class Tasks:
         seen: list = []
 
-        async def list_tasks_for_person(self, person_id):
-            self.seen.append(person_id)
+        async def list_tasks_for_owner(self, owner_id):
+            self.seen.append(owner_id)
             return [task]
 
     tasks = Tasks()

@@ -7,6 +7,9 @@ Two tools, both read-only:
 - ``read_history(start, end?, cursor?)`` gives the full messages of a time
   window, oldest first, one page at a time.
 
+Each line names the time and the place the message was said in, because one
+read covers every conversation of the person, across channels and workspaces.
+
 Neither tool takes a conversation, a channel, or a person. **The scope is
 applied in core** (its ``history_api`` module): this module sends
 only who started the run, the ``person`` of the assignment and the
@@ -87,6 +90,14 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _where(message: HistoryMessage, tz: str) -> str:
+    """The stamp of a message, and the place it was said in when core named
+    one. A read covers every conversation of the person, so the reader needs
+    the place as well as the time."""
+    stamp = _stamp(message.at, tz)
+    return f"{stamp}, {message.source}" if message.source else stamp
+
+
 def format_hits(messages: list[HistoryMessage], person: str, tz: str) -> str:
     """One line per match: time, who, snippet."""
     if not messages:
@@ -96,7 +107,7 @@ def format_hits(messages: list[HistoryMessage], person: str, tz: str) -> str:
         snippet = _one_line(message.text)
         if len(snippet) > SNIPPET_CHARS:
             snippet = snippet[: SNIPPET_CHARS - 3] + "..."
-        lines.append(f"[{_stamp(message.at, tz)}] {_label(message, person)}: {snippet}")
+        lines.append(f"[{_where(message, tz)}] {_label(message, person)}: {snippet}")
     return "\n".join(lines)
 
 
@@ -107,7 +118,7 @@ def format_rows(messages: list[HistoryMessage], cursor: str | None, person: str,
     lines = [f"Times are in {tz}."]
     for message in messages:
         cut = " [message cut]" if message.cut else ""
-        lines.append(f"[{_stamp(message.at, tz)}] {_label(message, person)}: {message.text}{cut}")
+        lines.append(f"[{_where(message, tz)}] {_label(message, person)}: {message.text}{cut}")
     if cursor is not None:
         lines.append(
             f'[More messages in this window: call read_history again with cursor "{cursor}".]'

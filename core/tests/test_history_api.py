@@ -57,12 +57,23 @@ class FakeRepo:
             "ws-shared": "a receipt of the dinner",
             "dm-mia": "a receipt of mia",
         }
+        # The place of each conversation, as ``Repo.conversation_sources`` names it.
+        self.places = {
+            "dm-alex": "telegram",
+            "ws-solar": "workspace Solar",
+            "ws-shared": "workspace Thanksgiving",
+            "dm-mia": "telegram",
+        }
         self.searched: list[tuple[list[str], str, int]] = []
         self.read: list[list[str]] = []
         self.created = 0
 
     async def person_conversation_ids(self, person_id: str) -> list[str]:
         return list(self.own.get(person_id, ()))
+
+    async def conversation_sources(self, conversation_ids: Any) -> dict[str, str]:
+        wanted = {str(i) for i in conversation_ids}
+        return {k: v for k, v in self.places.items() if k in wanted}
 
     async def find_workspace_for(self, person_id: str, ref: str) -> Any:
         for workspace in (SHARED, PERSONAL):
@@ -235,7 +246,18 @@ def test_a_search_message_holds_the_turn_as_it_is(client: TestClient) -> None:
         "speaker": "Alex",
         "text": "a receipt of the market",
         "cut": False,
+        "source": "telegram",
     }
+
+
+def test_each_message_names_the_place_it_was_said_in(client: TestClient) -> None:
+    """One read covers several conversations, so each row carries its place."""
+    found = _search(client).json()["messages"]
+    assert [m["source"] for m in found] == ["telegram", "workspace Solar"]
+    read = _read(client).json()["messages"]
+    assert [m["source"] for m in read] == ["telegram", "workspace Solar"]
+    shared = _search(client, workspace=SHARED.id).json()["messages"]
+    assert [m["source"] for m in shared] == ["workspace Thanksgiving"]
 
 
 def test_a_read_page_holds_the_cursor_of_the_next_page(client: TestClient) -> None:
