@@ -24,6 +24,7 @@ from collections import Counter
 from contextlib import asynccontextmanager
 
 from joshua_shared import config
+from joshua_shared.contracts import CHAT_STATUS_PATH
 from joshua_shared.fleet_auth import load_fleet_tokens
 from joshua_shared.log import get_logger, install_healthcheck_filter
 from starlette.applications import Starlette
@@ -39,6 +40,7 @@ from joshua_gateway.admin import (
     admin_reload,
 )
 from joshua_gateway.catalog import ServerSpec, build_catalog, instance_name, instance_specs
+from joshua_gateway.chat_status import chat_status_route
 from joshua_gateway.routes import UpstreamRoute, make_asgi, make_multi_asgi
 from joshua_gateway.search import search_route
 from joshua_gateway.snapshots import snapshot_route
@@ -304,6 +306,7 @@ def build_app() -> Starlette:
             Route("/admin/mcp/install", admin_mcp_install, methods=["POST"]),
             Route("/v1/snapshots/{name}", snapshot_route, methods=["POST"]),
             Route("/v1/search", search_route, methods=["POST"]),
+            Route(CHAT_STATUS_PATH, chat_status_route, methods=["POST"]),
         ],
     )
 

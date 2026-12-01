@@ -15,9 +15,10 @@ checked before the body is read. A ``person`` that is not a member of
   the thread first. ``last_activity_at`` is that stamp: core writes it on
   every row of the thread, whoever wrote the row, and ``updated_at`` stays the
   last edit of the workspace. Each workspace, in the list and on its own,
-  carries ``turn_in_flight``: a turn of its thread has not finished. The
-  viewer composes that with the workers of the workspace into the charm beside
-  the name.
+  carries ``turn_in_flight``: a turn of its thread has not finished, and
+  ``running``: the charm of a long job of the workspace that has not ended.
+  The viewer composes the two with the workers of the workspace into the charm
+  beside the name.
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
   ``servers``, ``notify``, ``agent``, ``members``). The slug comes from the
   title. The create also makes the channel ``workspace:<id>`` and its
@@ -71,6 +72,16 @@ checked before the body is read. A ``person`` that is not a member of
   the items of a tool call from a workspace. It takes the id of the workspace
   and no ``person``: the caller is trusted, and the workspace is the one of the
   stamp. The body is an item and ``added_by`` (``tool:<server>``).
+- ``POST /v1/workspaces/by-id/{id}/jobs`` registers one long job of a
+  workspace, and ``POST /v1/workspaces/by-id/{id}/jobs/end`` ends it. While a
+  job runs, the chat of the workspace carries the running charm
+  (``joshua_core.workspace_jobs``). Both take the id of the workspace and no
+  ``person``: a job kind is a trusted caller and names no person. The start
+  takes ``kind`` and the optional ``ref`` and ``label``; the end takes
+  ``kind``, ``ref``, ``outcome`` (``done`` or ``failed``) and ``detail``, and
+  an end with neither a kind nor a ref ends every job of the workspace. An end
+  that failed also writes one line into the thread that says what failed.
+  Every workspace answer carries ``running``: the charm, or null.
 
 ``servers`` must be among the servers every person of the workspace may use,
 and every named person must be a member of the roster. ``model`` must be in
@@ -94,6 +105,7 @@ from joshua_shared.item_url import check_item_url
 from joshua_shared.log import get_logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from joshua_core import workspace_jobs
 from joshua_core.agents import AGENT_SLUG_RE, KIND_WORKSPACE, list_agents, workspace_agent
 from joshua_core.engine.workspace import WorkspaceBlock
 from joshua_core.store.models import (
@@ -205,6 +217,27 @@ class NotifyModeBody(_Body):
     """When Joshua may notify this person of this workspace."""
 
     mode: NotifyMode
+
+
+class JobBody(_Body):
+    """One long job of a workspace, as the service that runs it registers it.
+
+    ``kind`` is the kind of job, ``ref`` its id in that service, and ``label``
+    the line the charm says. None of the three names a person.
+    """
+
+    kind: str = Field(max_length=32, pattern=workspace_jobs.KIND_RE.pattern)
+    ref: str = Field(default="", max_length=workspace_jobs.REF_MAX_CHARS)
+    label: str = Field(default="", max_length=workspace_jobs.LABEL_MAX_CHARS)
+
+
+class JobEndBody(_Body):
+    """The end of a job. No kind and no ref ends every job of the workspace."""
+
+    kind: str = Field(default="", max_length=32)
+    ref: str = Field(default="", max_length=workspace_jobs.REF_MAX_CHARS)
+    outcome: Literal["done", "failed"] = workspace_jobs.DONE
+    detail: str = Field(default="", max_length=workspace_jobs.DETAIL_MAX_CHARS)
 
 
 def _authorize(request: Request) -> tuple[JSONResponse | None, str | None]:
@@ -475,6 +508,9 @@ def build_workspaces_router() -> APIRouter:
         # shows as a charm beside the name.
         in_flight = _turns_in_flight(getattr(ctx, "manager", None), threads)
         working = {threads[thread] for thread in in_flight}
+        # And the workspaces that hold a long job that has not ended, which
+        # carry the running charm.
+        running = await repo.workspaces_with_running_jobs([w.id for w in rows])
         return JSONResponse(
             {
                 "workspaces": [
@@ -482,6 +518,7 @@ def build_workspaces_router() -> APIRouter:
                         **workspace_json(w),
                         "unread": unread.get(w.id, 0),
                         "turn_in_flight": w.id in working,
+                        "running": workspace_jobs.charm_if_running(w.id in running),
                     }
                     for w in rows
                 ]
@@ -649,6 +686,63 @@ def build_workspaces_router() -> APIRouter:
         logger.info({"message": "tool item recorded", "caller": identity, "kind": body.kind})
         return JSONResponse(item_json(item))
 
+    @router.post(WORKSPACES_PATH + "/by-id/{workspace_id}/jobs")
+    async def start_job(workspace_id: str, request: Request):  # type: ignore[no-untyped-def]
+        denied, identity = _authorize(request)
+        if denied is not None:
+            return denied
+        try:
+            body = JobBody.model_validate_json(await request.body())
+        except ValidationError as exc:
+            return _invalid(exc)
+        repo = request.app.state.ctx.repo
+        workspace = await repo.get_workspace(workspace_id)
+        if workspace is None:
+            return _not_found()
+        job = await workspace_jobs.start(
+            repo, workspace, body.kind, ref=body.ref.strip(), label=body.label.strip()
+        )
+        logger.info({"message": "job registered", "caller": identity, "kind": job.kind})
+        return JSONResponse(
+            {"job": job.id, "running": await workspace_jobs.running_charm(repo, workspace)}
+        )
+
+    @router.post(WORKSPACES_PATH + "/by-id/{workspace_id}/jobs/end")
+    async def end_job(workspace_id: str, request: Request):  # type: ignore[no-untyped-def]
+        denied, identity = _authorize(request)
+        if denied is not None:
+            return denied
+        try:
+            body = JobEndBody.model_validate_json(await request.body())
+        except ValidationError as exc:
+            return _invalid(exc)
+        repo = request.app.state.ctx.repo
+        workspace = await repo.get_workspace(workspace_id)
+        if workspace is None:
+            return _not_found()
+        ended = await workspace_jobs.end(
+            repo,
+            workspace,
+            kind=body.kind.strip(),
+            ref=body.ref.strip(),
+            outcome=body.outcome,
+            detail=body.detail.strip(),
+        )
+        logger.info(
+            {
+                "message": "jobs ended",
+                "caller": identity,
+                "outcome": body.outcome,
+                "jobs": len(ended),
+            }
+        )
+        return JSONResponse(
+            {
+                "ended": len(ended),
+                "running": await workspace_jobs.running_charm(repo, workspace),
+            }
+        )
+
     @router.get(WORKSPACE_REF_PATH + "/items")
     async def list_items(slug: str, request: Request):  # type: ignore[no-untyped-def]
         denied, _, workspace = await _scope(request, slug)
@@ -781,7 +875,11 @@ def build_workspaces_router() -> APIRouter:
         conversation = await ctx.repo.workspace_conversation(workspace)
         in_flight = _turns_in_flight(getattr(ctx, "manager", None), [conversation.id])
         return JSONResponse(
-            {**workspace_json(workspace), "turn_in_flight": bool(in_flight)},
+            {
+                **workspace_json(workspace),
+                "turn_in_flight": bool(in_flight),
+                "running": await workspace_jobs.running_charm(ctx.repo, workspace),
+            },
         )
 
     @router.patch(WORKSPACE_REF_PATH)

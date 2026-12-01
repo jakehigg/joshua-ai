@@ -32,6 +32,9 @@
 // sent (`preview`, store.ts): the box holds those bytes until the served
 // address answers and then swaps to it, so the picture never blinks out.
 // A turn that waits for another turn of the conversation says so.
+// A long job of a workspace that has not ended says so too (`Thinking`): one
+// line at the bottom of the thread, with the words the workspace gave it and
+// no time, which stays until the job ends (store.ts `View.running`).
 // A message written while a turn runs (`Held`) is a person bubble that says
 // it waits, with a button to take it back. A message that was not sent
 // (`Dropped`) is the same bubble with its full text and a Send again button,
@@ -86,6 +89,29 @@ export function Working({ since, waiting = false }: { since: string; waiting?: b
             : "Joshua is working…"}
       </span>
       {seconds >= ELAPSED_FROM_S && <span className="elapsed">{seconds} s</span>}
+    </div>
+  );
+}
+
+/**
+ * The running charm of the thread: a long job of this workspace has started
+ * and has not ended, so the person waits on Joshua.
+ *
+ * The line is the one the workspace gave it, which says what the person waits
+ * on. It carries no kind of job and no elapsed time, and several jobs at once
+ * are one line: core answers one charm for the workspace
+ * (core/joshua_core/workspace_jobs.py). The end of the job takes the line
+ * away, and there is no timeout.
+ */
+export function Thinking({ label }: { label: string }) {
+  return (
+    <div className="working" role="status">
+      <span className="dots" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+      <span>{label}</span>
     </div>
   );
 }

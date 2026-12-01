@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import unquote
 from uuid import UUID, uuid4
@@ -36,6 +36,7 @@ from joshua_core.store.models import (
     Task,
     Workspace,
     WorkspaceItem,
+    WorkspaceJob,
 )
 from joshua_core.store.notify import NotifyStore
 from joshua_core.store.push import PushStore
@@ -188,6 +189,25 @@ def _workspace(row: dict[str, Any]) -> Workspace:
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         last_activity_at=row.get("last_activity_at"),
+    )
+
+
+# The sort key of a job row that carries no start time, which no stored row
+# does: it stands before every other one.
+_OLDEST = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _workspace_job(row: dict[str, Any]) -> WorkspaceJob:
+    return WorkspaceJob(
+        id=str(row["id"]),
+        workspace_id=str(row["workspace_id"]),
+        kind=row["kind"],
+        ref=row.get("ref") or "",
+        label=row.get("label") or "",
+        started_at=row.get("started_at"),
+        ended_at=row.get("ended_at"),
+        outcome=row.get("outcome") or None,
+        detail=row.get("detail") or "",
     )
 
 
@@ -2013,6 +2033,101 @@ class Repo:
                 "UPDATE workspace_items SET seen = TRUE WHERE id = ANY(%s::uuid[])",
                 (list(item_ids),),
             )
+
+    # --- the long jobs of a workspace --------------------------------------
+
+    async def start_workspace_job(
+        self, workspace_id: str, kind: str, *, ref: str = "", label: str = ""
+    ) -> WorkspaceJob:
+        """Write one long job of a workspace as running, and return it.
+
+        A job of the same kind and ref that is already running is that job: a
+        start that arrives twice leaves one row, so the chat keeps one charm.
+        """
+        async with self._pool.connection() as conn:
+            if ref:
+                cur = await conn.execute(
+                    """
+                    SELECT * FROM workspace_jobs
+                    WHERE workspace_id = %s AND kind = %s AND ref = %s AND ended_at IS NULL
+                    ORDER BY started_at LIMIT 1
+                    """,
+                    (workspace_id, kind, ref),
+                )
+                found = await cur.fetchone()
+                if found:
+                    return _workspace_job(found)
+            cur = await conn.execute(
+                """
+                INSERT INTO workspace_jobs (workspace_id, kind, ref, label)
+                VALUES (%s, %s, %s, %s)
+                RETURNING *
+                """,
+                (workspace_id, kind, ref, label),
+            )
+            row = await cur.fetchone()
+        return _workspace_job(row)
+
+    async def end_workspace_jobs(
+        self,
+        workspace_id: str,
+        *,
+        kind: str = "",
+        ref: str = "",
+        outcome: str = "done",
+        detail: str = "",
+    ) -> list[WorkspaceJob]:
+        """End every running job of a workspace that matches, oldest first.
+
+        An empty ``kind`` matches every kind and an empty ``ref`` every ref, so
+        a call with neither ends every job of the workspace. A job that has
+        ended already is left as it is.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE workspace_jobs
+                SET ended_at = now(), outcome = %s, detail = %s
+                WHERE workspace_id = %s AND ended_at IS NULL
+                  AND (%s = '' OR kind = %s) AND (%s = '' OR ref = %s)
+                RETURNING *
+                """,
+                (outcome, detail, workspace_id, kind, kind, ref, ref),
+            )
+            rows = await cur.fetchall()
+        jobs = [_workspace_job(row) for row in rows]
+        jobs.sort(key=lambda job: (job.started_at or _OLDEST, job.id))
+        return jobs
+
+    async def running_workspace_jobs(self, workspace_id: str) -> list[WorkspaceJob]:
+        """The jobs of a workspace that have not ended, oldest first."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT * FROM workspace_jobs
+                WHERE workspace_id = %s AND ended_at IS NULL
+                ORDER BY started_at, id
+                """,
+                (workspace_id,),
+            )
+            rows = await cur.fetchall()
+        return [_workspace_job(row) for row in rows]
+
+    async def workspaces_with_running_jobs(self, workspace_ids: Collection[str]) -> set[str]:
+        """Of ``workspace_ids``, the ones that hold a job that has not ended."""
+        ids = [str(one) for one in workspace_ids]
+        if not ids:
+            return set()
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT DISTINCT workspace_id FROM workspace_jobs
+                WHERE ended_at IS NULL AND workspace_id = ANY(%s::uuid[])
+                """,
+                (ids,),
+            )
+            rows = await cur.fetchall()
+        return {str(row["workspace_id"]) for row in rows}
 
     async def set_handoff(self, conversation_id: str, text: str | None) -> None:
         """Keep the handoff that a session wrote before the context cap. None

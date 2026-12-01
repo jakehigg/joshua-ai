@@ -2,7 +2,10 @@
 
 A workspace carries one charm wherever its name shows, next to the two-person
 mark of a shared one: Joshua is **working** for this workspace, or something
-of it is **waiting** for a person. Waiting is a question of an assignment or
+of it is **waiting** for a person. Working is a long job of the workspace that
+has not ended, which core answers as ``running`` on each workspace
+(``core/joshua_core/workspace_jobs.py``), or a turn of its thread that has not
+finished. Waiting is a question of an assignment or
 of a developer task, which the person answers. An unstarted draft is not a
 question, so a workspace whose only open item is a draft carries no charm. A
 workspace with nothing running and nothing waiting carries no charm. The charm
@@ -60,8 +63,9 @@ async def charms(
     """The charm of each workspace of ``rows``, by workspace id. A workspace
     with nothing running and nothing waiting is not in the answer.
 
-    The sources are the turn of the thread, which core answers as
-    ``turn_in_flight`` on each workspace, the assignments manager, which gives
+    The sources are the long jobs of the workspace and the turn of its
+    thread, which core answers as ``running`` and ``turn_in_flight`` on each
+    workspace, the assignments manager, which gives
     the runs and the drafts of this person, each with the workspace that
     started it, and the developer addon, which gives its jobs, each with the
     channel it reports to.
@@ -70,7 +74,7 @@ async def charms(
     instead of failing: the charm is then what the other sources say.
     """
     ids = {str(row.get("id")) for row in rows if row.get("id")}
-    found: list[tuple[str, Charm]] = list(_from_turns(rows))
+    found: list[tuple[str, Charm]] = list(_from_turns(rows)) + list(_from_jobs(rows))
     if assignments is not None:
         found += await _from_assignments(person, assignments)
     if developer is not None:
@@ -86,6 +90,22 @@ def _from_turns(rows: Sequence[Mapping[str, Any]]) -> list[tuple[str, Charm]]:
         for row in rows
         if row.get("id") and row.get("turn_in_flight")
     ]
+
+
+def _from_jobs(rows: Sequence[Mapping[str, Any]]) -> list[tuple[str, Charm]]:
+    """A long job of the workspace that has not ended: core says so on each row.
+
+    The line is the one the charm of the chat says, so the name and the thread
+    say the same thing. Several jobs at once are one charm, because core
+    answers one ``running`` for the workspace.
+    """
+    found: list[tuple[str, Charm]] = []
+    for row in rows:
+        running = row.get("running")
+        label = running.get("label") if isinstance(running, dict) else None
+        if row.get("id") and isinstance(label, str) and label.strip():
+            found.append((str(row["id"]), Charm(WORKING, label.strip()[:MAX_REASON])))
+    return found
 
 
 async def _from_assignments(person: str, client: va.AssignmentsClient) -> list[tuple[str, Charm]]:

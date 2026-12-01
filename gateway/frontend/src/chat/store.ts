@@ -12,7 +12,7 @@
 // because the socket sends no transcript id; the next history page brings the
 // row with its id, and `reconcile` then drops the live one.
 
-import type { FileRef, Held, HistoryMessage, HistoryPage, Pending } from "../api/client";
+import type { FileRef, Held, HistoryMessage, HistoryPage, Pending, Running } from "../api/client";
 import type { LiveEvent } from "../api/stream";
 import { isSilentReply } from "./silent";
 
@@ -76,14 +76,24 @@ export interface HeldMessage extends Held {
   fileName?: string;
 }
 
-// The messages on screen and the cursor of the page before them.
+// The messages on screen and the cursor of the page before them. `running` is
+// the running charm of a workspace thread: a long job of that workspace has
+// not ended, and the list ends with the line of it until it does. The thread
+// carries it, and the `status` event of the socket keeps it current
+// (`applyStatus`).
 export interface View {
   messages: ChatMessage[];
   nextBefore: number | null;
   pending: Pending | null;
+  running: Running | null;
 }
 
-export const EMPTY_VIEW: View = { messages: [], nextBefore: null, pending: null };
+export const EMPTY_VIEW: View = {
+  messages: [],
+  nextBefore: null,
+  pending: null,
+  running: null,
+};
 
 // A reply that says nothing is not a message of the conversation (silent.ts).
 function listed(rows: HistoryMessage[]): HistoryMessage[] {
@@ -184,6 +194,16 @@ export function applyLive(messages: ChatMessage[], event: LiveEvent): ChatMessag
   return updateMessage(messages, found.id, patch);
 }
 
+// Puts the running charm of the thread on screen, as the socket says it.
+//
+// The `status` event carries the charm of the workspace, or null once the last
+// long job of it has ended (api/stream.ts). An event of another kind, and an
+// event with no `running` key, change nothing.
+export function applyStatus(view: View, event: LiveEvent): View {
+  if (event.type !== "status" || event.running === undefined) return view;
+  return { ...view, running: event.running };
+}
+
 // Puts the address of one file on the message it belongs to.
 //
 // The `attachment` event of the socket says that a file of a message is filed
@@ -274,6 +294,7 @@ export function reconcile(view: View, page: HistoryPage): View {
       messages: [...fresh, ...live, ...local],
       nextBefore: page.nextBefore,
       pending: page.pending,
+      running: page.running,
     };
   }
   const oldest = Math.min(...fresh.map((m) => m.serverId as number));
@@ -284,6 +305,7 @@ export function reconcile(view: View, page: HistoryPage): View {
     messages: [...older, ...fresh, ...live, ...local],
     nextBefore: older.length > 0 ? view.nextBefore : page.nextBefore,
     pending: page.pending,
+    running: page.running,
   };
 }
 
@@ -294,7 +316,12 @@ export function prependOlder(view: View, page: HistoryPage): View {
   const older = unique(listed(page.messages).map(fromServer)).filter(
     (m) => !present.has(m.serverId as number),
   );
-  return { messages: [...older, ...view.messages], nextBefore: page.nextBefore, pending: view.pending };
+  return {
+    messages: [...older, ...view.messages],
+    nextBefore: page.nextBefore,
+    pending: view.pending,
+    running: view.running,
+  };
 }
 
 export function appendMessage(messages: ChatMessage[], ...added: ChatMessage[]): ChatMessage[] {

@@ -20,7 +20,7 @@ function row(id: number, extra: Partial<HistoryMessage> = {}): HistoryMessage {
 }
 
 function page(ids: number[], nextBefore: number | null = null): HistoryPage {
-  return { messages: ids.map((id) => row(id)), nextBefore, pending: null };
+  return { messages: ids.map((id) => row(id)), nextBefore, pending: null, running: null };
 }
 
 function local(id: string, extra: Partial<ChatMessage> = {}): ChatMessage {
@@ -54,7 +54,7 @@ describe("history store", () => {
   });
 
   it("replaces the list with the server list", () => {
-    const view: View = { messages: [fromServer(row(1)), local("old-done", { role: "joshua" })], nextBefore: null, pending: null };
+    const view: View = { messages: [fromServer(row(1)), local("old-done", { role: "joshua" })], nextBefore: null, pending: null, running: null };
     const next = reconcile(view, page([1, 2, 3]));
     expect(ids(next)).toEqual([1, 2, 3]);
     expect(next.nextBefore).toBeNull();
@@ -63,7 +63,7 @@ describe("history store", () => {
   it("keeps an in-flight turn at the end until its done", () => {
     const person = local("p");
     const reply = local("r", { role: "joshua", state: "pending", text: "", forId: "p" });
-    const view: View = { messages: [fromServer(row(1)), person, reply], nextBefore: null, pending: null };
+    const view: View = { messages: [fromServer(row(1)), person, reply], nextBefore: null, pending: null, running: null };
     expect(ids(reconcile(view, page([1, 2])))).toEqual([1, 2, "p", "r"]);
     // After done the answer is no longer pending: the server rows replace both.
     const done = { ...view, messages: [fromServer(row(1)), person, { ...reply, state: "ok" as const }] };
@@ -76,14 +76,14 @@ describe("history store", () => {
   });
 
   it("keeps the older pages when the new page joins them", () => {
-    const view: View = { messages: [1, 2, 3, 4, 5].map((id) => fromServer(row(id))), nextBefore: 1, pending: null };
+    const view: View = { messages: [1, 2, 3, 4, 5].map((id) => fromServer(row(id))), nextBefore: 1, pending: null, running: null };
     const next = reconcile(view, page([4, 5, 6], 4));
     expect(ids(next)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(next.nextBefore).toBe(1);
   });
 
   it("drops the older pages when the new page does not join them", () => {
-    const view: View = { messages: [1, 2].map((id) => fromServer(row(id))), nextBefore: 1, pending: null };
+    const view: View = { messages: [1, 2].map((id) => fromServer(row(id))), nextBefore: 1, pending: null, running: null };
     const next = reconcile(view, page([10, 11], 10));
     expect(ids(next)).toEqual([10, 11]);
     expect(next.nextBefore).toBe(10);
@@ -91,18 +91,18 @@ describe("history store", () => {
 
   it("starts from an empty view and from an empty page", () => {
     expect(reconcile(EMPTY_VIEW, page([3, 4], 3))).toMatchObject({ nextBefore: 3 });
-    expect(reconcile({ messages: [fromServer(row(1))], nextBefore: null, pending: null }, page([]))).toEqual(EMPTY_VIEW);
+    expect(reconcile({ messages: [fromServer(row(1))], nextBefore: null, pending: null, running: null }, page([]))).toEqual(EMPTY_VIEW);
   });
 
   it("prepends the page before and keeps the order", () => {
-    const view: View = { messages: [3, 4].map((id) => fromServer(row(id))), nextBefore: 3, pending: null };
+    const view: View = { messages: [3, 4].map((id) => fromServer(row(id))), nextBefore: 3, pending: null, running: null };
     const next = prependOlder(view, page([1, 2], null));
     expect(ids(next)).toEqual([1, 2, 3, 4]);
     expect(next.nextBefore).toBeNull();
   });
 
   it("dedupes by id", () => {
-    const view: View = { messages: [2, 3].map((id) => fromServer(row(id))), nextBefore: 2, pending: null };
+    const view: View = { messages: [2, 3].map((id) => fromServer(row(id))), nextBefore: 2, pending: null, running: null };
     expect(ids(prependOlder(view, page([1, 2], null)))).toEqual([1, 2, 3]);
     expect(ids(reconcile(EMPTY_VIEW, page([1, 1, 2])))).toEqual([1, 2]);
   });
@@ -118,7 +118,7 @@ describe("history store", () => {
 });
 
 describe("a silent reply in a history page", () => {
-  const page = (messages: HistoryMessage[], nextBefore: number | null = null): HistoryPage => ({ messages, nextBefore, pending: null });
+  const page = (messages: HistoryMessage[], nextBefore: number | null = null): HistoryPage => ({ messages, nextBefore, pending: null, running: null });
   const row = (id: number, role: HistoryMessage["role"], text: string, status: HistoryMessage["status"] = "ok"): HistoryMessage => ({
     id,
     role,
@@ -205,7 +205,7 @@ describe("a row of the chat socket", () => {
 
   it("stays on screen until a page brings the same row", () => {
     const pushed = applyLive([], live("message", liveRow({ role: "person", text: "hi" })));
-    const view: View = { messages: pushed, nextBefore: null, pending: null };
+    const view: View = { messages: pushed, nextBefore: null, pending: null, running: null };
     // The page does not hold the row of that turn yet: the live row stays.
     expect(reconcile(view, page([1])).messages.map((m) => m.text)).toEqual(["row 1", "hi"]);
     // The page brings it, with its transcript id: the live row goes.
@@ -281,7 +281,7 @@ describe("pending and files in the view", () => {
   });
 
   it("keeps the pending turn when an older page is added", () => {
-    const view: View = { messages: [fromServer(row(3))], nextBefore: 3, pending: PENDING };
+    const view: View = { messages: [fromServer(row(3))], nextBefore: 3, pending: PENDING, running: null };
     expect(prependOlder(view, page([1, 2]))).toMatchObject({ pending: PENDING });
   });
 
@@ -297,11 +297,11 @@ describe("the picture of a sent message", () => {
   const photo = new File(["x"], "IMG_1.jpg", { type: "image/jpeg" });
 
   function sent(text: string): View {
-    return { messages: [local("l1", { text, file: photo })], nextBefore: null, pending: null };
+    return { messages: [local("l1", { text, file: photo })], nextBefore: null, pending: null, running: null };
   }
 
   function served(text: string): HistoryPage {
-    return { messages: [row(9, { text, attachments: files })], nextBefore: null, pending: null };
+    return { messages: [row(9, { text, attachments: files })], nextBefore: null, pending: null, running: null };
   }
 
   it("goes onto the row of the transcript, so the picture does not blink out", () => {
@@ -336,6 +336,7 @@ describe("the picture of a sent message", () => {
       ],
       nextBefore: null,
       pending: null,
+      running: null,
     };
     const view = reconcile(waiting, served("the rotation"));
     expect(view.messages.find((m) => m.serverId === 9)?.preview).toBeUndefined();

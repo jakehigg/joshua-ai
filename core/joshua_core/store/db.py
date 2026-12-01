@@ -345,6 +345,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_workspace_items_ref
 -- every other item, which is every item from before the column.
 ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS role TEXT;
 
+-- The long jobs of a workspace: the running charm of its chat
+-- (joshua_core.workspace_jobs). A row is written when a job starts and ended
+-- when it ends, so the charm survives a restart of core and has no timeout.
+-- `kind` is the kind of job, for the match of an end and for the log, and it
+-- never reaches a screen. `ref` is the id the job has in its own service, or
+-- '' for a job with none. `label` is the line the charm says.
+-- `outcome`: 'done' or 'failed'; `detail` says why a job failed.
+CREATE TABLE IF NOT EXISTS workspace_jobs (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    ref          TEXT NOT NULL DEFAULT '',
+    label        TEXT NOT NULL DEFAULT '',
+    started_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_at     TIMESTAMPTZ,
+    outcome      TEXT CHECK (outcome IN ('done', 'failed')),
+    detail       TEXT NOT NULL DEFAULT ''
+);
+-- "the jobs of this workspace that have not ended", which is every read.
+CREATE INDEX IF NOT EXISTS ix_workspace_jobs_running
+    ON workspace_jobs (workspace_id) WHERE ended_at IS NULL;
+
 -- When Joshua may reach one person of one workspace (see store/notify.py).
 -- `mode`: 'off' never, 'decide' when the thread needs them, 'all' on every
 -- turn another person writes. A person with no row takes the default of the

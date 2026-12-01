@@ -12,7 +12,7 @@
  * id, and this socket never waits for it.
  */
 
-import { API_BASE } from "./client";
+import { API_BASE, runningOf, type Running } from "./client";
 
 /** The version of the event shape. An event of another version is ignored. */
 export const EVENT_VERSION = 1;
@@ -54,11 +54,30 @@ export interface LiveFile {
  * neither carries a row. `message` is the person's row, `delta` one chunk of
  * Joshua's answer, `done` the answer as the transcript has it, and `error` the
  * turn that failed. `attachment` carries no row: it says that one file of a
- * message is filed and can be served, and names its address.
+ * message is filed and can be served, and names its address. `status` carries
+ * no row either: it is the running charm of a workspace thread, as `running`,
+ * and `running` is null once no long job of the workspace runs.
  */
-export type LiveType = "open" | "ping" | "message" | "delta" | "done" | "error" | "attachment";
+export type LiveType =
+  | "open"
+  | "ping"
+  | "message"
+  | "delta"
+  | "done"
+  | "error"
+  | "attachment"
+  | "status";
 
-const TYPES: LiveType[] = ["open", "ping", "message", "delta", "done", "error", "attachment"];
+const TYPES: LiveType[] = [
+  "open",
+  "ping",
+  "message",
+  "delta",
+  "done",
+  "error",
+  "attachment",
+  "status",
+];
 
 /** One event of the chat socket. */
 export interface LiveEvent {
@@ -73,6 +92,11 @@ export interface LiveEvent {
   row: LiveRow | null;
   /** On an `attachment` event: the file that is ready to serve. */
   file?: LiveFile;
+  /**
+   * On a `status` event: the running charm of the thread, or null once the
+   * last long job of the workspace has ended.
+   */
+  running?: Running | null;
 }
 
 let id = "";
@@ -164,5 +188,8 @@ export function parseLive(data: string): LiveEvent | null {
     client: str(body, "client"),
     row: liveRow(body.row),
     ...(file ? { file } : {}),
+    // A `status` event always carries the charm, and null is the charm that
+    // has gone, so the key is on the event whatever its value.
+    ...(type === "status" ? { running: runningOf(body.running) } : {}),
   };
 }

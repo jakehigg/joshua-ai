@@ -8,6 +8,9 @@
 // two-person mark of a shared workspace, the charm of what is happening in it
 // (WorkCharm.tsx) and the count of the rows this person has not read, in one
 // column at the right edge; a long title truncates before them (viewer.css).
+// While a long job of a workspace runs (`running`), the charm of that job
+// stands in the name's place of the count, and the count comes back when the
+// job ends and Joshua has written.
 // Every link is `/chat/w/<id>`, the permanent address of a workspace.
 //
 // Which workspaces the collapsed list shows:
@@ -106,7 +109,7 @@ export default function ChatList({
             {w.status === "archived" && <span className="v-chat-status">archived</span>}
             {w.shared && <SharedMark />}
             <WorkCharm charm={w.charm} />
-            {(w.unread ?? 0) > 0 && (
+            {(w.unread ?? 0) > 0 && !w.running && (
               <span className="v-chat-unread" aria-label={`${w.unread} unread`}>
                 {w.unread}
               </span>

@@ -6,7 +6,9 @@
 // that names this screen is dropped here. An `attachment` event is not a row
 // and is never dropped: it says that one file of a message can be served, and
 // every screen of the thread, the one that sent the turn too, swaps the
-// placeholder of that file for the picture (store.ts `applyReady`).
+// placeholder of that file for the picture (store.ts `applyReady`). A `status`
+// event is not a row either: it is the running charm of the thread, which
+// every screen of it shows.
 //
 // A socket that drops is opened again, after BACKOFF_MS[tries]: the browser
 // may have been asleep, or the network away. Every reconnect calls `onMissed`,
@@ -94,6 +96,13 @@ export function useLive(person: string, { workspace, onEvent, onMissed }: Option
         // that file as well, once the row of the transcript replaced its own
         // message.
         if (event.type === "attachment") {
+          onEventRef.current(event);
+          return;
+        }
+        // The running charm of the thread: a long job of this workspace has
+        // started or ended (api/stream.ts). It is no row, and every screen of
+        // the thread shows it, the one that wrote the turn too.
+        if (event.type === "status") {
           onEventRef.current(event);
           return;
         }

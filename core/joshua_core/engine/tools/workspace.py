@@ -5,8 +5,8 @@ its notes, send the person a message in normal chat, and reach another person.
 current workspace unless the call names another. In a normal chat it must name
 one of the person's workspaces, by slug or by title, and the item shows in the
 block of that workspace as new. ``update_workspace_notes``,
-``update_workspace_notes_section`` and ``send_to_normal_chat`` are in a
-workspace thread only: the server builder reads
+``update_workspace_notes_section``, ``send_to_normal_chat``, ``job_started``
+and ``job_ended`` are in a workspace thread only: the server builder reads
 ``deps.channel.channel_type``. ``notify_user`` is in a shared workspace thread
 only, where the builder also reads ``deps.channel.session_mode``.
 
@@ -55,6 +55,11 @@ The push payload carries that path, because the worker follows a path; the
 normal-chat fallback carries the absolute address (``app_link``), because a
 person reads that one in a chat and clicks it.
 
+``job_started`` and ``job_ended`` are the running charm of a workspace chat
+(``joshua_core.workspace_jobs``): Joshua lights it when he starts a long job,
+and the end of the job takes it off. A job that reports into the thread ends
+itself, so ``job_ended`` is for a job that reports to Joshua instead.
+
 ``notify_person`` is in every chat of a member: a normal chat, a personal
 workspace, and a shared one. It names anybody of the roster, not of a
 workspace, because Joshua decides somebody needs to know or a person asks him
@@ -78,6 +83,7 @@ from joshua_shared.config import JoshuaConfig, Person, is_member
 from joshua_shared.item_url import check_item_url
 from joshua_shared.log import get_logger
 
+from joshua_core import workspace_jobs
 from joshua_core.engine.agent import create_sdk_mcp_server, tool
 from joshua_core.engine.tools import ToolDeps
 from joshua_core.engine.workspace import workspace_id_of
@@ -90,6 +96,9 @@ from joshua_core.workspace_notes import read_notes, write_notes
 logger = get_logger("tools.workspace")
 
 SERVER_NAME = "workspace"
+
+# The kind of a long job that Joshua starts himself, when he names no kind.
+AGENT_JOB_KIND = "agent"
 
 # The notes are in every turn of the workspace. ``workspaces.notes_max_chars``
 # limits them; this is its default, for a caller without settings.
@@ -1017,6 +1026,105 @@ _NOTIFY_PERSON_SCHEMA = {
     "required": ["person", "text"],
 }
 
+_JOB_STARTED_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "label": {
+            "type": "string",
+            "description": "One short line: what the person waits on, in your own words.",
+        },
+        "kind": {
+            "type": "string",
+            "description": (
+                "What kind of job it is, in lower case, as developer or assignment. "
+                "Leave it out for a job of your own."
+            ),
+        },
+        "ref": {
+            "type": "string",
+            "description": "The id the job has in its own service, when it gave you one.",
+        },
+    },
+    "required": ["label"],
+}
+
+_JOB_ENDED_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "outcome": {
+            "type": "string",
+            "enum": [workspace_jobs.DONE, workspace_jobs.FAILED],
+            "description": "done, or failed when the job did not finish its work.",
+        },
+        "detail": {
+            "type": "string",
+            "description": "For a failed job: why it failed, in one line the person reads.",
+        },
+        "kind": {
+            "type": "string",
+            "description": "The kind of the job to end. Every kind by default.",
+        },
+        "ref": {
+            "type": "string",
+            "description": "The id of the job to end. Every job of this workspace by default.",
+        },
+    },
+    "required": ["outcome"],
+}
+
+
+async def do_job_started(
+    deps: ToolDeps, *, label: str, kind: str = "", ref: str = ""
+) -> dict[str, Any]:
+    """Light the running charm of this workspace for one long job.
+
+    The charm stays on the thread and beside the name of the workspace until
+    the job ends, and several jobs at once are one charm.
+    """
+    workspace = await _current(deps)
+    if workspace is None:
+        return _reply("Only a workspace chat has a running indicator.")
+    said = (kind or "").strip().lower() or AGENT_JOB_KIND
+    if not workspace_jobs.KIND_RE.match(said):
+        said = AGENT_JOB_KIND
+    await workspace_jobs.start(
+        deps.repo, workspace, said, ref=(ref or "").strip(), label=(label or "").strip()
+    )
+    return _reply("The chat shows that you are still working. Say when the job ends.")
+
+
+async def do_job_ended(
+    deps: ToolDeps,
+    *,
+    outcome: str = workspace_jobs.DONE,
+    detail: str = "",
+    kind: str = "",
+    ref: str = "",
+) -> dict[str, Any]:
+    """End the long jobs of this workspace that match, and take the charm off.
+
+    With no kind and no ref it ends every job of the workspace. A failed job
+    also leaves one line in the thread that says what failed.
+    """
+    workspace = await _current(deps)
+    if workspace is None:
+        return _reply("Only a workspace chat has a running indicator.")
+    ended = await workspace_jobs.end(
+        deps.repo,
+        workspace,
+        kind=(kind or "").strip().lower(),
+        ref=(ref or "").strip(),
+        outcome=(
+            workspace_jobs.FAILED
+            if (outcome or "").strip().lower() == workspace_jobs.FAILED
+            else workspace_jobs.DONE
+        ),
+        detail=(detail or "").strip(),
+    )
+    if not ended:
+        return _reply("No job of this workspace was running.")
+    return _reply(f"The running indicator is off: {len(ended)} job(s) ended.")
+
 
 def build_workspace_server(
     deps: ToolDeps,
@@ -1029,8 +1137,10 @@ def build_workspace_server(
 ) -> Any | None:
     """Build the ``workspace`` MCP server for one conversation.
 
-    A workspace thread gets three tools, and a shared one ``notify_user`` as
-    well: a personal workspace has nobody else to reach. A direct chat gets
+    A workspace thread gets five tools, and a shared one ``notify_user`` as
+    well: a personal workspace has nobody else to reach. ``job_started`` and
+    ``job_ended`` are the running charm of its chat
+    (``joshua_core.workspace_jobs``). A direct chat gets
     ``add_to_workspace`` and the four tools of normal chat. A shared (group)
     chat gets no server: the workspaces of one person do not belong in a chat
     that others read.
@@ -1189,12 +1299,50 @@ def build_workspace_server(
     async def workspace_status(args: dict[str, Any]) -> dict[str, Any]:
         return await do_workspace_status(deps, workspace=args.get("workspace", ""), render=render)
 
+    @tool(
+        "job_started",
+        "Say that a long job of this workspace has started, so the chat shows that the "
+        "person is waiting on you: at the bottom of the thread and beside the name of "
+        "the workspace. Call it as soon as you start the job, and call job_ended when it "
+        "is over. Several jobs at once are one indicator.",
+        _JOB_STARTED_SCHEMA,
+    )
+    async def job_started(args: dict[str, Any]) -> dict[str, Any]:
+        return await do_job_started(
+            deps,
+            label=args.get("label", ""),
+            kind=args.get("kind", ""),
+            ref=args.get("ref", ""),
+        )
+
+    @tool(
+        "job_ended",
+        "Say that a long job of this workspace is over, which takes the indicator off "
+        "the chat. Use it for a job that reports to you instead of into this thread. "
+        "With failed, give the reason: the thread gets one line that says what failed.",
+        _JOB_ENDED_SCHEMA,
+    )
+    async def job_ended(args: dict[str, Any]) -> dict[str, Any]:
+        return await do_job_ended(
+            deps,
+            outcome=args.get("outcome", workspace_jobs.DONE),
+            detail=args.get("detail", ""),
+            kind=args.get("kind", ""),
+            ref=args.get("ref", ""),
+        )
+
     tools = [add_to_workspace]
     person = settings.person(deps.person_id) if deps.person_id else None
     if person is not None and is_member(person.role):
         tools.append(notify_person)
     if _in_workspace(deps):
-        tools += [update_workspace_notes, update_workspace_notes_section, send_to_normal_chat]
+        tools += [
+            update_workspace_notes,
+            update_workspace_notes_section,
+            send_to_normal_chat,
+            job_started,
+            job_ended,
+        ]
         if _in_shared_workspace(deps):
             tools.append(notify_user)
     else:

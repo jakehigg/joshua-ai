@@ -47,6 +47,7 @@ from joshua_shared.contracts import TurnEvent
 from joshua_shared.http import FleetClient
 from joshua_shared.log import get_logger
 
+from joshua_core import workspace_jobs
 from joshua_core.delivery import (
     CHANNELS_URL_ENV,
     CORE_TOKEN_ENV,
@@ -318,13 +319,18 @@ class EventService:
         with ``verbatim`` is only recorded there. The thread of a shared
         workspace is the one thread of everyone, not the owner's. Nothing is
         delivered to a phone: the gate keeps the reply in the transcript, and
-        the agent uses ``send_to_normal_chat`` when the person is to be told."""
+        the agent uses ``send_to_normal_chat`` when the person is to be told.
+
+        An event that names the ref of a long job of the workspace ends that
+        job, so the end event of a job takes the running charm off the chat
+        (``joshua_core.workspace_jobs``)."""
         workspace = await self._repo.get_workspace(event.workspace or "")
         channel = await self._repo.get_channel(workspace.channel_id) if workspace else None
         if workspace is None or channel is None or channel.channel_type != WORKSPACE_CHANNEL_TYPE:
             logger.warning({"message": "workspace event: unknown workspace"})
             return JSONResponse({"accepted": False, "reason": "unknown_workspace"}, status_code=404)
         conversation = await self._repo.workspace_conversation(workspace)
+        await workspace_jobs.ended_by_event(self._repo, workspace, event.text)
         if event.options and event.options.verbatim:
             await self._repo.add_transcript(
                 conversation.id, "inject", event.text, meta={"event": True}

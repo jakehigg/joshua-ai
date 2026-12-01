@@ -452,6 +452,7 @@ def test_history_asks_for_the_default_limit_and_passes_the_cursor(client, channe
         "messages": [],
         "nextBefore": None,
         "pending": None,
+        "running": None,
     }
 
 

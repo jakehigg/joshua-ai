@@ -162,6 +162,34 @@ class Workspace:
 
 
 @dataclass(frozen=True)
+class WorkspaceJob:
+    """One long job of a workspace: the row behind the running charm of its chat.
+
+    A job is written when it starts and ended when it ends
+    (``joshua_core.workspace_jobs``), so the charm survives a restart of core.
+    ``kind`` says what kind of job it is, for the match of an end and for the
+    log, and it never reaches a screen. ``ref`` is the id of the job in its own
+    service, or ``""``. ``label`` is the line the charm says. ``outcome`` is
+    ``done`` or ``failed`` once it has ended, and ``detail`` says why a job
+    failed.
+    """
+
+    id: str
+    workspace_id: str
+    kind: str
+    ref: str = ""
+    label: str = ""
+    started_at: datetime | None = None
+    ended_at: datetime | None = None
+    outcome: str | None = None
+    detail: str = ""
+
+    @property
+    def running(self) -> bool:
+        return self.ended_at is None
+
+
+@dataclass(frozen=True)
 class WorkspaceItem:
     """One link of a workspace: a document, a plan, a page, an outside link."""
 

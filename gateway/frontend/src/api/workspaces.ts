@@ -8,7 +8,7 @@
 // and for an address a person types; `linkOf` builds the address of the screen
 // of a workspace, which is its id.
 
-import { deleteJson, getJson, patchJson, postJson } from "./client";
+import { deleteJson, getJson, patchJson, postJson, type Running } from "./client";
 
 export type WorkspaceStatus = "active" | "paused" | "archived";
 export type Notify = "none" | "questions" | "questions+finishes";
@@ -51,6 +51,11 @@ export interface Workspace {
   // it (`gateway/joshua_gateway/viewer_workspaces.py`); the list and the read
   // of one workspace give it.
   charm?: Charm | null;
+  // The running charm of the workspace: a long job of it has started and has
+  // not ended (core/joshua_core/workspace_jobs.py). Null, or absent, when
+  // nothing of it runs. While it is there the name of the workspace carries
+  // the charm and no unread count (shell/ChatList.tsx).
+  running?: Running | null;
 }
 
 /** Joshua is working for the workspace, or it waits for a person. */

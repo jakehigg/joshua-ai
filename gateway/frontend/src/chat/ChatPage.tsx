@@ -31,6 +31,13 @@
 // Joshua leaves its draft in the browser (draft.ts); the next open offers to
 // send it again, and a send with a file shows a progress toast.
 //
+// A long job of a workspace that the person waits on shows one charm while it
+// runs: the line the workspace gave it, at the bottom of the thread and beside
+// the name of the workspace. Core pushes a `status` event of the socket on each
+// start and each end (store.ts `applyStatus`), and the end takes the line away.
+// Several jobs at once are one charm, because core answers one for the
+// workspace.
+//
 // A row another screen wrote arrives over the chat socket of the thread
 // (useLive.ts): the message of another person of a shared workspace, and
 // Joshua's answer chunk by chunk, each on screen with no call of this screen's
@@ -124,7 +131,14 @@ import { rememberPerson } from "./Home";
 import { Divider } from "./Divider";
 import { MessageList } from "./MessageList";
 import { validPerson } from "./people";
-import { applyLive, applyReady, EMPTY_VIEW, type ChatMessage, type View } from "./store";
+import {
+  applyLive,
+  applyReady,
+  applyStatus,
+  EMPTY_VIEW,
+  type ChatMessage,
+  type View,
+} from "./store";
 import { useHistory } from "./useHistory";
 import { useLive } from "./useLive";
 import { useTurn, type Upload } from "./useTurn";
@@ -218,11 +232,33 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     view.pending !== null,
   );
   const polling = !turn.running && (view.pending !== null || detached !== null);
+  // The charm of a running job stands beside the name of this workspace too,
+  // in the list of the sidebar and in the header, so a start and an end load
+  // both again. `onWs` belongs to the screen of the workspace and is read
+  // through a ref, so the socket handler below keeps its identity.
+  const { reload: reloadWorkspaces } = workspaces;
+  const onWsRef = useRef(onWs);
+  onWsRef.current = onWs;
+  const refreshCharm = useCallback(() => {
+    reloadWorkspaces();
+    if (!workspace) return;
+    getWorkspace(workspace)
+      .then((found) => onWsRef.current?.(found))
+      .catch(() => undefined);
+  }, [reloadWorkspaces, workspace]);
   // The chat socket of this thread: a row another person wrote arrives here,
   // with no call of this screen's own. A finished answer is in the transcript,
   // so the page is loaded again and the live rows take their row ids.
   const onLive = useCallback(
     (event: LiveEvent) => {
+      if (event.type === "status") {
+        // A long job of this workspace started or ended: the charm of the
+        // thread is what the event carries, and null is the charm that has
+        // gone.
+        setView((v) => applyStatus(v, event));
+        refreshCharm();
+        return;
+      }
       if (event.type === "attachment") {
         // One file of a message can be served now. A row this screen holds
         // takes the address at once, and the newest page brings the row of a
@@ -235,7 +271,7 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
       setMessages((messages) => applyLive(messages, event));
       if (event.type === "done" || event.type === "error") refreshRef.current();
     },
-    [setMessages],
+    [setMessages, refreshCharm],
   );
   // A reconnect missed the rows of the time it was away.
   const onMissed = useCallback(() => refreshRef.current(), []);
@@ -384,7 +420,6 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
   // person's own, so in a shared workspace it clears nobody else's count. The
   // list of the sidebar is loaded again, so the count beside the name goes. A
   // mark that fails is not kept, so the next row tries again.
-  const { reload: reloadWorkspaces } = workspaces;
   const marked = useRef(0);
   const onRead = useCallback(
     (serverId: number) => {
@@ -466,6 +501,7 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
             loadingEarlier={history.loadingEarlier}
             onLoadEarlier={onLoadEarlier}
             pending={turn.running ? null : view.pending}
+            running={turn.running ? null : view.running}
             held={turn.held}
             onDropHeld={turn.dropHeld}
             dropped={turn.dropped}
