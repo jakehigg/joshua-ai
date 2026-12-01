@@ -4,12 +4,15 @@ A spec is the whole brief: the agent of the assignment sees nothing else of
 the chat. ``resolve`` fills each value the spec leaves out from the
 ``assignments`` section, clamps each ceiling to its maximum and says so in a
 note, and refuses a model or a repository that the section does not allow.
+``check_tools`` refuses a ``tools`` list that names a server the caller does
+not hold.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -29,6 +32,9 @@ MAX_TITLE = 120
 # A title that ``title_of`` makes from the goal is at most this long.
 TITLE_CHARS = 80
 _MCP_NAME_RE = re.compile(MCP_NAME_PATTERN)
+# The servers of a session that run in this container, so they are in no
+# gateway list: ``tools`` can name them beside the servers of the caller.
+IN_PROCESS_SERVERS = ("history",)
 # The name of a saved assignment: lower case letters, digits, and hyphens,
 # 2 to 60 characters, unique for a person.
 SAVED_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,59}\Z")
@@ -165,6 +171,25 @@ def check_repo(raw: Any, section: Assignments) -> str:
     if not repo_allowed(repo, section.repos):
         raise SpecRefused("repo_not_allowed", f"the repository {repo} is not in assignments.repos")
     return repo
+
+
+def check_tools(tools: Iterable[str] | None, held: Iterable[str]) -> None:
+    """Check ``tools`` against the gateway servers ``held`` of the caller.
+
+    An assignment gets the servers of the caller, so the list of the caller is
+    the ceiling of a session and never a grant: a name outside it is refused,
+    and the refusal names it. ``IN_PROCESS_SERVERS`` pass, because they are no
+    gateway server. Raises SpecRefused ``tool_not_held``.
+    """
+    reach = set(held) | set(IN_PROCESS_SERVERS)
+    outside = [name for name in tools or [] if name not in reach]
+    if not outside:
+        return
+    raise SpecRefused(
+        "tool_not_held",
+        f"the caller does not hold the MCP server {', '.join(outside)}, so an "
+        "assignment cannot hold it either: tools names only the servers of the caller",
+    )
 
 
 def resolve(spec: AssignmentSpec, section: Assignments) -> Resolved:

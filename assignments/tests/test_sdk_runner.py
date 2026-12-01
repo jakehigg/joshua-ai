@@ -533,10 +533,46 @@ async def test_the_session_holds_the_persons_gateway_servers_only(tmp_path, chan
 async def test_spec_tools_narrow_the_servers_with_no_floor(tmp_path, channels) -> None:
     sdk = FakeSdk([*done("ok"), result("success")], [*done("ok"), result("success")])
     h = Harness(tmp_path, sdk, FakeCore())
-    await h.start(tools=["gitlab", "private", "assignments"])
+    await h.start(tools=["gitlab", "assignments"])
     assert set(sdk.clients[0].options.mcp_servers) == {"gitlab", "documents", "assignment"}
     await h.start(tools=[])
     assert set(sdk.clients[1].options.mcp_servers) == {"documents", "assignment"}
+
+
+# The config with the ``code-execution`` builtin for alex, as a chat session of
+# alex holds it.
+CODE_EXECUTION_CONFIG = (
+    CONFIG.replace(
+        "  internet:\n",
+        "  code-execution:\n    kind: builtin\n    allow:\n      - alex\n  internet:\n",
+    )
+    + "code_execution:\n  enabled: true\n"
+)
+
+
+async def test_a_session_runs_code_through_the_gateway(tmp_path, channels) -> None:
+    """An assignment reaches the same ``code-execution`` server as a chat session."""
+    sdk = FakeSdk([*done("ok"), result("success")])
+    h = Harness(tmp_path, sdk, FakeCore())
+    h.cfg = make_config(text=CODE_EXECUTION_CONFIG)
+    started = await h.start(tools=["code-execution"])
+    server = sdk.clients[0].options.mcp_servers["code-execution"]
+    assert server["url"] == "http://gateway:8000/code-execution"
+    assert server["headers"]["X-Joshua-Person"] == "alex"
+    assert server["headers"]["X-Joshua-Role"] == "member"
+    assert server["headers"]["X-Joshua-Conversation"] == f"assignment:{started['id']}"
+
+
+async def test_a_spec_cannot_name_a_server_the_caller_does_not_hold(tmp_path, channels) -> None:
+    """The servers of the caller are the ceiling: a name outside them is refused."""
+    sdk = FakeSdk([*done("ok"), result("success")])
+    h = Harness(tmp_path, sdk, FakeCore())
+    refused = await h.start(tools=["code-execution"])
+    assert refused["status"] == "rejected"
+    assert refused["reason"] == "tool_not_held"
+    assert "code-execution" in refused["message"]
+    assert "code-execution" in refused["hint"]
+    assert sdk.clients == []
 
 
 async def test_the_session_always_holds_documents_when_the_person_has_it(

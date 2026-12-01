@@ -13,9 +13,10 @@ own token.
 ## The parts
 
 ```
- core (agent session)
-   │  MCP tool call: run_python / reset_python
-   ▼
+ core (chat or workspace session)    assignments (an assignment session)
+   └───────────────┬──────────────────────────────┘
+                   │  MCP tool call: run_python / reset_python
+                   ▼
  gateway ── code-execution builtin (gateway/joshua_gateway/code_execution_mcp/)
    │  Jupyter REST API (/api/kernels, /api/contents)
    │  kernel websocket (/api/kernels/<id>/channels)
@@ -38,6 +39,13 @@ own token.
   `core/joshua_core/prompts/builtin/skills/code-execution.md`. It tells the
   agent to compute and not to count in its head, and how to use `in/` and
   `out/`.
+- **The callers.** Core, for a chat session and a workspace session, and the
+  assignments container, for an assignment session. Each one opens the
+  servers of the person through the gateway and sends its own fleet bearer
+  with the person, the role, and the conversation, so one route, one policy,
+  and one set of kernels serve them all. The assignments container has no
+  route of its own to the code execution container (see
+  [Access](#access)).
 
 ## What happens in one run
 
@@ -145,6 +153,15 @@ HTML document cannot load a script or an image from the network
 - A document path (`documents/<owner>/<slug>.md` or `.html`) must name the
   person's own folder or `shared/`.
 - With `code_execution.enabled: false` the server lists no tools.
+- An assignment session gets the servers of its caller, so it holds
+  `code-execution` when the person who started it holds it, and its kernel is
+  the one of the conversation `assignment:<id>`
+  ([assignments.md](assignments.md#code-execution)). The servers of the
+  caller are a ceiling and never a grant: a spec that names a server the
+  caller does not hold is refused as `tool_not_held`, and the gateway refuses
+  a call for a person that `allow` does not name with 403, which says the
+  server is not open to this request. The assignments pod stays on the closed
+  network: the gateway is its only route to the code execution container.
 
 ## Turn it on with compose
 

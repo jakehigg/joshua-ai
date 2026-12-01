@@ -69,6 +69,7 @@ from typing import Any
 
 from joshua_shared import config
 from joshua_shared.config import Assignments, JoshuaConfig, is_member, parse_duration
+from joshua_shared.gateway_mcp import allowed_gateway_servers
 from joshua_shared.log import get_logger
 from pydantic import ValidationError
 
@@ -96,6 +97,7 @@ from joshua_assignments.spec import (
     assignment_title,
     check_duration,
     check_repo,
+    check_tools,
     clamp,
     first_error,
     resolve,
@@ -581,8 +583,14 @@ class Manager:
 
     # --- the tools --------------------------------------------------------
 
-    def _check(self, raw_spec: Any) -> tuple[AssignmentSpec, Resolved] | dict[str, Any]:
-        """The checked spec and its resolved form, or the rejection."""
+    def _check(
+        self, person: str, raw_spec: Any
+    ) -> tuple[AssignmentSpec, Resolved] | dict[str, Any]:
+        """The checked spec and its resolved form, or the rejection.
+
+        ``tools`` is checked against the gateway servers of ``person``, the
+        caller: a server the caller does not hold is refused as
+        ``tool_not_held``."""
         section = self.section
         if not section.enabled:
             return rejected("disabled", "assignments.enabled is false in joshua.yaml")
@@ -593,6 +601,7 @@ class Manager:
         except ValidationError as exc:
             return rejected("invalid_spec", first_error(exc))
         try:
+            check_tools(spec.tools, allowed_gateway_servers(self.load_config(), person))
             return spec, resolve(spec, section)
         except SpecRefused as exc:
             return rejected(exc.reason, exc.message)
@@ -739,7 +748,7 @@ class Manager:
                 hint=f"Assignment {raw_id} is still {parent['status']}; re-run it when it has "
                 "ended, or answer or cancel it first.",
             )
-        checked = self._check(rerun_spec(parent.get("spec") or {}, note or None))
+        checked = self._check(person, rerun_spec(parent.get("spec") or {}, note or None))
         if isinstance(checked, dict):
             return checked
         _, resolved = checked
@@ -812,7 +821,7 @@ class Manager:
         if isinstance(found, dict):
             return found
         raw_spec, source = found
-        checked = self._check(raw_spec)
+        checked = self._check(person, raw_spec)
         if isinstance(checked, dict):
             return checked
         _, resolved = checked
@@ -887,7 +896,7 @@ class Manager:
         if row["status"] != DRAFT:
             return self._not_a_draft(row)
         spec, kept, kept_people = without_workspace(row.get("spec") or {})
-        checked = self._check(spec)
+        checked = self._check(person, spec)
         if isinstance(checked, dict):
             return checked
         _, resolved = checked
@@ -948,7 +957,7 @@ class Manager:
         if isinstance(found, dict):
             return found
         raw_spec, source = found
-        checked = self._check(raw_spec)
+        checked = self._check(person, raw_spec)
         if isinstance(checked, dict):
             return checked
         _, resolved = checked
@@ -976,7 +985,7 @@ class Manager:
             return rejected("disabled", "assignments.enabled is false in joshua.yaml")
         if row["status"] != DRAFT:
             return self._not_a_draft(row)
-        checked = self._check(raw_spec)
+        checked = self._check(row["person_id"], raw_spec)
         if isinstance(checked, dict):
             return checked
         _, resolved = checked
@@ -1055,7 +1064,7 @@ class Manager:
             name = saved_name(raw_name)
         except ValueError as exc:
             return rejected("invalid_arguments", str(exc))
-        checked = self._check(raw_spec)
+        checked = self._check(person, raw_spec)
         if isinstance(checked, dict):
             return checked
         spec, resolved = checked

@@ -280,7 +280,8 @@ async def start_assignment(
     maximum is clamped, and the reply says so. max_turns: a soft cap on model
     turns. working_time: such as 4h; the clock runs only while it works.
     repos: what it may clone, each in assignments.repos. tools: the MCP
-    servers it may use, from the ones you may use. tasks_project: where
+    servers it may use, from the ones you may use; another name is refused as
+    tool_not_held. tasks_project: where
     follow-ups go. report_to: conversation, or a destination name. dry_run:
     true plans and reports and changes nothing. The report and any question
     arrive later as a turn in the conversation.

@@ -157,6 +157,8 @@ The worker can:
   the definition names them;
 - ask the `internet` server one question with `use_internet`, when the
   definition keeps that server. That is the one way it reads the open web;
+- run Python with `run_python` in the code execution container, when the
+  definition keeps that server;
 - write documents in the folder of the person;
 - stop and ask Joshua a question, or ask for a repository, a file, or
   information that it does not have.
@@ -257,9 +259,9 @@ The state is what a person sees. The status is the detail:
 
 A rejected call returns `{"status": "rejected", "reason", "message"}`. The
 reasons are `disabled`, `invalid_spec`, `unknown_model`, `invalid_repo`,
-`repo_not_allowed`, `limits_unknown`, `invalid_status`, `invalid_state`,
-`invalid_arguments`, `busy`, `drafts_open`, `not_a_draft`, `deleted`,
-`not_deleted`, `draft`, `is_a_draft`, `not_ended`, `not_waiting`,
+`repo_not_allowed`, `tool_not_held`, `limits_unknown`, `invalid_status`,
+`invalid_state`, `invalid_arguments`, `busy`, `drafts_open`, `not_a_draft`,
+`deleted`, `not_deleted`, `draft`, `is_a_draft`, `not_ended`, `not_waiting`,
 `finished`, `not_raised`, `not_found`, `resolved`, `nothing_applied`,
 `invalid_name`, `too_large`, `too_many`, `bad_inbox`, and `no_scratch`.
 
@@ -370,9 +372,10 @@ dry_run: false     # true: plan and report, and change nothing
 ```
 
 `start_assignment` fills each value that the spec does not give. It refuses a
-model that is not in `assignments.models`, and a repository that does not
-match `assignments.repos`. A ceiling above its maximum becomes the maximum,
-and the reply says so in `notes` and in `message`:
+model that is not in `assignments.models`, a repository that does not match
+`assignments.repos`, and a `tools` name that the caller does not hold
+(`tool_not_held`; the refusal names the server). A ceiling above its maximum
+becomes the maximum, and the reply says so in `notes` and in `message`:
 
 ```
 Assignment 12 is running. budget.five_hour_pct 99 is above the maximum 90, so it is 90.
@@ -494,11 +497,16 @@ The session has these tools, and no other:
 - The built-in tools `Read`, `Edit`, `Write`, `Bash`, `Glob`, and `Grep`.
   `WebSearch` and `WebFetch` are refused.
 - The MCP servers of the gateway that the person may use, as core computes
-  them for a turn of that person. The gateway gets the person, the role
+  them for a turn of that person. So a session reaches `code-execution` with
+  `run_python`, `files`, `documents`, `internet`, and each configured
+  upstream, exactly as a chat session of that person does (see
+  [code execution](#code-execution)). The gateway gets the person, the role
   `member`, and the conversation `assignment:<id>`. The `assignments` server
   is never in the list, so an assignment cannot start an assignment. The
-  `tools` of the spec narrows the list, but it never removes `documents`
-  when the person may reach it: deliverables go there (see
+  servers of the caller are the ceiling and never a grant: the `tools` of the
+  spec narrows the list, and a name the caller does not hold is refused
+  (`tool_not_held`). `tools` never removes `documents` when the person may
+  reach it: deliverables go there (see
   [deliverables are documents](#deliverables-are-documents)). An empty
   list leaves only `documents`, or no gateway server for a person without
   it.
@@ -557,6 +565,24 @@ names the place it was said in: the channel, or `workspace <title>`.
 `tools` of the spec names the `history` server, as it names a gateway server,
 so an assignment that must not read the chat history simply leaves it out: its
 session then holds neither tool. A spec with no `tools` holds both.
+
+### Code execution
+
+A session runs Python with `run_python`, exactly as a chat session or a
+workspace session does: the same `code-execution` builtin of the gateway, the
+same container with no network, and one kernel of its own, for the
+conversation `assignment:<id>` ([code-execution.md](code-execution.md)). A
+count, a join, or a chart of more than a few rows belongs there, because the
+shell of the session has no pandas and no way to install one.
+
+A session holds the server when the `mcp:` section has the `code-execution`
+entry, `allow` names the person, and the `tools` of the spec keep the name.
+The servers of the caller are the ceiling: a spec that names `code-execution`
+while the caller does not hold it is refused as `tool_not_held`, and the
+message names the server. The gateway is the only route from the assignments
+container to the code execution container, and it checks the allow list of
+the server on every call, so a session of a person the server does not admit
+is refused there too.
 
 The model and the effort come from the `models` entry that the spec names.
 The session sends its model calls to core's forwarder (`CORE_URL` and
@@ -1084,7 +1110,7 @@ cloned. So it reaches three places, and no host on the open web:
 - **the model forwarder in core**, which puts the model credential on each
   model call;
 - **the MCP servers of the person, through the gateway**, which is where
-  `use_internet` goes.
+  `use_internet` and `run_python` go.
 
 Research on the open web goes to the `internet` server with `use_internet`,
 and never to the shell. The question leaves the session, the internet agent
