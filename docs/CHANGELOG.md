@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **An assignment runs Python in the code execution container.** A long job
+  now reaches `run_python` through the gateway, as a chat session and a
+  workspace session do: the same container with no network, and one kernel for
+  the assignment. So a worker counts, joins, and charts data with pandas
+  instead of doing it in its head, and its own shell still installs nothing
+  and reaches no host. An assignment gets the servers of the person who
+  started it, and that list is a ceiling and never a grant: a job whose
+  `tools` names a server the caller does not hold is refused as
+  `tool_not_held`, and the refusal names the server. Turn code execution on as
+  [code-execution.md](code-execution.md) says, and give the person the
+  `code-execution` entry under `mcp:`. See
+  [assignments.md](assignments.md#code-execution).
+
 - **The list of the threads holds your open workspaces, and the Profile page
   holds the closed ones.** The rail under Chat no longer carries an archived
   workspace, so the threads you work in are the list, and a person who closes

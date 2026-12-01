@@ -11,14 +11,14 @@ hand-off runs as in production.
 from __future__ import annotations
 
 import base64
-import textwrap
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx2
 import pytest
-from conftest import gateway_session, joshua_yaml
+from conftest import bearer, gateway_session, joshua_yaml
 from joshua_gateway.code_execution_mcp import server as ce_server
 from joshua_gateway.code_execution_mcp.jupyter import CodeExecutionError, Entry, Execution
 from joshua_gateway.code_execution_mcp.server import CodeExecution, _Request
@@ -372,22 +372,23 @@ async def test_a_bad_call_is_refused(data_root, args):
 # -- who gets the tools -------------------------------------------------------
 
 
-def code_execution_yaml() -> str:
-    return textwrap.dedent("""\
-        code-execution:
-          kind: builtin
-          allow: all
-        """)
+def code_execution_yaml(allow: str = "all") -> str:
+    """The ``mcp`` block of the builtin. ``allow`` is ``all`` or one person id."""
+    admits = "allow: all" if allow == "all" else f"allow:\n    - {allow}"
+    return f"code-execution:\n  kind: builtin\n  {admits}\n"
 
 
 @pytest.fixture
 def code_execution_app(gateway, config_path, monkeypatch, data_root):
-    """A gateway app with the code-execution builtin, on a fake Jupyter server."""
+    """A gateway app with the code-execution builtin, on a fake Jupyter server.
 
-    def _make(enabled: bool = True, fake: FakeJupyter | None = None):
-        app = gateway(code_execution_yaml())
+    ``allow`` is the allow list of the server, so a test can call it for a
+    person the server does not admit."""
+
+    def _make(enabled: bool = True, fake: FakeJupyter | None = None, allow: str = "all"):
+        app = gateway(code_execution_yaml(allow))
         extra = f"code_execution:\n  enabled: {str(enabled).lower()}\n  url: {URL}\n"
-        config_path.write_text(joshua_yaml(code_execution_yaml()) + extra)
+        config_path.write_text(joshua_yaml(code_execution_yaml(allow)) + extra)
         monkeypatch.setattr(config, "_cache", None)
         monkeypatch.setenv(files_server.DATA_ENV, str(data_root))
         monkeypatch.setenv(ce_server.TOKEN_ENV, "test-token")
@@ -407,6 +408,13 @@ ALEX_HEADERS = {
 }
 
 
+async def _get(app, path: str, identity: str, extra: dict[str, str]):
+    """GET a gateway path in-process; the app lifespan must already be entered."""
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        return await client.get(path, headers={**bearer(identity), **extra})
+
+
 async def test_a_member_runs_code_through_the_gateway(code_execution_app):
     fake = FakeJupyter()
     app = code_execution_app(fake=fake)
@@ -418,6 +426,33 @@ async def test_a_member_runs_code_through_the_gateway(code_execution_app):
     assert result.is_error is False, result.content[0].text
     assert text_of(result) == "stdout:\nok"
     assert fake.codes == ["print(1)"]
+
+
+async def test_an_assignment_runs_code_through_the_gateway(code_execution_app):
+    """The assignments container reaches the same server, as a chat session does."""
+    fake = FakeJupyter()
+    app = code_execution_app(fake=fake)
+    headers = {**ALEX_HEADERS, "X-Joshua-Conversation": "assignment:7"}
+    async with lifespan(app):
+        async with gateway_session(app, "/code-execution", "assignments", headers) as session:
+            tools = await session.list_tools()
+            result = await session.call_tool("run_python", {"code": "print(1)"})
+    assert sorted(t.name for t in tools.tools) == ["reset_python", "run_python"]
+    assert result.is_error is False, result.content[0].text
+    assert text_of(result) == "stdout:\nok"
+    assert fake.codes == ["print(1)"]
+
+
+async def test_an_assignment_of_a_person_without_the_server_is_refused(code_execution_app):
+    """The gateway is the enforcement point: a person the server does not admit is 403."""
+    fake = FakeJupyter()
+    app = code_execution_app(fake=fake, allow="alex")
+    headers = {"X-Joshua-Person": "mia", "X-Joshua-Role": "member"}
+    async with lifespan(app):
+        resp = await _get(app, "/code-execution", "assignments", headers)
+    assert resp.status_code == 403
+    assert resp.text == "code-execution is not open to this request"
+    assert fake.codes == []
 
 
 async def test_a_guest_gets_no_code_execution_tools_and_a_call_is_refused(code_execution_app):
