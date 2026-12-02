@@ -6,6 +6,16 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A snapshot gives each argument the type that the tool declares.** The
+  config holds each value under `memory.snapshots[].args` as text, and the
+  gateway gave that text to the tool. A tool that checks its input, such as a
+  weather tool that needs a number for `latitude`, refused the call, and the
+  snapshot failed at each run. Now the gateway reads the tool's `inputSchema`
+  and gives each argument its `integer`, `number`, `boolean`, or `null` type,
+  in lists and nested objects too. A `string` property and a value that does
+  not convert stay text. No config change is necessary. See
+  [memory.md](memory.md#the-config-is-the-allowlist).
+
 - **An assignment runs Python in the code execution container.** A long job
   now reaches `run_python` through the gateway, as a chat session and a
   workspace session do: the same container with no network, and one kernel for

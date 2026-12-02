@@ -512,7 +512,8 @@ class Snapshot(_Model):
     name: str
     server: str
     tool: str
-    # Passed to the tool as is. YAML gives every value as text.
+    # YAML gives every value as text. The gateway gives each value the type
+    # of the tool's inputSchema before the call (joshua_gateway.snapshots).
     args: dict[str, Any] = Field(default_factory=dict)
     every: str
     scope: str = "shared"

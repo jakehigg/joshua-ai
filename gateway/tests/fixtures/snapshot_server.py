@@ -3,12 +3,14 @@
 Tools: ``list_items`` (two text parts, and the ``SNAP_IDENTITY`` env var in the
 second), ``fail_items`` (a tool error), ``slow_items`` (sleeps past a short
 timeout), ``wipe_items`` (declared destructive), ``safe_wipe`` (declared
-destructive and read-only), and ``add_item``. Run it over stdio:
+destructive and read-only), ``add_item``, and ``typed_items`` (a typed
+schema; it answers the JSON of its arguments). Run it over stdio:
 ``python snapshot_server.py``.
 """
 
 from __future__ import annotations
 
+import json
 import os
 
 import anyio
@@ -35,6 +37,19 @@ TOOLS = [
         annotations=types.ToolAnnotations(destructive_hint=True, read_only_hint=True),
     ),
     types.Tool(name="add_item", description="Add an item.", input_schema=_EMPTY),
+    types.Tool(
+        name="typed_items",
+        description="Answer the JSON of the arguments.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "latitude": {"type": "number"},
+                "days": {"type": "integer"},
+                "done": {"type": "boolean"},
+                "code": {"type": "string"},
+            },
+        },
+    ),
 ]
 
 
@@ -57,6 +72,8 @@ async def on_call_tool(ctx, params):
     if params.name == "slow_items":
         await anyio.sleep(5)
         return _text("late")
+    if params.name == "typed_items":
+        return _text(json.dumps(args, sort_keys=True))
     if params.name == "safe_wipe":
         return _text("nothing wiped")
     return _text(f"ran {params.name}")

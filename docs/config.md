@@ -371,7 +371,7 @@ The default is an empty list, and then nothing runs. See
 | `name` | required | a unique slug: lower-case letters, digits, and hyphens |
 | `server` | required | a name in the `mcp` section, or `scheduling` for core's own scheduling server |
 | `tool` | required | the exact tool name on that server. On `scheduling`, only `list_tasks` |
-| `args` | empty | the arguments, passed as they are. YAML gives each value as text |
+| `args` | empty | the arguments. YAML gives each value as text, and the gateway gives each value the type of the tool's `inputSchema`: an `integer`, a `number`, a `boolean`, or `null`. A value that does not convert stays text |
 | `every` | required | the cadence: `5m`, `30m`, `2h`. From `1m` to `24h` |
 | `scope` | `shared` | `shared`, or a person id. A person id calls the tool for that person, and only that person finds the rows |
 | `items` | none | a dotted path into a JSON result that holds the list, such as `result.tasks` |
