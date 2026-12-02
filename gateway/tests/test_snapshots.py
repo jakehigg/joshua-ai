@@ -8,6 +8,7 @@ fixture over stdio.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -37,7 +38,16 @@ SNAPSHOTS = {
     "alex-items": ("mine", "list_items", "alex"),
     "mia-items": ("mine", "list_items", "mia"),
     "own-tasks": ("scheduling", "list_tasks", "alex"),
+    "typed": ("tasks", "typed_items", "shared"),
 }
+
+TYPED_ARGS = (
+    "      args:\n"
+    "        latitude: 40.25\n"
+    "        days: 3\n"
+    "        done: false\n"
+    "        code: '007'\n"
+)
 
 
 def _yaml() -> str:
@@ -45,6 +55,7 @@ def _yaml() -> str:
         f"    - name: {name}\n      server: {server}\n      tool: {tool}\n"
         f"      every: 5m\n      scope: {scope}\n"
         + ("      args:\n        list: groceries\n" if name == "open-items" else "")
+        + (TYPED_ARGS if name == "typed" else "")
         for name, (server, tool, scope) in SNAPSHOTS.items()
     )
     stdio = f"    type: stdio\n    command: {sys.executable}\n    args:\n      - {FIXTURE}\n"
@@ -125,6 +136,18 @@ async def test_a_call_joins_the_text_parts(app) -> None:
     assert body["is_error"] is False
     assert body["text"] == "items for groceries\n"
     assert body["fetched_at"]
+
+
+async def test_each_argument_gets_the_type_of_the_tool_schema(app) -> None:
+    async with lifespan(app):
+        response = await _post(app, "typed")
+    assert response.status_code == 200
+    assert json.loads(response.json()["text"]) == {
+        "code": "007",
+        "days": 3,
+        "done": False,
+        "latitude": 40.25,
+    }
 
 
 async def test_the_call_log_holds_no_content(app) -> None:
@@ -229,3 +252,86 @@ def test_annotations_decide_destructive() -> None:
     assert not snapshots.is_destructive(tool(destructive_hint=True, read_only_hint=True))
     assert not snapshots.is_destructive(tool())
     assert not snapshots.is_destructive(types.Tool(name="t", input_schema={"type": "object"}))
+
+
+# -- argument types --------------------------------------------------------
+
+_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "count": {"type": "integer"},
+        "ratio": {"type": "number"},
+        "flag": {"type": "boolean"},
+        "maybe": {"type": ["number", "null"]},
+        "name": {"type": "string"},
+        "either": {"type": ["string", "number"]},
+        "loose": {},
+        "ids": {"type": "array", "items": {"type": "integer"}},
+        "point": {
+            "type": "object",
+            "properties": {"x": {"type": "number"}, "label": {"type": "string"}},
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "text", "expected"),
+    [
+        ("count", "3", 3),
+        ("count", " -12 ", -12),
+        ("ratio", "40.25", 40.25),
+        ("ratio", "-105", -105),
+        ("ratio", "1e3", 1000.0),
+        ("flag", "true", True),
+        ("flag", "False", False),
+        ("maybe", "2.5", 2.5),
+        ("maybe", "null", None),
+    ],
+)
+def test_a_text_value_gets_the_declared_type(key, text, expected) -> None:
+    typed = snapshots.typed_args(_SCHEMA, {key: text})
+    assert typed == {key: expected}
+    assert type(typed[key]) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("key", "text"),
+    [
+        ("count", "3.5"),
+        ("count", "abc"),
+        ("count", "1_000"),
+        ("ratio", "nan"),
+        ("ratio", "inf"),
+        ("ratio", ""),
+        ("flag", "yes"),
+        ("name", "007"),
+        ("either", "12"),
+        ("loose", "12"),
+        ("unknown", "12"),
+    ],
+)
+def test_a_value_that_does_not_convert_stays_text(key, text) -> None:
+    assert snapshots.typed_args(_SCHEMA, {key: text}) == {key: text}
+
+
+def test_a_list_and_a_mapping_are_typed_inside() -> None:
+    typed = snapshots.typed_args(
+        _SCHEMA, {"ids": ["1", "2", "x"], "point": {"x": "1.5", "label": "2"}}
+    )
+    assert typed == {"ids": [1, 2, "x"], "point": {"x": 1.5, "label": "2"}}
+
+
+def test_a_value_that_is_not_text_is_kept() -> None:
+    assert snapshots.typed_args(_SCHEMA, {"count": 4, "flag": True}) == {"count": 4, "flag": True}
+
+
+@pytest.mark.parametrize("schema", [None, {}, {"type": "object"}, "not a schema"])
+def test_no_schema_keeps_every_value(schema) -> None:
+    assert snapshots.typed_args(schema, {"count": "3"}) == {"count": "3"}
+
+
+def test_typing_does_not_change_the_config() -> None:
+    snap = Snapshot(name="t", server="tasks", tool="t", every="5m", args={"count": "3"})
+    snapshots.typed_args(_SCHEMA, snap.args)
+    assert snap.args == {"count": "3"}

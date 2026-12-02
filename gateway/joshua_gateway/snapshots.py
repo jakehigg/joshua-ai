@@ -18,13 +18,16 @@ Only ``core`` may call the route. The gateway refuses, and logs, a call when:
   ``readOnlyHint: true`` (403).
 
 Otherwise the gateway calls the tool once, through the upstream instance of the
-scope's person, with a timeout. The call goes in the call log like any tool
+scope's person, with a timeout. Each argument first gets the type that the
+tool's ``inputSchema`` gives it (``typed_args``), because the config holds
+every value as text. The call goes in the call log like any tool
 call, with no content.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from fnmatch import fnmatch
 from typing import Any
@@ -93,6 +96,79 @@ def is_destructive(tool: Any) -> bool:
     return annotations.destructive_hint is True and annotations.read_only_hint is not True
 
 
+def _schema_types(schema: Any) -> list[str]:
+    """The JSON Schema type names of ``schema``: one name or a list of them."""
+    if not isinstance(schema, dict):
+        return []
+    declared = schema.get("type")
+    if isinstance(declared, str):
+        return [declared]
+    if isinstance(declared, list):
+        return [t for t in declared if isinstance(t, str)]
+    return []
+
+
+def _typed_text(text: str, types: list[str]) -> Any:
+    """``text`` as the first type of ``types`` that it converts to cleanly, or
+    ``text`` itself. A ``string`` type keeps the text."""
+    if "string" in types:
+        return text
+    value = text.strip()
+    if "_" in value:
+        return text
+    for name in types:
+        if name == "boolean" and value.lower() in ("true", "false"):
+            return value.lower() == "true"
+        if name == "integer":
+            try:
+                return int(value)
+            except ValueError:
+                continue
+        if name == "number":
+            try:
+                return int(value)
+            except ValueError:
+                pass
+            try:
+                number = float(value)
+            except ValueError:
+                continue
+            if math.isfinite(number):
+                return number
+        if name == "null" and value.lower() == "null":
+            return None
+    return text
+
+
+def typed_value(value: Any, schema: Any) -> Any:
+    """``value`` with each text part given the type that ``schema`` declares.
+
+    The config is read with strictyaml and no schema, so each scalar under
+    ``args`` is text. A text value becomes an ``integer``, a ``number``, a
+    ``boolean``, or ``null`` when the schema gives that type and the text
+    converts cleanly. A list goes through ``items``, and a mapping through
+    ``properties``. A value with no type, a ``string`` type, or a text that
+    does not convert stays as it is, so the tool gives its own error.
+    """
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(value, str):
+        return _typed_text(value, _schema_types(schema))
+    if isinstance(value, list):
+        return [typed_value(item, schema.get("items")) for item in value]
+    if isinstance(value, dict):
+        properties = schema.get("properties")
+        if not isinstance(properties, dict):
+            return dict(value)
+        return {key: typed_value(item, properties.get(key)) for key, item in value.items()}
+    return value
+
+
+def typed_args(input_schema: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """The arguments of a snapshot, typed by the ``inputSchema`` of the tool."""
+    return typed_value(dict(args), input_schema)
+
+
 def join_text(result: Any) -> str:
     """The text parts of a tool result, joined with a newline."""
     parts = [
@@ -150,9 +226,8 @@ async def call_snapshot(up: Upstream, snap: Snapshot) -> Any:
         raise SnapshotRefused(403, "tool_not_exposed")
     if is_destructive(declared):
         raise SnapshotRefused(403, "tool_destructive")
-    return await up.forward(
-        lambda session: session.call_tool(snap.tool, dict(snap.args)), repeatable=False
-    )
+    args = typed_args(getattr(declared, "input_schema", None), snap.args)
+    return await up.forward(lambda session: session.call_tool(snap.tool, args), repeatable=False)
 
 
 def _record(

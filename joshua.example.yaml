@@ -169,7 +169,7 @@ memory:
   #   - name: open-tasks           # a unique slug
   #     server: tasks              # a name under mcp:, or scheduling (core's own)
   #     tool: list_open_tasks      # the exact tool; on scheduling only list_tasks
-  #     args:                      # passed as is; every value is text
+  #     args:                      # typed by the tool's inputSchema
   #       list: home
   #     every: 15m                 # 1m to 24h
   #     scope: alex                # shared, or a person id the server allows

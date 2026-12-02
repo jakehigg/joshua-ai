@@ -584,7 +584,10 @@ key.
 Core calls `POST /v1/snapshots/{name}` on the gateway, with an empty body. The
 gateway reads the server, the tool, and the arguments from its own copy of
 `joshua.yaml`. So no caller can ask for a tool or arguments that are not in a
-configured snapshot. The gateway refuses a snapshot when the tool filter hides
+configured snapshot. Before the call, the gateway gives each argument the
+type that the tool's `inputSchema` declares, so `latitude: 40.25` reaches the
+tool as a number and `code: '007'` on a `string` property stays text. The
+gateway refuses a snapshot when the tool filter hides
 the tool, when the `class` map marks it `write-local` or `act`, or when the
 server declares it destructive and not read-only. See
 [mcp-servers.md](mcp-servers.md#a-server-for-a-snapshot).
