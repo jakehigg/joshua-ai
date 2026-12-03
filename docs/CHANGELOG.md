@@ -6,6 +6,17 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A turn that runs past its time limit says so, and keeps your message.**
+  The thread now gets one line that names the reason — "That turn ran past its
+  limit of 600 seconds and stopped." — instead of "Sorry, something went wrong
+  on my end. Please try again.", which stays for a failure that has no reason
+  of its own. In the web chat your words come back under that line as a row
+  with "Send again" and "Discard", so a long turn that stopped costs you the
+  work of the turn and not the message. The limit is
+  `inference.timeout_seconds` (default 600 seconds), and the log line of the
+  timeout carries the elapsed seconds, the limit, the conversation, and the
+  input tokens the turn had reached. See [config.md](config.md#inference).
+
 - **A snapshot gives each argument the type that the tool declares.** The
   config holds each value under `memory.snapshots[].args` as text, and the
   gateway gave that text to the tool. A tool that checks its input, such as a

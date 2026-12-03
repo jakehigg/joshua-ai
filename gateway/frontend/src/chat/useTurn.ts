@@ -60,6 +60,11 @@
 // `heldTake`: the files follow the ticket, so the page never names a stored
 // file.
 //
+// A turn that runs past its time limit ends with a `done` frame that says so.
+// Its text names the limit, and the words of the person are back in the hold
+// as a dropped message: the screen reads the hold and shows them as a row
+// with Send again and Discard, so the message is never lost with the turn.
+//
 // A waiting message the server gives up on comes back whole: every hold
 // answer carries the dropped messages with their full text, and `dropped`
 // keeps them on screen as a row of their own. sendDropped() sends one again,
@@ -121,7 +126,8 @@ export interface Turn {
   // this screen runs, or while another flush is going out.
   flushHeld: () => void;
   // The messages that were not sent, with their full text, newest last: what
-  // the server dropped, and what a refused hold gave back.
+  // the server dropped, what a refused hold gave back, and the message of a
+  // turn that ran past its time limit.
   dropped: Held[];
   // Sends one of them again, in one action.
   sendDropped: (id: string) => void;
@@ -191,15 +197,23 @@ export function useTurn(
     [],
   );
 
-  // A message the server dropped because it waited too long never goes on its
-  // own. It comes back with its full text: the screen keeps it as a row the
-  // person sends again, and the toast says that it is there.
-  const tellDropped = useCallback((list: Held[]) => {
+  // A message the server gave back never goes on its own. It comes with its
+  // full text: the screen keeps it as a row the person sends again.
+  const showDropped = useCallback((list: Held[]) => {
     if (list.length === 0) return;
     setDropped((shown) => [...shown, ...list]);
-    const text = droppedText(list);
-    if (text) onRefusedRef.current?.(text);
   }, []);
+
+  // A message the server dropped because it waited too long. The row carries
+  // the words, and the toast says that it is there.
+  const tellDropped = useCallback(
+    (list: Held[]) => {
+      showDropped(list);
+      const text = droppedText(list);
+      if (text) onRefusedRef.current?.(text);
+    },
+    [showDropped],
+  );
 
   // What the thread held when this screen opened: the messages a page that
   // is gone wrote while a turn ran.
@@ -379,6 +393,15 @@ export function useTurn(
               case "done":
                 setUpload(null);
                 completed = true;
+                if (frame.timedOut) {
+                  // The turn ran past its time limit. Its text names the
+                  // limit, and the words of the person are back in the hold
+                  // as a dropped message: read them, so the thread shows the
+                  // row with Send again and Discard.
+                  void listHeld(person, workspace)
+                    .then(({ dropped }) => showDropped(dropped))
+                    .catch(() => undefined);
+                }
                 if (isSilentReply(frame.text)) {
                   setMessages((list) => list.filter((m) => m.id !== replyId));
                   break;
@@ -444,7 +467,7 @@ export function useTurn(
         }
       }
     },
-    [person, workspace, workspaceKey, setMessages, setUpload],
+    [person, workspace, workspaceKey, setMessages, setUpload, showDropped],
   );
 
   const send = useCallback(

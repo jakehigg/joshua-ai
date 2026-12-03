@@ -1625,7 +1625,7 @@ inference:
 |---|---|---|
 | `base_url` | not set | The server for every job. It must be an `http://` or `https://` URL. An empty value is the same as no value. |
 | `api_key` | not set | The key for `base_url`. With no `base_url`, the key for the Anthropic API. |
-| `timeout_seconds` | `600` | The time limit of one chat or voice turn and of one reflection call. It must be more than 0. A turn that passes it stops, and the person gets the failure reply. `attachments.describe.timeout_seconds` and `internet.timeout_seconds` set the limits of those workers. |
+| `timeout_seconds` | `600` | The time limit of one chat or voice turn and of one reflection call. It must be more than 0. A turn that passes it stops, and the thread gets one line that names the limit: "That turn ran past its limit of 600 seconds and stopped." In the web chat the message of the person comes back under it, with "Send again" and "Discard". `attachments.describe.timeout_seconds` and `internet.timeout_seconds` set the limits of those workers. |
 | `<job>.model` | the model setting of the job | The model for this job. |
 | `<job>.base_url` | not set | The server for this job. |
 | `<job>.api_key` | not set | The key for `<job>.base_url`. It must be set when `<job>.base_url` is set. With no `<job>.base_url`, the key of this job on the global server, in place of the global `api_key`. |

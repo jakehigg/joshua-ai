@@ -899,6 +899,10 @@ class AgentSession:
         # A ``RateLimitEvent`` reaches the limits module only from a call on
         # the subscription.
         self._subscription = limits.uses_subscription(getattr(options, "env", None))
+        # The input of the last model call the session made, kept as the call
+        # arrives: a turn that passes its deadline gives no result, and the
+        # manager reads the size of the context here for the timeout log line.
+        self.context_tokens: int | None = None
 
     @property
     def connected(self) -> bool:
@@ -1035,6 +1039,7 @@ class AgentSession:
                     held = _context_tokens(getattr(msg, "usage", None))
                     if held is not None:
                         context_tokens = held
+                        self.context_tokens = held
                 kind = getattr(msg, "error", None)
                 if kind:
                     # The CLI writes a failed call as a message whose text is

@@ -611,6 +611,34 @@ class Repo:
             )
             return await cur.fetchone()
 
+    async def return_held_message(
+        self,
+        *,
+        hold_id: str,
+        channel: str,
+        person_id: str,
+        text: str,
+    ) -> dict[str, Any]:
+        """Give the message of a failed turn back to its thread, as a dropped
+        message of the hold.
+
+        It waits for no turn: a client reads it once, with its full text, and
+        one action sends it again. The size cap of the hold does not apply,
+        because the message was sent once already.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO held_message (id, channel, person_id, text, state)
+                VALUES (%s, %s, %s, %s, 'dropped')
+                RETURNING *
+                """,
+                (hold_id, channel, person_id, text),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return row
+
     async def held_messages(self, channel: str, person_id: str) -> list[dict[str, Any]]:
         """The messages a thread holds, oldest first."""
         async with self._pool.connection() as conn:

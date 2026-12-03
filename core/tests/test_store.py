@@ -409,3 +409,29 @@ async def test_a_subagent_call_out_is_an_inject_row_of_the_thread(repo) -> None:
     assert page[0]["meta"]["source"] == "subagent"
     # It is not a row from normal chat, so a workspace block never shows it.
     assert await repo.unseen_chat_rows(conv.id) == []
+
+
+async def test_a_returned_message_waits_in_the_hold_as_a_dropped_one(repo) -> None:
+    """The message of a turn that failed goes back to its thread, once.
+
+    The hold is the one store of a message that was not answered, so a turn
+    that ran past its limit writes the words of the person there, and the read
+    that gives them to a client deletes the row.
+    """
+    await repo.upsert_person("alex", "Alex")
+
+    row = await repo.return_held_message(
+        hold_id="h1",
+        channel="cli:alex",
+        person_id="alex",
+        text="write the long report",
+    )
+    assert row["state"] == "dropped"
+    assert row["text"] == "write the long report"
+
+    # It waits for no turn, so it is not in the waiting list of the thread.
+    assert await repo.held_messages("cli:alex", "alex") == []
+
+    taken = await repo.take_dropped_held_messages("cli:alex", "alex")
+    assert [r["text"] for r in taken] == ["write the long report"]
+    assert await repo.take_dropped_held_messages("cli:alex", "alex") == []

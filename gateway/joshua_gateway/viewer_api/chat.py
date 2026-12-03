@@ -13,7 +13,11 @@ header, as every write route does.
 
 The frames from channels pass through unchanged: ``accepted`` (core has the
 turn, and it will finish), ``status`` (``queued`` or ``running``), ``delta``,
-``done``, and ``error``. The one frame that does not pass through is
+``done``, and ``error``. A ``done`` frame of a turn that ran past
+``inference.timeout_seconds`` carries ``timed_out``: its text names the limit,
+and the message of the person waits in the hold as a dropped message, so the
+screen reads the hold again and shows the words with "Send again" and
+"Discard". The one frame that does not pass through is
 ``attachment``, which says that one file of the message is filed and ready to
 serve: it names a stored path, and this route turns the path into an address
 of the viewer and publishes it on the chat socket of the thread, so every
