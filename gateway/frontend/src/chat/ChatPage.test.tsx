@@ -1021,4 +1021,85 @@ describe("ChatPage held messages", () => {
     expect(turnBodies()).toEqual([{ text: "the important thing" }]);
     expect(screen.queryByRole("button", { name: "Send again: the important thing" })).toBeNull();
   });
+
+  it("names the limit of a turn that ran past it, and gives the message back", async () => {
+    const enc = new TextEncoder();
+    // The line core writes for a turn that passed `inference.timeout_seconds`.
+    const LINE = "That turn ran past its limit of 600 seconds and stopped.";
+    const MESSAGE = "look into the pipeline";
+    // The hold core keeps: the turn ends past its limit, so the words of the
+    // person are a dropped message of the thread, given back once.
+    let dropped: { id: string; text: string; at: string }[] = [];
+    // The thread as core has it after the turn: the message, and the one line
+    // that names the limit.
+    let thread: Row[] = [];
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://test");
+      if (url.pathname.endsWith("/history")) {
+        return json({ messages: rows(thread), nextBefore: null, pending: null });
+      }
+      if (url.pathname.includes("/held")) {
+        const list = dropped;
+        dropped = [];
+        return json({ held: [], dropped: list });
+      }
+      if (init?.method === "POST") {
+        const { text } = JSON.parse(String(init.body)) as { text: string };
+        dropped = [{ id: "h1", text, at: "2026-01-01T10:00:00Z" }];
+        thread = [
+          { id: 1, role: "person", text },
+          { id: 2, role: "joshua", text: LINE, status: "failed" },
+        ];
+        const done = { turn_id: "t-9", text: LINE, tools: [], timed_out: true };
+        return new Response(enc.encode(`event: done\ndata: ${JSON.stringify(done)}\n\n`), {
+          status: 200,
+        });
+      }
+      return json({ error: "not found" }, 404);
+    });
+    vi.stubGlobal("fetch", fetch);
+    open();
+    await advance(0);
+    write(MESSAGE);
+    await advance(0);
+
+    await advance(0);
+
+    // One line in the thread says what happened, and it is not the generic one.
+    expect(screen.getByText(LINE)).toBeTruthy();
+    expect(screen.queryByText(FAILED_REPLY)).toBeNull();
+    // The message is not lost with the turn: its words are a row of their own,
+    // with the two actions.
+    expect(screen.getByRole("button", { name: `Send again: ${MESSAGE}` })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: `Discard the message that was not sent: ${MESSAGE}` }),
+    ).toBeTruthy();
+  });
+
+  it("shows the generic sentence for a failure with no reason, and keeps no message", async () => {
+    let thread: Row[] = [];
+    const { release } = backend(
+      () => json({ messages: rows(thread), nextBefore: null, pending: null }),
+      FAILED_REPLY,
+    );
+    open();
+    await advance(0);
+    write("look into the pipeline");
+    await advance(0);
+    thread = [
+      { id: 1, role: "person", text: "look into the pipeline" },
+      { id: 2, role: "joshua", text: FAILED_REPLY, status: "failed" },
+    ];
+    await act(async () => release());
+    await advance(0);
+
+    await advance(0);
+
+    // The failure has no reason of its own, so the thread keeps the generic
+    // sentence, and the message does not come back as a row.
+    expect(screen.getByText(FAILED_REPLY)).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: "Send again: look into the pipeline" }),
+    ).toBeNull();
+  });
 });

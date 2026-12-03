@@ -250,7 +250,9 @@ export type TurnFrame =
   | { type: "accepted"; turnId: string }
   | { type: "status"; state: "queued" | "running" }
   | { type: "delta"; text: string }
-  | { type: "done"; turnId: string; text: string; tools: unknown[] }
+  // `timedOut` is a turn that ran past its time limit: its text names the
+  // limit, and the message of the person waits in the hold as a dropped one.
+  | { type: "done"; turnId: string; text: string; tools: unknown[]; timedOut: boolean }
   | { type: "error"; message: string }
   | { type: "other"; event: string; data: string };
 
@@ -286,6 +288,7 @@ function parseFrame(event: string, data: string): TurnFrame {
         turnId: str("turn_id"),
         text: str("text"),
         tools: Array.isArray(body.tools) ? body.tools : [],
+        timedOut: body.timed_out === true,
       };
     case "error":
       return { type: "error", message: str("message") || "Joshua could not finish the answer" };

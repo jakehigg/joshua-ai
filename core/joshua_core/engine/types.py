@@ -13,9 +13,12 @@ from typing import Any
 
 OnDelta = Callable[[str], Awaitable[None]]
 
-# What a person gets when a turn fails. The error text of a failed call can
-# name a host, so it never reaches a person.
+# What a person gets when a turn fails with no reason of its own. The error
+# text of a failed call can name a host, so it never reaches a person.
 FAILED_REPLY = "Sorry, something went wrong on my end. Please try again."
+
+# The ``error`` label of a turn that passed ``inference.timeout_seconds``.
+TIMEOUT_ERROR = "timeout"
 
 # The ``error`` label of a turn that used all of its ``max_turns``. The SDK
 # session still holds the tool work of that turn.
@@ -23,6 +26,18 @@ MAX_TURNS_ERROR = "error_max_turns"
 
 # The ``error`` label of a subagent that was stopped at its token cap.
 TOKEN_CAP_ERROR = "error_token_cap"
+
+
+def timeout_reply(limit_s: float) -> str:
+    """What a person reads when a turn passed ``inference.timeout_seconds``.
+
+    The failure has a reason, so the thread names the limit instead of giving
+    the unknown-error reply. The message of the person comes back with it, so
+    nothing is lost.
+    """
+    seconds = int(limit_s) if float(limit_s).is_integer() else round(limit_s, 2)
+    return f"That turn ran past its limit of {seconds} seconds and stopped."
+
 
 # The message that the manager sends to a session that passed the context cap,
 # before the session ends. The reply is the handoff for the fresh session.

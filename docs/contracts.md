@@ -559,7 +559,7 @@ the tool and the rules it keeps on its own.
 | `status` | `{"state": "queued"}` while another turn of the conversation runs, then `{"state": "running"}` |
 | `attachment` | `{"message_id", "attachment_id", "path", "name", "mime", "size"}`: one file of the message is filed and can be served. `message_id` is the transcript row, `attachment_id` the place of the file in that row, counted from 0, and `path` the filed path under the data volume. One frame per file. |
 | `delta` | `{"text": "<chunk>"}` |
-| `done` | `{"turn_id", "text", "tools"}`, the full text and the tools used |
+| `done` | `{"turn_id", "text", "tools"}`, the full text and the tools used. A turn that ran past `inference.timeout_seconds` also carries `"timed_out": true`: the text names the limit, and the message of the person is back in the hold of the thread as a dropped message, so a client reads the words and sends them again with one action. |
 | `error` | `{"message": "<what failed>"}` |
 
 A closed stream does not stop the turn. Core runs the turn in a task of its
@@ -726,7 +726,9 @@ page that was away for a day never sends it as if it had just been written.
 Every hold answer carries `dropped`, the messages the limit took since the
 last call, each in the shape of a held one and with its full text. A reader
 sees each dropped message once and gives the words back to the person: the
-viewer shows the text as a row with a Send again action. `0` turns the limit
+viewer shows the text as a row with a Send again action. The message of a
+turn that ran past `inference.timeout_seconds` is in `dropped` too, so the
+words of a turn that stopped are never lost with it. `0` turns the limit
 off. The hold itself is capped by size and not by time: a thread holds 20
 messages of 8000 characters each, and `POST` refuses the next one with `429
 {"reason": "hold_full"}`.

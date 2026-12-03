@@ -70,6 +70,9 @@ class StubAgentSession:
         self.fail_with: str | None = None
         # The ``error`` label of that failed turn.
         self.fail_error = "http_422"
+        # The input of the last model call, as ``AgentSession`` keeps it. A
+        # test sets it, so the timeout log line has the size of the context.
+        self.context_tokens: int | None = None
         self.interrupted = False
         self.abandoned = False
         # When built with a resume id, fail the first run once so the manager's

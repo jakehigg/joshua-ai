@@ -23,7 +23,14 @@ from joshua_core.engine import inference as inference_plan
 from joshua_core.engine.manager import ConversationManager
 from joshua_core.engine.stub_agent import HANG_MARKER
 from joshua_core.engine.tools.internet import do_lookup
-from joshua_core.engine.types import FAILED_REPLY, MAX_TURNS_ERROR, WRAP_UP_PROMPT, TurnResult
+from joshua_core.engine.types import (
+    FAILED_REPLY,
+    MAX_TURNS_ERROR,
+    TIMEOUT_ERROR,
+    WRAP_UP_PROMPT,
+    TurnResult,
+    timeout_reply,
+)
 from joshua_core.store.models import Channel
 from joshua_shared import config as config_module
 from joshua_shared.attachments import AttachmentMeta, write_meta
@@ -640,12 +647,16 @@ async def test_a_turn_that_passes_the_limit_is_interrupted_and_fails(
     mc = manager._pool["c1"]
     old = mc.session
     assert result.is_error
-    assert result.error == "timeout"
-    assert result.text == FAILED_REPLY
+    assert result.error == TIMEOUT_ERROR
+    # The failure has a reason: the thread names the limit, and the
+    # unknown-error reply is kept for a failure that has none.
+    assert result.text == timeout_reply(0.05)
+    assert result.text != FAILED_REPLY
     assert old.interrupted
     assert not old.connected
     assert mc.replace_pending
     assert repo.transcripts[-1]["status"] == "failed"
+    assert repo.transcripts[-1]["content"] == result.text
     assert any(
         isinstance(r.msg, dict) and r.msg["message"] == "turn timed out" for r in caplog.records
     )
@@ -653,6 +664,31 @@ async def test_a_turn_that_passes_the_limit_is_interrupted_and_fails(
     after = await manager.run_turn(channel, conversation, "hello again")
     assert not after.is_error
     assert manager._pool["c1"].session is not old
+
+
+async def test_the_timeout_log_line_names_the_numbers_of_the_turn(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log of a timed-out turn carries the elapsed seconds, the limit, the
+    conversation, and the input tokens the session had reached."""
+    manager = sdk_manager(FakeRepo(), tmp_path, backend="stub")
+    channel, conversation = make_channel(), make_conversation()
+    await manager.run_turn(channel, conversation, "hello")
+    manager._pool["c1"].session.context_tokens = 166844
+    manager._settings.inference.timeout_seconds = 0.05
+
+    with caplog.at_level("DEBUG"):
+        await manager.run_turn(channel, conversation, f"wait {HANG_MARKER}")
+
+    line = next(
+        r.msg
+        for r in caplog.records
+        if isinstance(r.msg, dict) and r.msg["message"] == "turn timed out"
+    )
+    assert line["conversation_id"] == "c1"
+    assert line["timeout_s"] == 0.05
+    assert line["elapsed_s"] >= 0.05
+    assert line["input_tokens"] == 166844
 
 
 async def test_a_failed_oneshot_gives_the_label_and_the_text_to_error_out(

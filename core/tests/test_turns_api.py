@@ -19,7 +19,8 @@ from engine_fakes import FakeComposer, fake_derive_profile
 from fastapi import FastAPI, Request
 from joshua_core.delivery import Deliverer
 from joshua_core.engine.manager import ConversationManager
-from joshua_core.engine.types import TurnResult
+from joshua_core.engine.stub_agent import HANG_MARKER
+from joshua_core.engine.types import TurnResult, timeout_reply
 from joshua_core.main import build_app
 from joshua_core.store.models import Channel, Conversation, Person
 from joshua_core.turns import (
@@ -118,6 +119,28 @@ class TurnsFakeRepo:
             "text": text,
             "attachments": list(attachments or []),
             "state": "waiting",
+            "held_at": now,
+            "waiting_since": now,
+        }
+        self.held.append(row)
+        return dict(row)
+
+    async def return_held_message(
+        self,
+        *,
+        hold_id: str,
+        channel: str,
+        person_id: str,
+        text: str,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC)
+        row = {
+            "id": hold_id,
+            "channel": channel,
+            "person_id": person_id,
+            "text": text,
+            "attachments": [],
+            "state": "dropped",
             "held_at": now,
             "waiting_since": now,
         }
@@ -507,6 +530,49 @@ async def test_capacity_rejects_with_429(tmp_path) -> None:
 
     assert resp.status_code == 429
     assert resp.json()["reason"] == "overloaded"
+
+
+async def test_a_streamed_turn_past_its_limit_names_it_and_keeps_the_message(tmp_path) -> None:
+    """A turn that ran past ``inference.timeout_seconds``: the ``done`` frame
+    says the turn timed out and its text names the limit, and the words of the
+    person go back to the hold as a dropped message, so the person reads them
+    and one action sends them again."""
+    repo = TurnsFakeRepo()
+    settings = make_settings()
+    settings.inference.timeout_seconds = 0.05
+    turns = build_turns(repo, settings, [], tmp_path)
+    event = dm_event(
+        channel="cli:alex",
+        chat={"kind": "dm", "id": "alex"},
+        handle={"type": "cli", "id": "alex"},
+        message_id=None,
+        text=f"look into the pipeline {HANG_MARKER}",
+    )
+
+    async with core_client(turns) as client:
+        async with client.stream(
+            "POST", "/v1/turns/stream", json=event, headers=bearer(CHANNELS_TOKEN)
+        ) as resp:
+            body = ""
+            async for chunk in resp.aiter_text():
+                body += chunk
+        await turns.drain()
+        listed = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    done = json.loads(body.split("event: done\ndata: ")[1].splitlines()[0])
+    assert done["timed_out"] is True
+    assert done["text"] == timeout_reply(0.05)
+    assert done["text"] != TURN_FAILED
+    assert [m["text"] for m in listed.json()["dropped"]] == [event["text"]]
+    # The hold itself is empty: the message waits for no turn, and the next
+    # read of the hold does not give it a second time.
+    assert listed.json()["held"] == []
+    again = await turns.held("cli:alex", "alex")
+    assert again["dropped"] == []
 
 
 async def test_stream_yields_delta_then_done(tmp_path) -> None:

@@ -49,11 +49,13 @@ from joshua_core.engine.types import (
     FAILED_REPLY,
     HANDOFF_PROMPT,
     MAX_TURNS_ERROR,
+    TIMEOUT_ERROR,
     WORKSPACE_WRAP_UP_PROMPT,
     WRAP_UP_PROMPT,
     Attachment,
     OnDelta,
     TurnResult,
+    timeout_reply,
 )
 from joshua_core.engine.url_grants import UrlGrants
 from joshua_core.engine.usage import Usage
@@ -1432,7 +1434,9 @@ class ConversationManager:
                 resolved = mc.inference or inference_plan.resolve(self._settings, "chat")
                 if result.is_error:
                     # The error text can name a host. The log gets a short label,
-                    # and the person gets the failure reply.
+                    # and the person gets the reason of the failure: the limit
+                    # for a turn that ran past it, and the failure reply for a
+                    # failure with no reason of its own.
                     logger.warning(
                         {
                             "message": "turn call failed",
@@ -1443,7 +1447,14 @@ class ConversationManager:
                             "error": result.error or "error",
                         }
                     )
-                    result = replace(result, text=FAILED_REPLY)
+                    result = replace(
+                        result,
+                        text=(
+                            timeout_reply(self._settings.inference.timeout_seconds)
+                            if result.error == TIMEOUT_ERROR
+                            else FAILED_REPLY
+                        ),
+                    )
                 # The one place a Joshua path becomes a link: the reply is stored
                 # and delivered from here, so every text channel gets the links
                 # and the channel only renders them.
@@ -1880,13 +1891,16 @@ class ConversationManager:
         """Run one turn on ``mc.session`` inside ``inference.timeout_seconds``.
 
         A turn that passes the limit interrupts the client and closes it, and
-        the next turn gets a new session. The turn gives a failed result, which
-        ``run_turn`` handles as it handles ``is_error``.
+        the next turn gets a new session. The turn gives a failed result
+        labelled ``TIMEOUT_ERROR``, so the thread names the limit instead of
+        giving the unknown-error reply, and the log line carries the elapsed
+        seconds, the limit, and the input tokens the session had reached.
 
         A cancelled turn (the caller closed the stream) abandons its client, so
         the rest of its reply never reaches a later turn. See ``_abandon_turn``.
         """
         limit = self._settings.inference.timeout_seconds
+        started = monotonic()
         try:
             return await asyncio.wait_for(mc.session.run(prompt, on_delta), timeout=limit)
         except asyncio.CancelledError:
@@ -1901,11 +1915,16 @@ class ConversationManager:
                 {
                     "message": "turn timed out",
                     "conversation_id": mc.conversation.id,
+                    "elapsed_s": round(monotonic() - started, 1),
                     "timeout_s": limit,
+                    # The input of the last model call the session made, which
+                    # the session itself keeps: a turn that times out has no
+                    # result to read it from.
+                    "input_tokens": getattr(mc.session, "context_tokens", None),
                     "endpoint": mc.inference.endpoint if mc.inference else None,
                 }
             )
-            return TurnResult(text="", is_error=True, error="timeout")
+            return TurnResult(text="", is_error=True, error=TIMEOUT_ERROR)
 
     def _abandon_turn(self, mc: _Managed) -> None:
         """Take the client of a cancelled turn off ``mc.session``.

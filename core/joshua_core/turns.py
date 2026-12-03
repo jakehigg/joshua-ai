@@ -19,6 +19,11 @@ the turn and it will finish), ``status`` (``queued`` while another turn of the
 conversation runs, then ``running``), ``attachment`` (one file of the message
 is described, filed, and ready to serve), ``delta``, ``done``, and ``error``.
 
+A turn that passed ``inference.timeout_seconds`` ends with a ``done`` frame
+whose text names the limit, and that frame carries ``"timed_out": true``. The
+message of the person goes back to the hold of the thread as a dropped
+message, so the client reads the words again and one action sends them.
+
 An ``attachment`` event carries ``message_id`` (the transcript row of the
 message), ``attachment_id`` (the place of the file in that row, counted from
 ``0``), and the ``path``, ``name``, ``mime``, and ``size`` of the file. A
@@ -98,7 +103,7 @@ from joshua_shared.log import get_logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from joshua_core.delivery import Deliverer, is_ignore, workspace_delivery_target
-from joshua_core.engine.types import FAILED_REPLY
+from joshua_core.engine.types import FAILED_REPLY, TIMEOUT_ERROR
 from joshua_core.engine.types import Attachment as EngineAttachment
 from joshua_core.events import EventService
 from joshua_core.store.models import Channel, Conversation, Person
@@ -329,6 +334,22 @@ class HoldStore:
     async def remove(self, channel: str, person: str, hold_id: str) -> bool:
         """Take one held message back. False when the hold has no such message."""
         return bool(await self._repo.delete_held_message(channel, person, hold_id))
+
+    async def give_back(self, channel: str, person: str, text: str) -> HeldMessage:
+        """Give the message of a failed turn back to its thread.
+
+        It is a dropped message of the hold, so ``dropped`` gives it back with
+        its full text, once, and the person sends it again with one action. It
+        waits for no turn and the size cap does not apply: the message was
+        sent once already.
+        """
+        row = await self._repo.return_held_message(
+            hold_id=uuid4().hex[:12],
+            channel=channel,
+            person_id=person,
+            text=text,
+        )
+        return HeldMessage.of_row(row)
 
     async def take(self, channel: str, person: str, *, running: bool = False) -> list[HeldMessage]:
         """Empty the hold of a thread and return what was in it, in order."""
@@ -737,6 +758,28 @@ class TurnService:
             answer["take_ticket"] = self._takes.add(channel, person, attachments)
         return answer
 
+    async def _keep_message(self, thread: tuple[str, str], text: str) -> None:
+        """Keep the message of a turn that failed with a reason of its own.
+
+        It goes back to the hold of its thread as a dropped message, so every
+        hold answer carries it once with its full text: the person reads the
+        words under the reply and sends them again with one action. The write
+        never fails the turn — the reply matters more than the row.
+        """
+        channel, person = thread
+        if not person or not text.strip():
+            return
+        try:
+            await self._holds.give_back(channel, person, text)
+        except Exception as exc:  # noqa: BLE001 — a row is not worth the reply
+            logger.warning(
+                {
+                    "message": "the message of a failed turn was not kept",
+                    "channel": channel,
+                    "error": type(exc).__name__,
+                }
+            )
+
     # --- the draft of a composer -------------------------------------------
 
     def draft(self, channel: str, person: str) -> dict[str, Any]:
@@ -1031,10 +1074,18 @@ class TurnService:
                     on_state=on_state,
                     on_attachment=on_attachment,
                 )
-                put(
-                    "done",
-                    {"turn_id": turn_id, "text": result.text or "", "tools": result.tools_used},
-                )
+                done: dict[str, Any] = {
+                    "turn_id": turn_id,
+                    "text": result.text or "",
+                    "tools": result.tools_used,
+                }
+                if getattr(result, "error", None) == TIMEOUT_ERROR:
+                    # The turn ran past the deadline. Its reply names the
+                    # limit, and the words of the person go back to the thread
+                    # so one action sends them again.
+                    await self._keep_message(thread, event.text)
+                    done["timed_out"] = True
+                put("done", done)
             except asyncio.CancelledError:
                 # Shutdown. The manager has already abandoned the client.
                 logger.info(
