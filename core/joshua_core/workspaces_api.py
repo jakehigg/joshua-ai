@@ -42,7 +42,8 @@ checked before the body is read. A ``person`` that is not a member of
   URL-encoded alike.
 - ``GET`` and ``POST /v1/workspaces/{slug}/items`` list and add items.
   ``DELETE /v1/workspaces/{slug}/items/{id}`` removes one and
-  ``PATCH /v1/workspaces/{slug}/items/{id}`` changes ``pinned`` or ``seen``.
+  ``PATCH /v1/workspaces/{slug}/items/{id}`` changes ``pinned``, ``seen``, or
+  the ``state`` of a ``repo`` item.
   The assignments container adds the outputs of a run that started in a
   workspace here, with the person of the run, so a run of a person who is not
   one of the people of that workspace adds nothing (404).
@@ -73,6 +74,13 @@ checked before the body is read. A ``person`` that is not a member of
   the items of a tool call from a workspace. It takes the id of the workspace
   and no ``person``: the caller is trusted, and the workspace is the one of the
   stamp. The body is an item and ``added_by`` (``tool:<server>``).
+- ``GET /v1/workspaces/by-id/{id}/repos`` is for the gateway too: the
+  repository map of the workspace, as ``address``, ``role``, and ``state``. The
+  gateway checks a developer tool call against it
+  (``docs/workspaces.md``, The repository check). An item of kind ``repo`` is
+  one repository of the work: ``ref`` is the address, in the one spelling of
+  ``joshua_shared.repo_address``, ``title`` the role it plays, and ``state``
+  ``live`` or ``retired``.
 - ``POST /v1/workspaces/by-id/{id}/jobs`` registers one long job of a
   workspace, and ``POST /v1/workspaces/by-id/{id}/jobs/end`` ends it. While a
   job runs, the chat of the workspace carries the running charm
@@ -104,7 +112,8 @@ from joshua_shared.fleet_auth import identify_bearer, load_fleet_tokens
 from joshua_shared.gateway_mcp import allowed_gateway_servers
 from joshua_shared.item_url import check_item_url
 from joshua_shared.log import get_logger
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from joshua_shared.repo_address import normalize_repo_address
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from joshua_core import workspace_jobs
 from joshua_core.agents import AGENT_SLUG_RE, KIND_WORKSPACE, list_agents, workspace_agent
@@ -112,6 +121,8 @@ from joshua_core.engine.workspace import WorkspaceBlock
 from joshua_core.store.models import (
     WORKSPACE_ITEM_KINDS,
     WORKSPACE_NOTIFY,
+    WORKSPACE_REPO_LIVE,
+    WORKSPACE_REPO_STATES,
     WORKSPACE_STATUSES,
     Workspace,
     WorkspaceItem,
@@ -148,13 +159,16 @@ Kind = Literal[
     "pr",
     "link",
     "file",
+    "repo",
 ]
+RepoState = Literal["live", "retired"]
 
 # The lists above and the store's lists must stay the same.
 assert Notify.__args__ == WORKSPACE_NOTIFY  # type: ignore[attr-defined]
 assert NotifyMode.__args__ == NOTIFY_MODES  # type: ignore[attr-defined]
 assert Status.__args__ == WORKSPACE_STATUSES  # type: ignore[attr-defined]
 assert Kind.__args__ == WORKSPACE_ITEM_KINDS  # type: ignore[attr-defined]
+assert RepoState.__args__ == WORKSPACE_REPO_STATES  # type: ignore[attr-defined]
 
 
 class _Body(BaseModel):
@@ -190,11 +204,28 @@ class ItemBody(_Body):
     ref: str = Field(min_length=1, max_length=1000)
     title: str = Field(default="", max_length=500)
     url: str | None = Field(default=None, max_length=2000)
+    # A ``repo`` item is a repository of the work: ``ref`` is its address,
+    # ``title`` the role it plays, and ``state`` whether the work still
+    # touches it. No other kind has a state.
+    state: RepoState | None = None
 
     @field_validator("url")
     @classmethod
     def _safe_url(cls, value: str | None) -> str | None:
         return check_item_url(value)
+
+    @model_validator(mode="after")
+    def _repo_item(self) -> ItemBody:
+        """A repository address is stored in one spelling, so the check of a
+        developer tool call finds it. Another kind has no state."""
+        if self.kind == "repo":
+            self.ref = normalize_repo_address(self.ref)
+            if not self.ref:
+                raise ValueError("ref must be the address of a repository")
+            self.state = self.state or WORKSPACE_REPO_LIVE
+        elif self.state is not None:
+            raise ValueError("only a repo item has a state")
+        return self
 
 
 class ToolItemBody(ItemBody):
@@ -206,6 +237,8 @@ class ToolItemBody(ItemBody):
 class ItemPatchBody(_Body):
     pinned: bool | None = None
     seen: bool | None = None
+    # Retire a ``repo`` item, or make it live again.
+    state: RepoState | None = None
 
 
 class ReadBody(_Body):
@@ -310,6 +343,7 @@ def item_json(item: WorkspaceItem) -> dict[str, Any]:
         "pinned": item.pinned,
         "seen": item.seen,
         "role": item.role,
+        "state": item.state,
     }
 
 
@@ -684,9 +718,40 @@ def build_workspaces_router() -> APIRouter:
             added_by=body.added_by,
             # An update with no title keeps the title that the item has.
             rename=bool(body.title.strip()),
+            state=body.state,
         )
         logger.info({"message": "tool item recorded", "caller": identity, "kind": body.kind})
         return JSONResponse(item_json(item))
+
+    @router.get(WORKSPACES_PATH + "/by-id/{workspace_id}/repos")
+    async def repo_map(workspace_id: str, request: Request):  # type: ignore[no-untyped-def]
+        """The repository map of one workspace, for the gateway.
+
+        It takes the id of the workspace and no ``person``: the caller is
+        trusted, and the workspace is the one of the stamp on the tool call.
+        Each repository is its ``address``, the ``role`` it plays, and its
+        ``state``.
+        """
+        denied, _ = _authorize(request)
+        if denied is not None:
+            return denied
+        repo = request.app.state.ctx.repo
+        workspace = await repo.get_workspace(workspace_id)
+        if workspace is None:
+            return _not_found()
+        items = [i for i in await repo.list_workspace_items(workspace.id) if i.kind == "repo"]
+        return JSONResponse(
+            {
+                "repos": [
+                    {
+                        "address": i.ref,
+                        "role": "" if i.title == i.ref else i.title,
+                        "state": i.state or WORKSPACE_REPO_LIVE,
+                    }
+                    for i in items
+                ]
+            }
+        )
 
     @router.post(WORKSPACES_PATH + "/by-id/{workspace_id}/jobs")
     async def start_job(workspace_id: str, request: Request):  # type: ignore[no-untyped-def]
@@ -771,6 +836,7 @@ def build_workspaces_router() -> APIRouter:
             body.title.strip() or body.ref.strip(),
             url=(body.url or "").strip() or None,
             added_by="person",
+            state=body.state,
         )
         return JSONResponse(item_json(item))
 
@@ -785,7 +851,7 @@ def build_workspaces_router() -> APIRouter:
         except ValidationError as exc:
             return _invalid(exc)
         item = await request.app.state.ctx.repo.update_workspace_item(
-            workspace.id, item_id, pinned=body.pinned, seen=body.seen
+            workspace.id, item_id, pinned=body.pinned, seen=body.seen, state=body.state
         )
         return JSONResponse(item_json(item)) if item is not None else _not_found()
 

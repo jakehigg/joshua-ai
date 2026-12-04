@@ -411,6 +411,7 @@ usage:
 #   tool_search_max_servers: 3     # servers up to which a workspace runs with tool search off
 #   tool_result_max_chars: 20000   # characters of one MCP tool result that a workspace turn takes
 #   block_delta: true              # later turns of a session get only the changed parts of the block
+#   repo_check: true               # check a develop or rework call against the repo items of the workspace
 #   # The public address of the viewer, for the link that send_to_normal_chat adds.
 #   # viewer_url: https://joshua.example.org
 

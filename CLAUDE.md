@@ -144,6 +144,10 @@ Route allowlists, by default:
   `workspaces.tasks_url` (no default) turns on "Next steps" in the block.
   `POST /v1/workspaces/by-id/{id}/items` takes no person: the gateway records
   the items of a tool call from a workspace there (`added_by` `tool:<server>`).
+  `GET /v1/workspaces/by-id/{id}/repos` takes no person either: it is the
+  repository map of the workspace, the `repo` items as address, role and state,
+  and the gateway reads it before a `develop` or `rework` call
+  (`gateway/joshua_gateway/repo_check.py`, `workspaces.repo_check`).
   A workspace session sends `X-Joshua-Workspace`; the gateway stamps
   `_meta["joshua/workspace"]` on each tool call and keeps the per-tool item map
   in `gateway/joshua_gateway/workspace_items.py`. A `workspace` on channels

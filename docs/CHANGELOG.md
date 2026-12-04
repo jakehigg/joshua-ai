@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace names the repositories of its work, and a coding task is
+  checked against that map.** A workspace holds a `repo` item for each
+  repository: the address, the role it plays ("core", "cluster config"), and
+  whether it is `live` or `retired`. The block lists them under "The
+  repositories of this work", so every turn knows which repository is which.
+  Before a `develop` or a `rework` call of a workspace leaves the gateway, the
+  repository it names is compared with the map: a repository the map marks
+  retired is refused, and the reason names it; a repository the map does not
+  name runs, with one warning line in the reply; a live one runs clean. The
+  check sits in the gateway, so it holds for any version of the developer
+  addon. `workspaces.repo_check: false` turns it off. See
+  [workspaces.md](workspaces.md#the-repository-check).
+
 - **A turn carries much less repeated text, so a workspace session lasts
   longer before the context cap.** Each turn's added text stays in the
   session until it ends, and a busy workspace turn added about 8,000 tokens

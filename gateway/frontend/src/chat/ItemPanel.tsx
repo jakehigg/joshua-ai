@@ -58,6 +58,7 @@ const KIND_LABELS: Record<string, string> = {
   pr: "Pull requests",
   link: "Links",
   file: "Files",
+  repo: "Repositories",
 };
 
 export function groupItems(items: WorkspaceItem[]): [string, WorkspaceItem[]][] {
@@ -147,6 +148,7 @@ const KIND_ICONS: Record<string, string> = {
   pr: "🔀",
   link: "🔗",
   file: "📎",
+  repo: "📦",
 };
 
 /** How long a removed row can be brought back. */

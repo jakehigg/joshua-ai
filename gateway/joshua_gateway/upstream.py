@@ -31,7 +31,7 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
-from joshua_gateway import mcp_store, workspace_items
+from joshua_gateway import mcp_store, repo_check, workspace_items
 from joshua_gateway.catalog import ServerSpec
 from joshua_gateway.observability import (
     CALL_LOG,
@@ -360,6 +360,13 @@ class Upstream:
         """``on_workspace_result`` hook: record the items of a call from a workspace."""
         workspace_items.on_result(self.label, tool, args, res, workspace)
 
+    async def _check_call(
+        self, tool: str, args: dict[str, Any], workspace: str
+    ) -> repo_check.CallCheck:
+        """``before_workspace_call`` hook: compare the repository of a developer
+        tool call with the repository map of the workspace it runs in."""
+        return await repo_check.check(self.label, tool, args, workspace)
+
     def _record_refusal(self, tool: str, reason: str) -> None:
         """``on_refusal`` hook: one log line for a tool call whose result is a
         refusal. It names the tool, the person, the server, and the reason,
@@ -478,6 +485,7 @@ class Upstream:
             on_call=self._record_call,
             on_refusal=self._record_refusal,
             on_workspace_result=self._record_items,
+            before_workspace_call=self._check_call,
         )
         mgr = StreamableHTTPSessionManager(app=server, stateless=True, json_response=False)
         ready, stop = asyncio.Event(), asyncio.Event()

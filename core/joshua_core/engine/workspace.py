@@ -28,7 +28,7 @@ from joshua_shared.log import get_logger
 
 from joshua_core.agents import Agent
 from joshua_core.engine.session_memo import SessionMemo, fingerprint
-from joshua_core.store.models import Workspace, WorkspaceItem
+from joshua_core.store.models import WORKSPACE_REPO_LIVE, Workspace, WorkspaceItem
 from joshua_core.store.notify import default_mode
 from joshua_core.store.repo import (
     FROM_CHAT_SOURCE,
@@ -77,6 +77,12 @@ HISTORY_HINT = (
 )
 # A row from normal chat is shown in the block up to this length.
 CHAT_ROW_CHARS = 600
+# The heading of the repositories of the work. A workspace names them as
+# ``repo`` items, and the gateway checks a developer tool call against them.
+REPOS_HEAD = (
+    "The repositories of this work. Name one of these to the developer tools; "
+    "a retired one is refused:"
+)
 # The heading of the open comments on the notes document. The person writes
 # them in the viewer, on the notes or on one of their lines, and the block
 # carries them so the agent sees them with no prompt from the person.
@@ -181,6 +187,14 @@ def _item_line(item: WorkspaceItem) -> str:
     pin = "[pinned] " if item.pinned else ""
     ref = f" ({item.ref})" if item.ref and item.ref != item.title else ""
     return f"- {pin}{item.kind}: {item.title or item.ref}{ref}"
+
+
+def _repo_line(item: WorkspaceItem) -> str:
+    """One repository of the work: the address, the role it plays, and its
+    state. A ``repo`` item with no role of its own takes its address as the
+    title, and then the line names the address alone."""
+    role = f" — {item.title}" if item.title and item.title != item.ref else ""
+    return f"- {item.ref}{role} — {item.state or WORKSPACE_REPO_LIVE}"
 
 
 def _visible(row: dict[str, Any]) -> bool:
@@ -308,9 +322,10 @@ def block_sections(
 
     The keys are ``header``, one ``notes:<heading>`` for each ``## `` section
     of the notes (``notes:`` for the text before the first heading),
-    ``comments``, ``items``, and one ``extra:<first line>`` for each section
-    that ``add_section`` registers. ``WorkspaceBlock`` sends a part again only
-    when its text changed.
+    ``comments``, ``repos``, ``items``, and one ``extra:<first line>`` for each
+    section that ``add_section`` registers. A ``repo`` item is in the ``repos``
+    section and in no other, so the items section lists the rest.
+    ``WorkspaceBlock`` sends a part again only when its text changed.
     """
     header = [f"[Workspace: {workspace.title} ({workspace.slug})]"]
     if workspace.goal:
@@ -330,9 +345,13 @@ def block_sections(
         sections.append((key, text))
     if comment := "\n".join(comment_lines(comments)):
         sections.append(("comments", comment))
-    if items:
-        lines = [f"Items ({min(len(items), BLOCK_MAX_ITEMS)} of {len(items)}):"]
-        lines += [_item_line(i) for i in items[:BLOCK_MAX_ITEMS]]
+    repos = [i for i in items if i.kind == "repo"]
+    if repos:
+        sections.append(("repos", "\n".join([REPOS_HEAD, *(_repo_line(i) for i in repos)])))
+    rest = [i for i in items if i.kind != "repo"]
+    if rest:
+        lines = [f"Items ({min(len(rest), BLOCK_MAX_ITEMS)} of {len(rest)}):"]
+        lines += [_item_line(i) for i in rest[:BLOCK_MAX_ITEMS]]
     else:
         lines = ["Items: none yet."]
     sections.append(("items", "\n".join(lines)))
@@ -410,7 +429,8 @@ def render_block(
     """The whole workspace block as text.
 
     It holds the title, the goal, the people of a shared workspace, the notes,
-    the items (``BLOCK_MAX_ITEMS``, pinned first, then newest), the items that
+    the repositories of the work, the other items (``BLOCK_MAX_ITEMS``, pinned
+    first, then newest), the items that
     came from normal chat and are not yet seen, and, for a fresh session, the
     handoff of the last session, the last turns of the thread whole, short
     lines for the rows before them, and the line that points at ``history``.

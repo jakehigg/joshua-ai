@@ -31,11 +31,31 @@ reads them.
 | `status` | `active`, `paused`, or `archived`. `archived` means closed: it frees the name for a new workspace, and the closed row keeps its own slug. `archived_at` is the stamp of the close, and null for every other status. |
 
 An item is a link: a `kind` (`document`, `artifact`, `plan`, `wiki`,
-`tasks_project`, `task`, `assignment`, `developer_task`, `pr`, `link`, or
-`file`), a `ref`, a `title`, and an optional `url`. It also has `added_by`,
-`pinned`, `seen`, and `role`. Adding an item with the same kind and ref again
-updates the row. `role` says what the item is to the workspace when it is not
-just a link: `notes` marks the notes document, and every other item has none.
+`tasks_project`, `task`, `assignment`, `developer_task`, `pr`, `link`, `file`,
+or `repo`), a `ref`, a `title`, and an optional `url`. It also has `added_by`,
+`pinned`, `seen`, `role`, and `state`. Adding an item with the same kind and ref
+again updates the row. `role` says what the item is to the workspace when it is
+not just a link: `notes` marks the notes document, and every other item has
+none.
+
+### The repositories of the work
+
+A `repo` item names one repository of the work: the `ref` is the address, the
+`title` is the role it plays ("core", "cluster config"), and the `state` is
+`live` (the default) or `retired`. Together they are the repository map of the
+workspace. The address is stored in one spelling, `host/owner/name` in lower
+case, so a URL and the short form are one repository.
+
+```
+POST /v1/workspaces/<slug>/items?person=alex
+{"kind": "repo", "ref": "https://github.com/owner/core", "title": "core"}
+
+PATCH /v1/workspaces/<slug>/items/<id>?person=alex
+{"state": "retired"}
+```
+
+The gateway checks a developer tool call against the map. See
+[The repository check](#the-repository-check).
 
 ## The notes
 
@@ -298,8 +318,10 @@ Each turn of a workspace starts with the workspace block. It holds:
 - the "Notify each person:" line of a shared workspace, under `Notify`: the
   notify mode of each person, as `alex decide, mia all`. It is what
   `notify_user` may do for them, and a personal workspace has no such line;
-- the items as kind and title, with the ref in brackets: pinned items first,
-  then the newest, at most 30;
+- "The repositories of this work", when the workspace has `repo` items: one
+  line for each, the address, the role, and the state;
+- the other items as kind and title, with the ref in brackets: pinned items
+  first, then the newest, at most 30;
 - the items that came from normal chat and that this workspace has not seen.
   Core marks them seen after the turn;
 - the messages that normal chat sent with `send_to_workspace`, under "From
@@ -632,6 +654,7 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | `POST /v1/workspaces/{slug}/read` | Mark the thread read up to `turn_id`, for that person alone. |
 | `GET`, `POST /v1/workspaces/{slug}/notify` | Read or write the notify mode of that person in that workspace: `off`, `decide`, or `all`. |
 | `POST /v1/workspaces/by-id/{id}/items` | Add an item for a tool call. The gateway calls it (see Items from tools). It takes no `person`. |
+| `GET /v1/workspaces/by-id/{id}/repos` | The repository map of the workspace: `address`, `role`, and `state` for each `repo` item. The gateway calls it before a developer tool runs (see The repository check). It takes no `person`. |
 | `POST /v1/workspaces/by-id/{id}/jobs` | Register one long job of the workspace, which lights the running charm: `kind`, and the optional `ref` and `label` (see The running charm). It takes no `person`. |
 | `POST /v1/workspaces/by-id/{id}/jobs/end` | End the jobs of the workspace that match: `kind`, `ref`, `outcome` (`done` or `failed`) and `detail`. Neither a `kind` nor a `ref` ends every job of it. It takes no `person`. |
 
@@ -827,6 +850,32 @@ POST /v1/events
   asked.
 - With `"verbatim": true`, core records the text in the thread and runs no model.
   Channels delivers nothing to an adapter.
+
+## The repository check
+
+A workspace names the repositories of its work as `repo` items, and the
+developer tools `develop` and `rework` each name a repository by argument. The
+gateway compares the two before the call leaves it:
+
+- the map names it and the state is `retired`: the call is refused. The reply
+  is a refusal in the house style, with the reason `repo_retired` and a message
+  that names the repository and the state. The addon never sees the call;
+- the map does not name it: the call runs, and the reply carries one more line,
+  `Warning: <address> is not in the repository map of this workspace.` The map
+  is a map of the work, not a permission;
+- the map names it and the state is `live`: nothing is added.
+
+The check runs for a call from a workspace thread, because only such a thread
+has a map. It reads the map from core,
+`GET /v1/workspaces/by-id/<id>/repos`, with the fleet token of the gateway. A
+map that cannot be read lets the call run with no warning: a check never fails
+a tool call. `workspaces.repo_check: false` turns the check off.
+
+The check lives in the gateway (`gateway/joshua_gateway/repo_check.py`), where
+the tool call crosses the trust boundary and the workspace of the session is
+already known. The developer addon is another repository and another release, so
+a check inside it would hold only for the version that knows about it; here it
+holds for every addon that serves `develop` and `rework`.
 
 ## For addon authors
 
@@ -1049,6 +1098,7 @@ session.
 | `workspaces.auto_continue_max` | `3` | The turns in a row that core starts after a wrap-up that asked to go on. `0` turns it off. |
 | `workspaces.tool_search_max_servers` | `3` | Servers up to which a workspace runs with tool search off. |
 | `workspaces.tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead. `0` turns the cut off. |
+| `workspaces.repo_check` | `true` | Check a `develop` or `rework` call from a workspace against the `repo` items of that workspace. `false` lets every call through. |
 | `files.read_default_lines` | `500` | The lines one `read_file` with no `limit` gives back, in a workspace and everywhere else. `0` turns the window off. |
 | `workspaces.viewer_url` | none | The public address of the viewer, for the link in `send_to_normal_chat`. |
 | `workspaces.hint_sim` | `0.70` | The similarity over which normal chat gets the line "May relate to workspace X". |

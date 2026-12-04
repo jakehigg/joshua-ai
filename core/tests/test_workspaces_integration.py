@@ -1341,6 +1341,67 @@ async def test_create_workspace_leaves_no_row_when_the_channel_fails(seeded, mon
     assert await seeded.list_workspaces("alex") == []
 
 
+async def test_repo_items_are_the_repository_map_of_the_workspace(client) -> None:
+    made = await _create(client)
+    base, params = "/v1/workspaces/solar-install/items", {"person": "alex"}
+    # The address is stored in one spelling, so a URL and the short form are
+    # one repository.
+    added = await client.post(
+        base,
+        params=params,
+        headers=_h(),
+        json={"kind": "repo", "ref": "https://GitHub.com/owner/Core.git", "title": "core"},
+    )
+    assert added.status_code == 200
+    item = added.json()
+    assert item["ref"] == "github.com/owner/core" and item["state"] == "live"
+    old = await client.post(
+        base,
+        params=params,
+        headers=_h(),
+        json={
+            "kind": "repo",
+            "ref": "github.com/owner/infra",
+            "title": "cluster config",
+            "state": "retired",
+        },
+    )
+    assert old.json()["state"] == "retired"
+    # Only a repo item has a state, and a repo item needs an address.
+    for bad in (
+        {"kind": "document", "ref": "quote", "state": "live"},
+        {"kind": "repo", "ref": "  "},
+    ):
+        assert (await client.post(base, params=params, headers=_h(), json=bad)).status_code == 422
+
+    # The gateway reads the map by id, with no person.
+    path = f"/v1/workspaces/by-id/{made['id']}/repos"
+    served = await client.get(path, headers=_h(GATEWAY))
+    assert served.status_code == 200
+    assert served.json() == {
+        "repos": [
+            {"address": "github.com/owner/infra", "role": "cluster config", "state": "retired"},
+            {"address": "github.com/owner/core", "role": "core", "state": "live"},
+        ]
+    }
+
+    # A person retires one, and the map says so.
+    retired = await client.patch(
+        f"{base}/{item['id']}", params=params, headers=_h(), json={"state": "retired"}
+    )
+    assert retired.json()["state"] == "retired"
+    states = {
+        r["address"]: r["state"]
+        for r in (await client.get(path, headers=_h(GATEWAY))).json()["repos"]
+    }
+    assert states["github.com/owner/core"] == "retired"
+
+    assert (await client.get(path)).status_code == 401
+    assert (await client.get(path, headers=_h(CHANNELS))).status_code == 403
+    missing = "/v1/workspaces/by-id/22222222-2222-4222-8222-222222222222/repos"
+    assert (await client.get(missing, headers=_h(GATEWAY))).status_code == 404
+
+
 # --- the gateway records items by id -------------------------------------------------------
 
 

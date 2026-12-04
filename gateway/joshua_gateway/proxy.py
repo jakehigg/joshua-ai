@@ -41,6 +41,7 @@ from joshua_gateway.observability import (
     workspace_ctx,
     workspace_people_ctx,
 )
+from joshua_gateway.repo_check import NO_CHECK, CallCheck
 from joshua_gateway.workspace_items import WORKSPACE_META_KEY, WORKSPACE_PEOPLE_META_KEY
 
 log = get_logger("gateway.proxy")
@@ -50,6 +51,9 @@ OnCall = Callable[[str, float, str, str | None], None]
 OnRefusal = Callable[[str, str], None]
 # ``(tool, arguments, result, workspace)`` of a successful call from a workspace.
 OnWorkspaceResult = Callable[[str, dict[str, Any], Any, str], None]
+# ``(tool, arguments, workspace)`` of a call from a workspace, before it runs.
+# The answer refuses the call, warns about it, or does neither.
+BeforeWorkspaceCall = Callable[[str, dict[str, Any], str], Awaitable[CallCheck]]
 
 # A reason of a refusal is a fixed word, such as ``busy``. Any other text in
 # ``reason`` is logged as :data:`OTHER_REASON`, so a log line never holds text
@@ -210,6 +214,26 @@ def _tool_error(text: str) -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(type="text", text=text)], is_error=True)
 
 
+def _refusal_result(payload: dict[str, Any]) -> types.CallToolResult:
+    """A refusal in the house style (``{"status": "rejected", ...}``) as a tool
+    result. It is not an error: the call was not tried, and the model reads the
+    reason as it reads a refusal of the server itself."""
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=json.dumps(payload))],
+        structured_content=payload,
+    )
+
+
+def with_warning(res: Any, line: str) -> Any:
+    """``res`` with ``line`` as one more text block at its end.
+
+    The warning is the last thing added to a result, after the cut, so it is
+    never the part that does not fit.
+    """
+    blocks = [*(getattr(res, "content", None) or []), types.TextContent(type="text", text=line)]
+    return res.model_copy(update={"content": blocks})
+
+
 def refusal_reason(res: Any) -> str | None:
     """The ``reason`` of a tool result that is a refusal in the house style
     (``{"status": "rejected", "reason": ...}``), else None.
@@ -280,6 +304,7 @@ def build_upstream_server(
     on_call: OnCall | None = None,
     on_refusal: OnRefusal | None = None,
     on_workspace_result: OnWorkspaceResult | None = None,
+    before_workspace_call: BeforeWorkspaceCall | None = None,
 ) -> Server:
     """Build a low-level ``Server`` that forwards to the live session of ``link``.
 
@@ -307,6 +332,11 @@ def build_upstream_server(
     so the tool list of a workspace session declares no output schema either: a
     client that validates a result against that schema would otherwise refuse
     the cut one.
+
+    ``before_workspace_call`` is asked about a call from a workspace before it
+    is sent: it refuses the call, which gives a refusal result and no call at
+    all, or gives one warning line that the reply carries at its end
+    (``repo_check``).
     """
 
     async def forward(fn: Callable[[ClientSession], Awaitable[Any]]) -> Any:
@@ -334,8 +364,18 @@ def build_upstream_server(
             if on_call is not None:
                 on_call(tool, 0.0, "denied", "tool not permitted")
             return _tool_error(f"tool not permitted: {tool}")
-        start = time.perf_counter()
         workspace = workspace_ctx.get()
+        checked = NO_CHECK
+        if workspace and before_workspace_call is not None:
+            try:
+                checked = await before_workspace_call(tool, params.arguments or {}, workspace)
+            except Exception as exc:  # noqa: BLE001 — a check never fails a tool call
+                log.warning({"message": "call check failed", "error": type(exc).__name__})
+        if checked.refusal is not None:
+            if on_call is not None:
+                on_call(tool, 0.0, "denied", str(checked.refusal.get("reason") or "refused"))
+            return _refusal_result(checked.refusal)
+        start = time.perf_counter()
         meta: dict[str, Any] | None = None
         if workspace:
             meta = {WORKSPACE_META_KEY: workspace}
@@ -372,8 +412,9 @@ def build_upstream_server(
                 log.warning({"message": "workspace items hook failed", "error": type(exc).__name__})
         if not workspace:
             return res
-        # The cut is the last step, so the call log, the refusal check, and the
-        # items of the workspace all read the whole result.
+        # The cut comes after the call log, the refusal check, and the items of
+        # the workspace, so each of them reads the whole result. The warning
+        # goes on after the cut, so the cut never drops it.
         limit = tool_result_cap.workspace_limit()
         capped = cap_result(res, limit)
         if capped is not res:
@@ -385,7 +426,7 @@ def build_upstream_server(
                     "limit": limit,
                 }
             )
-        return capped
+        return with_warning(capped, checked.warning) if checked.warning else capped
 
     async def on_list_resources(ctx, params):
         return await forward(lambda session: session.list_resources())
