@@ -27,6 +27,7 @@ from joshua_shared.inference import (
 from joshua_shared.log import get_logger
 
 from joshua_core.agents import Agent
+from joshua_core.engine.session_memo import SessionMemo, fingerprint
 from joshua_core.store.models import Workspace, WorkspaceItem
 from joshua_core.store.notify import default_mode
 from joshua_core.store.repo import (
@@ -36,7 +37,7 @@ from joshua_core.store.repo import (
     Repo,
 )
 from joshua_core.store.transcript import FAILED_STATUS, SILENT_REPLY
-from joshua_core.workspace_notes import NotesComment, open_comments, read_notes
+from joshua_core.workspace_notes import NotesComment, notes_path, open_comments, read_notes
 
 logger = get_logger("engine.workspace")
 
@@ -293,6 +294,105 @@ def _notify_line(workspace: Workspace, modes: dict[str, str]) -> str:
     return f"Notify each person: {people}"
 
 
+def block_sections(
+    workspace: Workspace,
+    items: list[WorkspaceItem],
+    *,
+    notes: str = "",
+    comments: list[NotesComment] | None = None,
+    extra: list[str] | None = None,
+    notify_modes: dict[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """The parts of the block that stay the same from turn to turn, as
+    ``(key, text)`` in block order.
+
+    The keys are ``header``, one ``notes:<heading>`` for each ``## `` section
+    of the notes (``notes:`` for the text before the first heading),
+    ``comments``, ``items``, and one ``extra:<first line>`` for each section
+    that ``add_section`` registers. ``WorkspaceBlock`` sends a part again only
+    when its text changed.
+    """
+    header = [f"[Workspace: {workspace.title} ({workspace.slug})]"]
+    if workspace.goal:
+        header.append(f"Goal: {workspace.goal}")
+    if workspace.shared:
+        header.append(_people_line(workspace))
+    header.append(f"Notify: {workspace.notify}")
+    if workspace.shared:
+        header.append(_notify_line(workspace, notify_modes or {}))
+    sections: list[tuple[str, str]] = [("header", "\n".join(header))]
+    used: set[str] = set()
+    for heading, text in notes_sections(notes):
+        key, n = f"notes:{heading}", 2
+        while key in used:
+            key, n = f"notes:{heading} ({n})", n + 1
+        used.add(key)
+        sections.append((key, text))
+    if comment := "\n".join(comment_lines(comments)):
+        sections.append(("comments", comment))
+    if items:
+        lines = [f"Items ({min(len(items), BLOCK_MAX_ITEMS)} of {len(items)}):"]
+        lines += [_item_line(i) for i in items[:BLOCK_MAX_ITEMS]]
+    else:
+        lines = ["Items: none yet."]
+    sections.append(("items", "\n".join(lines)))
+    for index, text in enumerate(extra or []):
+        first = text.strip().splitlines()[0] if text.strip() else str(index)
+        sections.append((f"extra:{first}", text))
+    return sections
+
+
+def notes_sections(notes: str) -> list[tuple[str, str]]:
+    """The notes cut at each ``## `` heading, as ``(heading, text)``. The text
+    before the first heading has the heading ``""``. Empty notes give none."""
+    if not notes.strip():
+        return []
+    out: list[tuple[str, list[str]]] = []
+    for line in notes.splitlines():
+        if line.startswith("## ") or not out:
+            heading = line[3:].strip() if line.startswith("## ") else ""
+            out.append((heading, [line]))
+        else:
+            out[-1][1].append(line)
+    return [(heading, "\n".join(lines)) for heading, lines in out]
+
+
+def once_lines(
+    unseen: list[WorkspaceItem] | None = None, chat_rows: list[str] | None = None
+) -> list[str]:
+    """The rows a block shows once and never again: the items sent from
+    normal chat that no turn has seen, and the rows normal chat sent."""
+    lines: list[str] = []
+    if unseen:
+        lines.append("New since your last turn, sent from normal chat:")
+        lines += [_item_line(i) for i in unseen]
+    if chat_rows:
+        lines.append("From normal chat, since your last turn:")
+        lines += [f"- {_one_line(text, CHAT_ROW_CHARS)}" for text in chat_rows]
+    return lines
+
+
+def _full_text(
+    sections: list[tuple[str, str]],
+    once: list[str],
+    fresh: list[str],
+) -> str:
+    lines: list[str] = []
+    notes_open = False
+    for key, text in sections:
+        if key.startswith("notes:") and not notes_open:
+            lines.append("Notes:")
+            notes_open = True
+        if key.startswith("extra:"):
+            # The rows from normal chat sit after the items, before the sections.
+            lines += once
+            once = []
+        lines.append(text)
+    lines += once
+    lines += fresh
+    return "\n".join(lines)
+
+
 def render_block(
     workspace: Workspace,
     items: list[WorkspaceItem],
@@ -307,47 +407,97 @@ def render_block(
     handoff: str | None = None,
     notify_modes: dict[str, str] | None = None,
 ) -> str:
-    """The workspace block as text.
+    """The whole workspace block as text.
 
     It holds the title, the goal, the people of a shared workspace, the notes,
     the items (``BLOCK_MAX_ITEMS``, pinned first, then newest), the items that
-    came from normal chat and are
-    not yet seen, and, for a fresh session, the handoff of the last session,
-    the last turns of the thread whole, short lines for the rows before them,
-    and the line that points at ``history``.
-    ``notes`` is the body of the notes document, which the block carries whole,
-    and ``comments`` the open comments a person left on it.
-    ``chat_rows`` holds the text of the rows that normal chat sent to the
-    thread and that no block has shown. ``extra`` holds the text of the
-    sections that ``add_section`` registers. ``notify_modes`` is the notify
-    mode of each person of a shared workspace, which only such a workspace
-    has.
+    came from normal chat and are not yet seen, and, for a fresh session, the
+    handoff of the last session, the last turns of the thread whole, short
+    lines for the rows before them, and the line that points at ``history``.
+    ``notes`` is the body of the notes document, and ``comments`` the open
+    comments a person left on it. ``chat_rows`` holds the text of the rows
+    that normal chat sent to the thread and that no block has shown.
+    ``extra`` holds the text of the sections that ``add_section`` registers.
+    ``notify_modes`` is the notify mode of each person of a shared workspace,
+    which only such a workspace has.
     """
-    lines = [f"[Workspace: {workspace.title} ({workspace.slug})]"]
-    if workspace.goal:
-        lines.append(f"Goal: {workspace.goal}")
-    if workspace.shared:
-        lines.append(_people_line(workspace))
-    lines.append(f"Notify: {workspace.notify}")
-    if workspace.shared:
-        lines.append(_notify_line(workspace, notify_modes or {}))
-    if notes:
-        lines += ["Notes:", notes]
-    lines += comment_lines(comments)
-    if items:
-        lines.append(f"Items ({min(len(items), BLOCK_MAX_ITEMS)} of {len(items)}):")
-        lines += [_item_line(i) for i in items[:BLOCK_MAX_ITEMS]]
-    else:
-        lines.append("Items: none yet.")
-    if unseen:
-        lines.append("New since your last turn, sent from normal chat:")
-        lines += [_item_line(i) for i in unseen]
-    if chat_rows:
-        lines.append("From normal chat, since your last turn:")
-        lines += [f"- {_one_line(text, CHAT_ROW_CHARS)}" for text in chat_rows]
-    lines += extra or []
-    lines += fresh_lines(handoff, recent, turns)
-    return "\n".join(lines)
+    sections = block_sections(
+        workspace,
+        items,
+        notes=notes,
+        comments=comments,
+        extra=extra,
+        notify_modes=notify_modes,
+    )
+    return _full_text(sections, once_lines(unseen, chat_rows), fresh_lines(handoff, recent, turns))
+
+
+# The memo key of the whole block, beside the key of each part. A change that
+# no part shows still sends the whole block.
+WHOLE_BLOCK_KEY = "__block__"
+
+
+def block_state(sections: list[tuple[str, str]]) -> dict[str, str]:
+    """The fingerprint of each part, and of the whole block."""
+    state = {key: fingerprint(text) for key, text in sections}
+    state[WHOLE_BLOCK_KEY] = fingerprint("\n\x00".join(text for _, text in sections))
+    return state
+
+
+def _section_name(key: str) -> str:
+    if key.startswith("notes:"):
+        heading = key[len("notes:") :]
+        return f'notes section "{heading}"' if heading else "notes introduction"
+    if key.startswith("extra:"):
+        return key[len("extra:") :].strip("[]# ").rstrip(":") or "section"
+    return key
+
+
+def render_delta(
+    workspace: Workspace,
+    sections: list[tuple[str, str]],
+    seen: dict[str, str],
+    once: list[str],
+    notes_ref: str,
+) -> tuple[str, dict[str, str]]:
+    """The block of a turn whose session already holds an earlier block.
+
+    It sends the title line, each part whose text changed since the session
+    last got it, the parts that are gone, and the one-time rows. When nothing
+    changed it is one line. ``seen`` maps each part to the fingerprint the
+    session holds. Returns the text and the new map.
+    """
+    state = block_state(sections)
+    whole = state[WHOLE_BLOCK_KEY]
+    title = f"[Workspace: {workspace.title} ({workspace.slug})]"
+    changed = [(key, text) for key, text in sections if seen.get(key) != state[key]]
+    gone = [key for key in seen if key != WHOLE_BLOCK_KEY and key not in state]
+    if seen.get(WHOLE_BLOCK_KEY) == whole and not changed and not gone:
+        lines = [
+            f"{title} Nothing in the workspace block changed since its last copy in this "
+            f"session, so that copy is current. The notes are the document {notes_ref} "
+            "(read_document gives the exact text)."
+        ]
+        lines += once
+        return "\n".join(lines), state
+    changed_keys = {key for key, _ in changed}
+    unchanged = [_section_name(key) for key, _ in sections if key not in changed_keys]
+    lines = [
+        f"{title} Only the parts of the workspace block that changed since its last copy "
+        "in this session follow. Every other part of that copy is still current"
+        + (f" ({', '.join(unchanged)})" if unchanged else "")
+        + f". The notes are the document {notes_ref}."
+    ]
+    for key, text in changed:
+        if key == "header":
+            lines += text.splitlines()[1:] or [text]
+            continue
+        lines.append(f"Changed, {_section_name(key)}:")
+        lines.append(text)
+    for key in gone:
+        lines.append(f"Removed, {_section_name(key)}: it is no longer in the block.")
+    lines += once
+    return "\n".join(lines), state
 
 
 def fresh_lines(
@@ -386,22 +536,32 @@ class WorkspaceBlock:
     It acts only on a channel of type ``workspace``, and returns None for every
     other turn. ``add_section`` is the hook for the sections of later phases.
 
+    The first turn of a session gets the whole block. A later turn of the same
+    session gets only the parts that changed, because each earlier copy stays
+    in the session history (``render_delta``, ``SessionMemo``).
+
     The notes come from the notes document of the workspace on the data volume
     (``joshua_core.workspace_notes``), with the open comments on it.
     ``data_dir`` is the volume; None is the one the environment names.
     """
 
-    def __init__(self, repo: Repo, data_dir: str | None = None) -> None:
+    def __init__(self, repo: Repo, data_dir: str | None = None, *, delta: bool = True) -> None:
         self._repo = repo
         self._data_dir = data_dir
         self._sections: list[BlockSection] = []
+        # With ``delta``, a turn whose session already holds the block gets
+        # only the parts that changed (``render_delta``).
+        self._delta = delta
+        self._memo = SessionMemo()
 
     def add_section(self, section: BlockSection) -> None:
         self._sections.append(section)
 
-    async def render(
+    async def _parts(
         self, workspace: Workspace, conversation_id: str, *, fresh: bool, mark_seen: Any = None
-    ) -> str:
+    ) -> tuple[list[tuple[str, str]], list[str], list[str]]:
+        """The block in its three kinds of text: the parts that stay from turn
+        to turn, the rows shown once, and the lines of a fresh session."""
         items = await self._repo.list_workspace_items(workspace.id)
         unseen = [i for i in items if not i.seen]
         recent: list[str] = []
@@ -426,19 +586,25 @@ class WorkspaceBlock:
         chat_rows = await self._repo.unseen_chat_rows(conversation_id) if conversation_id else []
         if (unseen or chat_rows) and mark_seen is not None:
             mark_seen(unseen, [r["id"] for r in chat_rows])
-        return render_block(
+        sections = block_sections(
             workspace,
             items,
             notes=read_notes(workspace, self._data_dir),
             comments=open_comments(workspace, self._data_dir),
-            unseen=unseen,
-            chat_rows=[r["content"] for r in chat_rows],
-            recent=recent,
-            turns=turns,
             extra=extra,
-            handoff=handoff,
             notify_modes=modes,
         )
+        once = once_lines(unseen, [r["content"] for r in chat_rows])
+        return sections, once, fresh_lines(handoff, recent, turns)
+
+    async def render(
+        self, workspace: Workspace, conversation_id: str, *, fresh: bool, mark_seen: Any = None
+    ) -> str:
+        """The whole block, as the first turn of a session gets it."""
+        sections, once, fresh_part = await self._parts(
+            workspace, conversation_id, fresh=fresh, mark_seen=mark_seen
+        )
+        return _full_text(sections, once, fresh_part)
 
     async def _notify_modes(self, workspace: Workspace) -> dict[str, str]:
         """The notify mode of each person of a shared workspace, the default
@@ -466,9 +632,16 @@ class WorkspaceBlock:
 
             ctx.after_turn.append(done)
 
-        return await self.render(
+        sections, once, fresh_part = await self._parts(
             workspace, ctx.conversation.id, fresh=ctx.fresh_session, mark_seen=mark_seen
         )
+        seen = self._memo.seen(ctx) if self._delta else {}
+        if seen:
+            text, state = render_delta(workspace, sections, seen, once, notes_path(workspace))
+        else:
+            text, state = _full_text(sections, once, fresh_part), block_state(sections)
+        self._memo.commit(ctx, state)
+        return text
 
 
 # --- sections ----------------------------------------------------------------

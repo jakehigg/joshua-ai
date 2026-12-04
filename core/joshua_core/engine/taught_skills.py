@@ -41,6 +41,7 @@ from joshua_shared.attachments import is_no_caption
 from joshua_shared.config import JoshuaConfig
 from joshua_shared.log import get_logger
 
+from joshua_core.engine.session_memo import SessionMemo, fingerprint
 from joshua_core.memory import embed as embed_module
 from joshua_core.memory.models import KbChunk
 from joshua_core.memory.skill_registry import SkillRegistry
@@ -80,6 +81,52 @@ _CLOSENESS_NOTE = {
 
 def _skill_block(name: str, instructions: str, note: str) -> str:
     return f'## Taught skill "{name}" ({note})\n{instructions}'
+
+
+def _cut(instructions: str, path: str, max_chars: int) -> str:
+    """``instructions`` cut at ``max_chars`` (0 is no cut), with a line that
+    names the page for the rest."""
+    if max_chars <= 0 or len(instructions) <= max_chars:
+        return instructions
+    return instructions[:max_chars] + f"\n[The skill is cut here. read_file: {path} for the rest.]"
+
+
+def _repeat_line(name: str, path: str, note: str) -> str:
+    return (
+        f'## Taught skill "{name}" ({note}): its text is earlier in this session. '
+        f"read_file: {path} to read it again."
+    )
+
+
+def _mentioned_line(name: str, path: str, note: str) -> str:
+    return (
+        f'## Taught skill "{name}" ({note}). If the person is asking for it, '
+        f"read_file: {path} for its steps."
+    )
+
+
+def _pick(
+    name: str,
+    path: str,
+    instructions: str,
+    note: str,
+    *,
+    seen: dict[str, str],
+    sent: dict[str, str],
+    body: bool,
+    max_chars: int,
+) -> str:
+    """The text one matched skill gets in this turn: its body the first time
+    the session sees it, else one line. ``sent`` gets the fingerprint of each
+    body that goes out."""
+    mark = fingerprint(instructions)
+    if seen.get(path) == mark:
+        sent[path] = mark
+        return _repeat_line(name, path, note)
+    if not body:
+        return _mentioned_line(name, path, note)
+    sent[path] = mark
+    return _skill_block(name, _cut(instructions, path, max_chars), note)
 
 
 def _compose(blocks: list[str]) -> str:
@@ -201,12 +248,21 @@ async def taught_skill_context(
     min_sim: float,
     max_extra_words: int,
     top_k: int,
+    memo: SessionMemo | None = None,
+    mentioned_body: bool = True,
+    max_chars: int = 0,
 ) -> str | None:
     """Build the taught-skill block for one ``TurnCtx``, or None.
 
     An empty message, or no skill the person may run, returns None and the turn
     proceeds without a block.
+
+    With a ``memo``, a session gets the body of a skill once: a later match in
+    the same session gets one line that names the page, until the page
+    changes. ``mentioned_body`` false gives one line also to a phrase that only
+    appears in a longer turn. ``max_chars`` cuts a long body (0 is no cut).
     """
+    seen = memo.seen(ctx) if memo is not None else {}
     text = (ctx.text or "").strip()
     if not text:
         return None
@@ -246,12 +302,18 @@ async def taught_skill_context(
     mode = "phrase"
     best_sim = 0.0
 
+    sent: dict[str, str] = {}
     if hits:
         blocks = [
-            _skill_block(
+            _pick(
                 skill.display_name(),
+                skill.path,
                 skill.instructions,
                 _CLOSENESS_NOTE.get(found.closeness, found.closeness),
+                seen=seen,
+                sent=sent,
+                body=mentioned_body or found.closeness != "mentioned",
+                max_chars=max_chars,
             )
             for skill, found in hits
         ]
@@ -272,7 +334,16 @@ async def taught_skill_context(
             logger.warning({"message": "taught skill skipped: retrieval failed", "error": str(exc)})
             return None
         blocks = [
-            _skill_block(c.title or c.path, c.text or "", "matched by meaning, not by words")
+            _pick(
+                c.title or c.path,
+                c.path,
+                c.text or "",
+                "matched by meaning, not by words",
+                seen=seen,
+                sent=sent,
+                body=True,
+                max_chars=max_chars,
+            )
             for c in fired
         ]
         results = _semantic_audit(candidates, fired, denied)
@@ -305,6 +376,8 @@ async def taught_skill_context(
     except Exception as exc:  # noqa: BLE001 — telemetry must never break a turn
         logger.warning({"message": "taught skill audit failed", "error": str(exc)})
 
+    if memo is not None and sent:
+        memo.commit(ctx, {**seen, **sent})
     if not blocks:
         return None
     return _compose(blocks)
@@ -329,6 +402,8 @@ def register(
         logger.info({"message": "taught skills disabled"})
         return
 
+    memo = SessionMemo()
+
     async def provider(ctx: Any) -> str | None:
         return await taught_skill_context(
             ctx,
@@ -339,6 +414,9 @@ def register(
             min_sim=skills.min_sim,
             max_extra_words=skills.max_extra_words,
             top_k=skills.top_k,
+            memo=memo,
+            mentioned_body=skills.mentioned_body,
+            max_chars=skills.max_chars,
         )
 
     manager.add_context_provider(provider)

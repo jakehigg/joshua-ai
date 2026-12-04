@@ -45,7 +45,7 @@ from joshua_core.memory.skills import SKILL_KIND
 from joshua_core.memory.sources.documents import document_pointer
 from joshua_core.memory.sources.snapshots import item_body, shown, snapshot_labels
 from joshua_core.memory.store import DOCUMENT_KIND, SNAPSHOT_KIND, MemoryStore
-from joshua_core.store.repo import Repo
+from joshua_core.store.repo import WORKSPACE_CHANNEL_TYPE, Repo
 
 logger = get_logger("engine.injection")
 
@@ -191,8 +191,12 @@ async def kb_context(
     exclude_folders: Sequence[str] = (),
     people: Sequence[Any] = (),
     exclude_paths: Collection[str] = (),
+    snapshots_only: bool = False,
 ) -> str | None:
     """Build the per-turn injection note for one ``TurnCtx``, or None.
+
+    With ``snapshots_only`` the note holds the snapshot lines and no body or
+    hint of a page.
 
     A chunk whose path is in ``exclude_paths`` is dropped. A workspace turn
     passes the documents and the wiki pages that are items of the workspace,
@@ -254,6 +258,8 @@ async def kb_context(
     # other chunks get the same decision as on a turn with no snapshot.
     snaps, others = split_snapshots(ranked, top_k)
     plan = plan_injection(others, inject_sim=full_sim, top_k=top_k - len(snaps))
+    if snapshots_only:
+        plan = InjectionPlan("none", [], plan.best_sim)
     decision = plan.decision
     if snaps and decision == "none":
         decision = "snapshot"
@@ -293,6 +299,26 @@ async def kb_context(
     return "\n\n".join(notes) or None
 
 
+# The directions of a turn that no person wrote.
+UNATTENDED_DIRECTIONS = ("task", "inject")
+
+
+def injection_scope(ctx: Any, *, workspaces: bool, unattended: str) -> str:
+    """What a turn gets: ``all``, ``snapshots`` (the live-state lines only), or
+    ``none``.
+
+    A workspace thread gets nothing unless ``workspaces`` is on: its notes,
+    its items and its history cover it, and a note stays in the session until
+    the context cap. A scheduled task or an event gets ``unattended``.
+    """
+    channel = getattr(ctx, "channel", None)
+    if getattr(channel, "channel_type", None) == WORKSPACE_CHANNEL_TYPE and not workspaces:
+        return "none"
+    if getattr(ctx, "direction", "in") in UNATTENDED_DIRECTIONS:
+        return unattended
+    return "all"
+
+
 def register(manager: Any, store: MemoryStore, settings: JoshuaConfig, repo: Repo) -> None:
     """Wire the injection context provider into the conversation manager.
 
@@ -305,8 +331,12 @@ def register(manager: Any, store: MemoryStore, settings: JoshuaConfig, repo: Rep
         return
 
     async def provider(ctx: Any) -> str | None:
+        scope = injection_scope(ctx, workspaces=inject.workspaces, unattended=inject.unattended)
+        if scope == "none":
+            return None
         return await kb_context(
             ctx,
+            snapshots_only=scope == "snapshots",
             store=store,
             repo=repo,
             embed_model=memory.embed_model,

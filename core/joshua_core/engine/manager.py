@@ -120,6 +120,10 @@ class TurnCtx:
     # The message embedding, computed once and shared between providers (the
     # injection provider fills it; the taught-skill provider reuses it).
     embedding: list[float] | None = None
+    # Where the turn came from: "in" for a person's message, "task" for a
+    # scheduled task, "inject" for an event. A provider gives an unattended
+    # turn less.
+    direction: str = "in"
     # True when the session has no history of its own: a first turn, a start
     # after a reset, the context cap, or a restart that could not resume. A
     # workspace block then adds the last turns of the thread.
@@ -1276,6 +1280,7 @@ class ConversationManager:
             turn_id=turn_id,
             profile=mc.profile,
             role=role,
+            direction=direction,
             fresh_session=not mc.has_history,
         )
         provider_notes: list[str] = []

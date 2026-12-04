@@ -106,6 +106,8 @@ memory:
     hint_sim: 0.60     # top match ≥ this → name the files as a hint
     top_k: 2           # chunks injected on a `full` decision
     max_chars: 1200    # per-chunk text cap in the note and the audit row
+    workspaces: false  # true also injects on a turn of a workspace thread
+    unattended: snapshots  # a scheduled task or an event: all | snapshots | none
   skills:
     enabled: true        # match each turn against taught skills (wiki/skills/<slug>.md)
     # A skill is matched by phrase: the turn must open with the trigger. This
@@ -118,6 +120,10 @@ memory:
     # the default model, so this has to sit well above that.
     min_sim: 0.80
     top_k: 3             # most skills one turn can carry as notes
+    # A session gets a skill's body once, then one line that names the page.
+    # true also sends the body when the phrase only appears in a longer turn.
+    mentioned_body: false
+    max_chars: 0         # cut a longer body (0 keeps every body whole)
   # Core's search by meaning, POST /v1/memory/search. It finds wiki pages,
   # journal entries, and profiles, and nothing else. Each caller needs a
   # JOSHUA_TOKEN_<NAME> in .env. An empty list turns the route off.
@@ -404,6 +410,7 @@ usage:
 #   auto_continue_max: 3           # turns in a row core starts when a wrap-up asks to go on
 #   tool_search_max_servers: 3     # servers up to which a workspace runs with tool search off
 #   tool_result_max_chars: 20000   # characters of one MCP tool result that a workspace turn takes
+#   block_delta: true              # later turns of a session get only the changed parts of the block
 #   # The public address of the viewer, for the link that send_to_normal_chat adds.
 #   # viewer_url: https://joshua.example.org
 

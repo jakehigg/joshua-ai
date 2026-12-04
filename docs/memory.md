@@ -151,6 +151,15 @@ Core compares the best match against two thresholds:
 A snapshot chunk is always one short line, whatever the decision. See
 [How a snapshot reaches a turn](#how-a-snapshot-reaches-a-turn).
 
+Two kinds of turn get less, because a note stays in the session until the
+context cap and these turns rarely need one:
+
+- A turn of a workspace thread gets no note. Its notes, its items, and the
+  history tools hold what it needs. `inject.workspaces: true` turns the search
+  back on there.
+- A scheduled task or an event gets the snapshot lines only, and no page text
+  or hint. `inject.unattended` sets this: `all`, `snapshots`, or `none`.
+
 A higher number means a closer match. `full` is the fast path: the agent has the
 text already and answers with no tool call. `hint` names the files, and the agent
 opens the ones it wants.
@@ -291,6 +300,15 @@ page is found by meaning instead, above `memory.skills.min_sim`. Similarity
 over short phrases has a high floor — two unrelated triggers measure about 0.62
 with the default model — so `min_sim` is 0.80 and a lower value means very
 little.
+
+A session gets the body of a skill once. When the same skill matches again in
+that session, the turn gets one line that names the page and says that its
+text is earlier in the session, so a session does not carry the same body many
+times. A changed page goes out whole again, and a new session starts over. A
+phrase that only appears somewhere in a longer turn (`mentioned`) gets one line
+that names the page, and the agent reads the page when the person asked for
+it; `memory.skills.mentioned_body: true` sends the body there too.
+`memory.skills.max_chars` cuts a long body and names the page for the rest.
 
 `memory.skills.top_k` caps how many skills one turn carries. It is 3: a note is
 not an instruction, so the agent is better off seeing two neighbouring skills

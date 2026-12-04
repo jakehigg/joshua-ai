@@ -388,7 +388,7 @@ def _build_manager(
     )
     # The workspace block comes first, ahead of the memory notes. The manager
     # keeps it for the block route, and for the sections that later phases add.
-    manager.workspace_block = WorkspaceBlock(repo, data_dir)
+    manager.workspace_block = WorkspaceBlock(repo, data_dir, delta=settings.workspaces.block_delta)
     manager.add_context_provider(manager.workspace_block)
     # The sections of the block that need no network, and the next steps of a
     # linked tasks project when ``workspaces.tasks_url`` is set.
