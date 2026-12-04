@@ -284,6 +284,8 @@ is one of three decisions. See [memory.md](memory.md#what-the-turn-brings-and-wh
 | `inject.hint_sim` | `0.60` | at or above this, the file names go in the prompt |
 | `inject.top_k` | `2` | chunks used on a `full` decision |
 | `inject.max_chars` | `1200` | cap per chunk, in the prompt and in the audit row |
+| `inject.workspaces` | `false` | `true` also searches on a turn of a workspace thread. A workspace has its notes, its items, and its history tools, and a note stays in the session until the context cap |
+| `inject.unattended` | `snapshots` | what a scheduled task or an event gets: `all` (the same as a person's turn), `snapshots` (the snapshot lines only), or `none` |
 
 `search.allowed_callers` (default `viewer`, `mcp`) names the fleet identities
 that may call core's `POST /v1/memory/search`, a search by meaning for a caller
@@ -303,8 +305,14 @@ behavior a member teaches in chat. See [memory.md](memory.md#taught-skills).
 | Key | Default | What it does |
 |---|---|---|
 | `skills.enabled` | `true` | `false` runs no taught-skill match. No turn gets a skill block |
-| `skills.min_sim` | `0.62` | the similarity floor for a trigger match |
-| `skills.top_k` | `1` | most skills one turn can fire |
+| `skills.max_extra_words` | `2` | words that carry meaning a turn may hold inside a trigger phrase |
+| `skills.min_sim` | `0.80` | the similarity floor for a page with `match: semantic` |
+| `skills.top_k` | `3` | most skills one turn can carry |
+| `skills.mentioned_body` | `false` | `true` gives the whole skill also to a phrase that only appears in a longer turn. With `false` that turn gets one line that names the page |
+| `skills.max_chars` | `0` | cuts a longer skill body and names the page for the rest. `0` keeps every body whole |
+
+A session gets the body of a skill once. A later match in the same session
+gets one line that names the page, until the page changes or the session ends.
 
 ### Index
 
@@ -1392,6 +1400,7 @@ person makes a workspace.
 |---|---|---|
 | `allowed_callers` | `viewer`, `gateway` | The fleet identities that may call `/v1/workspaces`. The viewer acts for a person; the gateway records the items of a tool call at `POST /v1/workspaces/by-id/<id>/items`. Each one needs a `JOSHUA_TOKEN_<NAME>`. An empty value turns the routes off, and every caller gets 403. |
 | `models` | empty | The models that a workspace may pick. An empty list accepts any name. |
+| `block_delta` | `true` | The first turn of a session gets the whole workspace block. Each later turn gets only the parts that changed: the header, one section of the notes, the comments, the items, or one section such as "Next steps". `false` sends the whole block on every turn. |
 | `context_cap` | `150000` | Input tokens over which a workspace turn ends its SDK session. Before the session ends, it writes a handoff. The next turn starts from the workspace block, the handoff, the last three turns of the thread word for word, and a short line for each of the 10 rows before them. At least 1000. |
 | `max_turns` | `50` | The least number of agent turns that a workspace turn gets. A workspace turn reads repositories, pipelines, and documents, so it needs more than `core.max_turns`. |
 | `notes_max_chars` | `16000` | The size limit of the notes document of a workspace. The tools refuse a longer text, and the route answers 422. Between 1000 and 64000. |

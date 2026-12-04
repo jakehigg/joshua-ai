@@ -414,6 +414,14 @@ class Inject(_Model):
     hint_sim: float = 0.60
     top_k: int = 2
     max_chars: int = 1200
+    # A workspace thread has its notes, its items and its own history, and a
+    # note from the wiki or the journal stays in its session until the
+    # context cap. false gives a workspace turn no injection at all.
+    workspaces: bool = False
+    # A turn that no person wrote: a scheduled task or an event. ``all`` is the
+    # same note as a person's turn, ``snapshots`` keeps only the snapshot
+    # lines (live state), ``none`` gives no note.
+    unattended: Literal["all", "snapshots", "none"] = "snapshots"
 
 
 class Skills(_Model):
@@ -437,10 +445,19 @@ class Skills(_Model):
     # neighbouring skills instead of being handed the winner of a tie it never
     # sees. On one corpus a turn surfaced 0.59 skills on average, so this rarely
     # binds.
+    #
+    # A session gets the body of a skill once. A later match in the same
+    # session gets one line that names the page. ``mentioned_body`` false
+    # gives one line also to a phrase that only appears somewhere in a longer
+    # turn, and the agent reads the page when the person asked for it.
+    # ``max_chars`` cuts a longer body, and the line says where the rest is;
+    # 0 keeps every body whole.
     enabled: bool = True
     max_extra_words: int = Field(default=2, ge=0)
     min_sim: float = Field(default=0.80, ge=0.0, le=1.0)
     top_k: int = Field(default=3, ge=1)
+    mentioned_body: bool = False
+    max_chars: int = Field(default=0, ge=0)
 
 
 # A top-level folder of the wiki in ``memory.exclude_folders``: one path
@@ -1091,6 +1108,9 @@ class WorkspacesConfig(_Model):
     ``auto_continue_max`` is the number of turns in a row that core starts
     when a workspace turn used all of its tool calls and asked to go on; 0
     turns it off. A message of a person starts the count again.
+    ``block_delta`` sends the whole workspace block on the first turn of a
+    session and only the parts that changed on each later turn; false sends
+    the whole block on every turn.
     ``tool_result_max_chars`` is the size of one MCP tool result that a
     workspace turn takes: the gateway cuts a longer one and the note says how
     to get the rest. It bounds the file, the pipeline log, and the task that
@@ -1108,6 +1128,7 @@ class WorkspacesConfig(_Model):
     notes_max_chars: int = Field(default=16_000, ge=1_000, le=64_000)
     auto_continue_max: int = Field(default=3, ge=0, le=20)
     tool_result_max_chars: int = Field(default=20_000, ge=0)
+    block_delta: bool = True
 
     @field_validator("tasks_url", mode="before")
     @classmethod

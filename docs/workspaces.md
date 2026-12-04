@@ -285,8 +285,8 @@ in every session already and narrows nothing.
 
 Each turn of a workspace starts with the workspace block. It holds:
 
-- the title, the goal, the `notify` setting, and the notes, read whole from
-  the notes document on every turn;
+- the title, the goal, the `notify` setting, and the notes, read from the
+  notes document on every turn;
 - "Comments on the notes", when the notes document carries comments that
   nobody has resolved: one line for each, with its id, the line it sits on,
   and who wrote it. The section tells Joshua to change the notes as each
@@ -322,8 +322,32 @@ Each turn of a workspace starts with the workspace block. It holds:
 Because the block is always in context, a reset loses no project state.
 `GET /v1/workspaces/<slug>/block` returns the block as text.
 
-RAG skips the documents and the wiki pages that are items of the workspace,
-because the block holds them already. It keeps everything else.
+### The block goes out once per session
+
+Each block stays in the session history until the session ends, so a block
+sent whole on every turn fills the context with copies of itself. The first
+turn of a session gets the whole block. Each later turn gets the title line
+and only the parts that changed since the session last got them:
+
+- the header (the goal, the people, the notify lines);
+- one `## ` section of the notes, whole, under "Changed, notes section ...";
+- the comments on the notes;
+- the item list;
+- one section such as "Next steps" or "Jobs".
+
+A part that is gone gets one "Removed" line. The items and the rows sent from
+normal chat show once, as before. When nothing changed, the block is one line
+that says the earlier copy is current and names the notes document, which
+`read_document` reads. Core keeps what each session holds in memory, so a
+restart of core, a reset, or the context cap sends the whole block again on
+the next turn. A failed turn records nothing, so the next turn sends again what
+it sent. `workspaces.block_delta: false` sends the whole block on every turn.
+
+A workspace turn gets no RAG note: the notes, the items, and the history
+tools hold what it needs, and a note would stay in the session until the
+context cap. `memory.inject.workspaces: true` turns it back on. RAG then skips
+the documents and the wiki pages that are items of the workspace, because the
+block holds them already.
 
 ## The context cap
 

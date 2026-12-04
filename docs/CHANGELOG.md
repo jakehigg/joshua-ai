@@ -6,6 +6,23 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A turn carries much less repeated text, so a workspace session lasts
+  longer before the context cap.** Each turn's added text stays in the
+  session until it ends, and a busy workspace turn added about 8,000 tokens
+  even when Joshua called no tool. Three changes cut that:
+  - The workspace block goes out whole on the first turn of a session. A
+    later turn gets only the parts that changed (one section of the notes,
+    the items, the comments, a section such as "Next steps"), or one line
+    when nothing changed. `workspaces.block_delta: false` keeps the old
+    behavior. See [workspaces.md](workspaces.md#the-block-goes-out-once-per-session).
+  - A workspace turn gets no RAG note (`memory.inject.workspaces`), and a
+    scheduled task or an event gets only the snapshot lines
+    (`memory.inject.unattended`, default `snapshots`).
+  - A session gets the body of a taught skill once, then one line that names
+    the page. A phrase that only appears in a longer turn gets one line
+    (`memory.skills.mentioned_body`), and `memory.skills.max_chars` can cut a
+    long body. See [memory.md](memory.md#taught-skills).
+
 - **A turn that runs past its time limit says so, and keeps your message.**
   The thread now gets one line that names the reason — "That turn ran past its
   limit of 600 seconds and stopped." — instead of "Sorry, something went wrong
