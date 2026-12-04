@@ -26,7 +26,8 @@ def test_every_way_to_name_one_repository_gives_the_short_form(raw: str) -> None
 
 def test_a_subgroup_keeps_its_parts_and_a_host_keeps_its_port() -> None:
     assert (
-        normalize_repo_address("https://gitlab.com/group/sub/name") == "gitlab.com/group/sub/name"
+        normalize_repo_address("https://gitlab.example.com/group/sub/name")
+        == "gitlab.example.com/group/sub/name"
     )
     assert normalize_repo_address("https://git.example.org:8443/o/n") == "git.example.org:8443/o/n"
 
