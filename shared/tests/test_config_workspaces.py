@@ -26,6 +26,7 @@ def test_the_defaults() -> None:
     assert ws.tool_search_max_servers == 3
     assert ws.models == []
     assert ws.viewer_url is None
+    assert ws.repo_check is True
 
 
 def test_an_empty_section_and_an_empty_caller_list_are_valid() -> None:

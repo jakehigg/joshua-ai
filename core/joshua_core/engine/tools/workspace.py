@@ -82,6 +82,7 @@ from typing import Any
 from joshua_shared.config import JoshuaConfig, Person, is_member
 from joshua_shared.item_url import check_item_url
 from joshua_shared.log import get_logger
+from joshua_shared.repo_address import normalize_repo_address
 
 from joshua_core import workspace_jobs
 from joshua_core.engine.agent import create_sdk_mcp_server, tool
@@ -216,6 +217,10 @@ async def do_add_to_workspace(
         return _reply(f"Unknown kind '{kind}'. Use one of: {', '.join(WORKSPACE_ITEM_KINDS)}.")
     if not ref:
         return _reply("Give a ref: the id, slug, path, or address of the item.")
+    if kind == "repo":
+        # A repository is named in one spelling, so the map of the workspace
+        # holds one item for one repository.
+        ref = normalize_repo_address(ref)
     try:
         address = check_item_url(url)
     except ValueError as exc:

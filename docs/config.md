@@ -1398,7 +1398,7 @@ person makes a workspace.
 
 | Knob | Default | Effect |
 |---|---|---|
-| `allowed_callers` | `viewer`, `gateway` | The fleet identities that may call `/v1/workspaces`. The viewer acts for a person; the gateway records the items of a tool call at `POST /v1/workspaces/by-id/<id>/items`. Each one needs a `JOSHUA_TOKEN_<NAME>`. An empty value turns the routes off, and every caller gets 403. |
+| `allowed_callers` | `viewer`, `gateway` | The fleet identities that may call `/v1/workspaces`. The viewer acts for a person; the gateway records the items of a tool call at `POST /v1/workspaces/by-id/<id>/items` and reads the repository map of a workspace at `GET /v1/workspaces/by-id/<id>/repos`. Each one needs a `JOSHUA_TOKEN_<NAME>`. An empty value turns the routes off, and every caller gets 403. |
 | `models` | empty | The models that a workspace may pick. An empty list accepts any name. |
 | `block_delta` | `true` | The first turn of a session gets the whole workspace block. Each later turn gets only the parts that changed: the header, one section of the notes, the comments, the items, or one section such as "Next steps". `false` sends the whole block on every turn. |
 | `context_cap` | `150000` | Input tokens over which a workspace turn ends its SDK session. Before the session ends, it writes a handoff. The next turn starts from the workspace block, the handoff, the last three turns of the thread word for word, and a short line for each of the 10 rows before them. At least 1000. |
@@ -1410,6 +1410,7 @@ person makes a workspace.
 | `viewer_url` | none | The public address of the viewer. `send_to_normal_chat` adds the link `<viewer_url>/chat/w/<owner>/<slug>`, with `shared` for the owner of a shared workspace. Without it, the message has the path only. |
 | `hint_sim` | `0.70` | The similarity over which normal chat gets the line "May relate to workspace X", from the `workspaces` record of the index. Between 0 and 1. |
 | `tasks_url` | none | The address of the tasks addon (`http` or `https`). With it, the block of a workspace with a `tasks_project` item lists up to 3 next steps from `GET <tasks_url>/api/next-steps`, with a 2 second timeout. Without it, the section is off. |
+| `repo_check` | `true` | Before a `develop` or `rework` call from a workspace leaves the gateway, the repository it names is compared with the `repo` items of that workspace. A repository the map marks `retired` is refused, and one the map does not name runs with one warning line in the reply. `false` lets every call through. |
 
 ```yaml
 workspaces:
@@ -1419,6 +1420,7 @@ workspaces:
   max_turns: 50
   tool_search_max_servers: 3
   tool_result_max_chars: 20000
+  repo_check: true
   viewer_url: https://joshua.example.org
   hint_sim: 0.70
   tasks_url: http://tasks:8000

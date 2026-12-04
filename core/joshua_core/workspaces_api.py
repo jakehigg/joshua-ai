@@ -77,8 +77,8 @@ checked before the body is read. A ``person`` that is not a member of
 - ``GET /v1/workspaces/by-id/{id}/repos`` is for the gateway too: the
   repository map of the workspace, as ``address``, ``role``, and ``state``. The
   gateway checks a developer tool call against it
-  (``gateway/joshua_gateway/repo_check.py``). An item of kind ``repo`` is one
-  repository of the work: ``ref`` is the address, in the one spelling of
+  (``docs/workspaces.md``, The repository check). An item of kind ``repo`` is
+  one repository of the work: ``ref`` is the address, in the one spelling of
   ``joshua_shared.repo_address``, ``title`` the role it plays, and ``state``
   ``live`` or ``retired``.
 - ``POST /v1/workspaces/by-id/{id}/jobs`` registers one long job of a
