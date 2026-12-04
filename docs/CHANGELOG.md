@@ -6,6 +6,49 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-04
+
+A workspace runs an agent, and the agents are pages of the wiki, so a member
+writes one in the viewer and the next session runs it. A workspace also names
+the repositories of its work, and a coding task that names a retired one is
+refused. A turn carries much less repeated text, and a heavy read goes to a
+subagent, so a workspace session lasts about sixty turns before it starts
+over. Joshua hands a side job to a subagent from any chat. An assignment
+session reaches no git host, reads the open web through the internet agent
+alone, and runs Python in the code execution container. A comment on a
+document reaches Joshua by itself, a scheduled task belongs to the person who
+made it and not to the channel, and a search of your history covers every
+place you talk to Joshua. The viewer opens at the chat, draws itself before
+the first answer, and shows a new message with no reload.
+
+### Upgrading from 0.4.3
+
+Your `joshua.yaml` from 0.4.3 loads as it is. Then:
+
+1. Take a database backup first. `make backup` writes one. At start core adds
+   the tables `workspace_jobs` and `held_message`, the columns
+   `workspaces.agent`, `workspaces.archived_at`, `tasks.owner_id` and
+   `tasks.delivery_channel_id`, and the `role` and the `state` of a workspace
+   item. It fills them from what you have: a workspace that held the writing
+   style `ste` or `coach` runs the agent of that name and one that held `none`
+   runs no agent, a closed workspace is archived at the time of its last edit,
+   and a scheduled task takes the person and the channel of the conversation
+   that made it. The first start also copies the notes of each workspace into
+   its document, at `documents/<owner or shared>/ws-<slug>-notes.md`. The
+   column `workspaces.style` is dropped after the agent move; nothing else is.
+2. On a compose host, take the new `docker-compose.yml` and run `make up`.
+   With the `assignments` profile on, it adds the `assignments-git-proxy`
+   service, the one container with a route to the git hosts, and the session
+   container keeps none. A clone of an assignment goes through the proxy, so a
+   compose file of 0.4.3 leaves every clone without a route. On Kubernetes the
+   chart renders the same container as the `joshua-git-proxy` pod. See
+   [assignments.md](assignments.md).
+3. For an assignment that needs the open web, add an `internet` entry of
+   `kind: builtin` under `mcp:` and name `internet` in the `tools` of the
+   spec. For `run_python` in an assignment, give the person the
+   `code-execution` entry as well, as
+   [code-execution.md](code-execution.md) says.
+
 - **A workspace names the repositories of its work, and a coding task is
   checked against that map.** A workspace holds a `repo` item for each
   repository: the address, the role it plays ("core", "cluster config"), and
