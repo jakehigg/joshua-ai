@@ -58,6 +58,7 @@ const KIND_NAMES: Record<string, string> = {
   pr: "Pull request",
   link: "Link",
   file: "File",
+  repo: "Repository",
 };
 
 export function kindName(kind: string): string {
