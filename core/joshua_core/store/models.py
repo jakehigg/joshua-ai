@@ -112,7 +112,12 @@ WORKSPACE_ITEM_KINDS = (
     "pr",
     "link",
     "file",
+    "repo",
 )
+# The state of a ``repo`` item: the work still touches the repository, or it
+# does not any more.
+WORKSPACE_REPO_STATES = ("live", "retired")
+WORKSPACE_REPO_LIVE = "live"
 WORKSPACE_NOTIFY = ("none", "questions", "questions+finishes")
 WORKSPACE_STATUSES = ("active", "paused", "archived")
 
@@ -195,7 +200,13 @@ class WorkspaceJob:
 
 @dataclass(frozen=True)
 class WorkspaceItem:
-    """One link of a workspace: a document, a plan, a page, an outside link."""
+    """One link of a workspace: a document, a plan, a page, an outside link.
+
+    A ``repo`` item is a repository of the work: ``ref`` is the address,
+    ``title`` the role it plays ("core", "cluster config"), and ``state``
+    whether it is ``live`` or ``retired``. The developer tools of a workspace
+    are checked against these items.
+    """
 
     id: str
     workspace_id: str
@@ -213,3 +224,5 @@ class WorkspaceItem:
     # marks the notes document (``joshua_core.workspace_notes``). None for
     # every other item.
     role: str | None = None
+    # ``live`` or ``retired`` for a ``repo`` item. None for every other one.
+    state: str | None = None

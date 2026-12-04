@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS workspace_items (
     kind         TEXT NOT NULL
                  CHECK (kind IN ('document', 'artifact', 'plan', 'wiki', 'tasks_project',
                                  'task', 'assignment', 'developer_task', 'pr', 'link',
-                                 'file')),
+                                 'file', 'repo')),
     ref          TEXT NOT NULL,
     title        TEXT NOT NULL DEFAULT '',
     url          TEXT,
@@ -353,6 +353,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_workspace_items_ref
 -- the notes document of the workspace (joshua_core.workspace_notes). NULL for
 -- every other item, which is every item from before the column.
 ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS role TEXT;
+
+-- A `repo` item names a repository of the work: `ref` is the address, `title`
+-- the role it plays, and `state` whether the work still touches it. The kinds
+-- are a constrained set, so a database from before the kind takes the check
+-- again with `repo` in it; the name is the one Postgres gave the inline check.
+ALTER TABLE workspace_items DROP CONSTRAINT IF EXISTS workspace_items_kind_check;
+ALTER TABLE workspace_items ADD CONSTRAINT workspace_items_kind_check
+    CHECK (kind IN ('document', 'artifact', 'plan', 'wiki', 'tasks_project',
+                    'task', 'assignment', 'developer_task', 'pr', 'link',
+                    'file', 'repo'));
+-- The state of a `repo` item. NULL for every other item, and for a `repo`
+-- item it reads as `live`.
+ALTER TABLE workspace_items ADD COLUMN IF NOT EXISTS state TEXT;
+ALTER TABLE workspace_items DROP CONSTRAINT IF EXISTS workspace_items_state_check;
+ALTER TABLE workspace_items ADD CONSTRAINT workspace_items_state_check
+    CHECK (state IS NULL OR state IN ('live', 'retired'));
 
 -- The long jobs of a workspace: the running charm of its chat
 -- (joshua_core.workspace_jobs). A row is written when a job starts and ended

@@ -651,6 +651,29 @@ def test_the_block_without_items() -> None:
     assert "Items: none yet." in ws.render_block(_ws(), [])
 
 
+def test_the_block_lists_the_repositories_under_their_own_heading() -> None:
+    items = [
+        _item(kind="repo", ref="github.com/owner/core", title="core", state="live"),
+        _item(kind="repo", ref="github.com/owner/infra", title="cluster config", state="retired"),
+        _item(kind="repo", ref="github.com/owner/plain", title="github.com/owner/plain"),
+        _item(),
+    ]
+    lines = ws.render_block(_ws(), items).splitlines()
+    head = lines.index(ws.REPOS_HEAD)
+    assert lines[head + 1 : head + 4] == [
+        "- github.com/owner/core — core — live",
+        "- github.com/owner/infra — cluster config — retired",
+        "- github.com/owner/plain — live",
+    ]
+    # A repository is in that section and in no other.
+    assert "Items (1 of 1):" in lines
+    assert lines[lines.index("Items (1 of 1):") + 1] == "- document: Quote (quote)"
+
+
+def test_the_block_of_a_workspace_with_no_repository_has_no_heading() -> None:
+    assert ws.REPOS_HEAD not in ws.render_block(_ws(), [_item()])
+
+
 def test_recent_lines_skip_failed_blank_and_silent_rows_and_cut_long_text() -> None:
     rows = [
         {"direction": "in", "content": "hi", "status": "ok"},

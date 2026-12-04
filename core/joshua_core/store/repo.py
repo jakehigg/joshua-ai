@@ -225,6 +225,7 @@ def _workspace_item(row: dict[str, Any]) -> WorkspaceItem:
         pinned=bool(row.get("pinned")),
         seen=bool(row.get("seen", True)),
         role=row.get("role") or None,
+        state=row.get("state") or None,
     )
 
 
@@ -1997,6 +1998,7 @@ class Repo:
         rename: bool = True,
         pinned: bool = False,
         role: str | None = None,
+        state: str | None = None,
     ) -> WorkspaceItem:
         """Add an item. An item with the same kind and ref gets the new title
         and url, and keeps its pin. With ``rename`` false it keeps its title.
@@ -2004,21 +2006,24 @@ class Repo:
         ``pinned`` pins a new item, and ``role`` says what it is to the
         workspace (``notes`` for the notes document). An item that is already
         there keeps the pin the person gave it, and takes the role again, so
-        the notes document stays the notes document."""
+        the notes document stays the notes document. ``state`` is ``live`` or
+        ``retired`` for a ``repo`` item, and an item that is already there
+        takes the new state."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
                 INSERT INTO workspace_items
-                    (workspace_id, kind, ref, title, url, added_by, seen, pinned, role)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (workspace_id, kind, ref, title, url, added_by, seen, pinned, role, state)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (workspace_id, kind, ref) DO UPDATE SET
                     title = CASE WHEN %s THEN EXCLUDED.title ELSE workspace_items.title END,
                     url = COALESCE(EXCLUDED.url, workspace_items.url),
                     seen = workspace_items.seen AND EXCLUDED.seen,
-                    role = COALESCE(EXCLUDED.role, workspace_items.role)
+                    role = COALESCE(EXCLUDED.role, workspace_items.role),
+                    state = COALESCE(EXCLUDED.state, workspace_items.state)
                 RETURNING *
                 """,
-                (workspace_id, kind, ref, title, url, added_by, seen, pinned, role, rename),
+                (workspace_id, kind, ref, title, url, added_by, seen, pinned, role, state, rename),
             )
             row = await cur.fetchone()
             await conn.execute(
@@ -2033,7 +2038,10 @@ class Repo:
         *,
         pinned: bool | None = None,
         seen: bool | None = None,
+        state: str | None = None,
     ) -> WorkspaceItem | None:
+        """Change the pin, the seen mark, or the state of one item. ``state``
+        retires a ``repo`` item, or makes it live again."""
         try:
             UUID(str(item_id))
         except ValueError:
@@ -2042,11 +2050,13 @@ class Repo:
             cur = await conn.execute(
                 """
                 UPDATE workspace_items
-                SET pinned = COALESCE(%s, pinned), seen = COALESCE(%s, seen)
+                SET pinned = COALESCE(%s, pinned),
+                    seen = COALESCE(%s, seen),
+                    state = COALESCE(%s, state)
                 WHERE id = %s AND workspace_id = %s
                 RETURNING *
                 """,
-                (pinned, seen, item_id, workspace_id),
+                (pinned, seen, state, item_id, workspace_id),
             )
             row = await cur.fetchone()
         return _workspace_item(row) if row else None

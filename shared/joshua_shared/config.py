@@ -1115,6 +1115,10 @@ class WorkspacesConfig(_Model):
     workspace turn takes: the gateway cuts a longer one and the note says how
     to get the rest. It bounds the file, the pipeline log, and the task that
     one call brings into the thread; 0 turns the cut off.
+    ``repo_check`` compares the repository of a developer tool call from a
+    workspace with the ``repo`` items of that workspace: a retired one is
+    refused and one the map does not name gets a warning line. False lets
+    every call through.
     """
 
     allowed_callers: list[str] = ["viewer", "gateway", "assignments"]
@@ -1129,6 +1133,7 @@ class WorkspacesConfig(_Model):
     auto_continue_max: int = Field(default=3, ge=0, le=20)
     tool_result_max_chars: int = Field(default=20_000, ge=0)
     block_delta: bool = True
+    repo_check: bool = True
 
     @field_validator("tasks_url", mode="before")
     @classmethod
