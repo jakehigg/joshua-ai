@@ -1027,6 +1027,7 @@ Each document starts with YAML frontmatter:
 | `format` | `markdown` or `html`, from the file name | the server |
 | `tags` | a list of words | the caller |
 | `summary` | one line; else the first paragraph is used | the caller |
+| `scripts` | `true` on an HTML artifact whose inline script runs; else no key | the caller |
 | `author` | the person id of the first write, or `assignment:<id>` | the server |
 | `assignment` | the id of the assignment that wrote it, optional | the server |
 | `created`, `updated` | ISO date-time, UTC | the server |
@@ -1062,7 +1063,9 @@ Tools:
   and `open_comments`.
 - `read_document(path)`: the frontmatter, the body, and `open_comments`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
-  message)`: create or replace. At most 256 KB.
+  scripts, message)`: create or replace. At most 256 KB. `scripts: true` is
+  refused on a document that is not HTML, and `scripts: false` removes the
+  key.
 - `set_document_status(path, status)`.
 - `search_documents(query, include_archived)`: a case-insensitive substring
   match on the title, the tags, the summary, and the body. It gives `path`,

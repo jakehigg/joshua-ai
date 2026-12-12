@@ -33,8 +33,9 @@
  * is on (`j-lock`, as the navigation drawer), and the box is measured again at
  * the new width.
  *
- * The note on scripts is not a line of its own: the embed page puts it in its
- * Details fold, and the full page shows it as the ⓘ of the bar.
+ * The note on scripts is not a line of its own: the ⓘ of the bar carries it,
+ * on the full page and in the chat artifact panel, so a reader of either one
+ * sees whether the artifact runs code.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -75,20 +76,11 @@ interface Props {
   artifactUrl: string;
   title: string;
   scripts: boolean;
-  /** Show the note on scripts as an ⓘ in the bar (the full page). */
-  info?: boolean;
   /** Offer "Full screen" (the full page, which is not in a frame itself). */
   fullScreen?: boolean;
 }
 
-export function ArtifactFrame({
-  url,
-  artifactUrl,
-  title,
-  scripts,
-  info = false,
-  fullScreen = false,
-}: Props) {
+export function ArtifactFrame({ url, artifactUrl, title, scripts, fullScreen = false }: Props) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const innerObserver = useRef<ResizeObserver | null>(null);
@@ -173,33 +165,28 @@ export function ArtifactFrame({
     setMode(next);
   };
 
-  const showInfo = info;
   return (
     <section className={`d-artifact${full ? " full" : ""}`}>
-      {((wide && !scripts) || showInfo || fullScreen) && (
-        <div className="d-frame-bar">
-          {showInfo && (
-            <span className="d-info" role="img" aria-label={scriptsNote(scripts)} title={scriptsNote(scripts)}>
-              ⓘ
-            </span>
-          )}
-          {wide && !scripts && (
-            <button type="button" className="d-fit" onClick={toggle} aria-pressed={mode === "fit"}>
-              {mode === "fit" ? "Actual size" : "Fit width"}
-            </button>
-          )}
-          {fullScreen && (
-            <button
-              type="button"
-              className="d-full"
-              onClick={() => setFull(!full)}
-              aria-pressed={full}
-            >
-              {full ? "Leave full screen" : "Full screen"}
-            </button>
-          )}
-        </div>
-      )}
+      <div className="d-frame-bar">
+        <span className="d-info" role="img" aria-label={scriptsNote(scripts)} title={scriptsNote(scripts)}>
+          ⓘ
+        </span>
+        {wide && !scripts && (
+          <button type="button" className="d-fit" onClick={toggle} aria-pressed={mode === "fit"}>
+            {mode === "fit" ? "Actual size" : "Fit width"}
+          </button>
+        )}
+        {fullScreen && (
+          <button
+            type="button"
+            className="d-full"
+            onClick={() => setFull(!full)}
+            aria-pressed={full}
+          >
+            {full ? "Leave full screen" : "Full screen"}
+          </button>
+        )}
+      </div>
       {/* A frame the page may not measure (a document with scripts) has no
           height of its own, so in the full-screen state it takes the height
           that is left (viewer.css). */}

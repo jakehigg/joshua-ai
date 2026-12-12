@@ -21,7 +21,6 @@ class FakeObserver {
 function show(
   content: { width: number; height: number },
   scripts = false,
-  info = false,
   fullScreen = false,
 ) {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
@@ -33,7 +32,6 @@ function show(
       artifactUrl="/documents/alex/mockup/artifact"
       title="Mockup"
       scripts={scripts}
-      info={info}
       fullScreen={fullScreen}
     />,
   );
@@ -159,7 +157,7 @@ describe("the frame of an HTML document", () => {
   });
 
   it("takes the whole viewport in full screen, and leaves it on Escape", () => {
-    const { frame, box } = show({ width: 792, height: 272 }, false, true, true);
+    const { frame, box } = show({ width: 792, height: 272 }, false, true);
     fireEvent.load(frame);
     const section = document.querySelector(".d-artifact") as HTMLElement;
     expect(frame.style.transform).toBe(`scale(${390 / 792})`);
@@ -179,7 +177,7 @@ describe("the frame of an HTML document", () => {
   });
 
   it("leaves full screen on the button that opened it", () => {
-    const { frame } = show({ width: 380, height: 300 }, false, true, true);
+    const { frame } = show({ width: 380, height: 300 }, false, true);
     fireEvent.load(frame);
     fireEvent.click(screen.getByRole("button", { name: "Full screen" }));
     const leave = screen.getByRole("button", { name: "Leave full screen" });
@@ -190,18 +188,26 @@ describe("the frame of an HTML document", () => {
   });
 
   it("lets a frame it may not measure fill the screen itself", () => {
-    const withScripts = show({ width: 792, height: 272 }, true, true, true);
+    const withScripts = show({ width: 792, height: 272 }, true, true);
     expect(withScripts.box.className).toContain("fills");
     document.body.innerHTML = "";
     vi.restoreAllMocks();
-    const measured = show({ width: 792, height: 272 }, false, true, true);
+    const measured = show({ width: 792, height: 272 }, false, true);
     fireEvent.load(measured.frame);
     expect(measured.box.className).not.toContain("fills");
   });
 
-  it("puts the note on scripts in the bar as an ⓘ, when asked, and nowhere as a line", () => {
-    show({ width: 1, height: 1 }, false, true);
+  it("puts the note on scripts in the bar as an ⓘ, and nowhere as a line", () => {
+    show({ width: 1, height: 1 });
     expect(screen.getByRole("img", { name: "Scripts of this document do not run." })).toBeTruthy();
     expect(screen.queryByText("Scripts of this document do not run.")).toBeNull();
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+    show({ width: 1, height: 1 }, true);
+    expect(
+      screen.getByRole("img", {
+        name: "Scripts of this document run in a sandbox, apart from the viewer.",
+      }),
+    ).toBeTruthy();
   });
 });

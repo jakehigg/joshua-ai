@@ -28,6 +28,7 @@ FIELD_ORDER = (
     "kind",
     "status",
     "format",
+    "scripts",
     "tags",
     "summary",
     "author",
@@ -109,6 +110,15 @@ def choice(value: Any, name: str, options: tuple[str, ...]) -> str | None:
     if value not in options:
         raise DocumentError(f"{name} is one of {', '.join(options)}")
     return str(value)
+
+
+def flag(value: Any, name: str) -> bool | None:
+    """``value`` as a boolean, or None when the caller gave none."""
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise DocumentError(f"{name} is true or false")
+    return value
 
 
 def tags_of(value: Any) -> list[str] | None:
