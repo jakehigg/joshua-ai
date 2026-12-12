@@ -397,18 +397,28 @@ describe("the embed mode", () => {
 });
 
 describe("an HTML document in embed mode", () => {
-  it("keeps the note on scripts in the Details fold, not as a line under the frame", async () => {
+  it("shows the note on scripts as the ⓘ of the bar, as the full page does", async () => {
     stubDoc(json(HTML_DOC));
     page("/documents/alex/mockup?embed=1");
     await screen.findByText("Mockup");
-    const note = screen.getByText("Scripts of this document do not run.");
-    expect(note.closest("details")).not.toBeNull();
-    expect((note.closest("details") as HTMLDetailsElement).textContent).toContain("Details");
-    // The frame is a direct part of the page, with no note after it.
-    expect(document.querySelector(".d-artifact + .d-frame-note")).toBeNull();
-    expect(document.querySelector(".d-artifact .d-frame-note")).toBeNull();
-    expect(document.querySelector(".d-artifact .d-info")).toBeNull();
+    // The chat artifact panel loads this page, so the note is in the frame
+    // itself and not in the closed Details fold.
+    const note = screen.getByRole("img", { name: "Scripts of this document do not run." });
+    expect(note.closest(".d-artifact")).not.toBeNull();
+    expect(note.closest("details")).toBeNull();
+    expect(document.querySelector(".d-frame-note")).toBeNull();
     expect(screen.queryByRole("button", { name: "Full screen" })).toBeNull();
+  });
+
+  it("names the scripts of an artifact that runs them", async () => {
+    stubDoc(json({ ...HTML_DOC, frontmatter: { ...HTML_DOC.frontmatter, scripts: true } }));
+    page("/documents/alex/mockup?embed=1");
+    await screen.findByText("Mockup");
+    expect(
+      screen.getByRole("img", {
+        name: "Scripts of this document run in a sandbox, apart from the viewer.",
+      }),
+    ).toBeDefined();
   });
 });
 

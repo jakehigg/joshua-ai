@@ -326,6 +326,90 @@ async def test_an_html_document_takes_its_format_from_the_name(gateway, data_roo
     assert clash.is_error is True and "one slug, one document" in clash.content[0].text
 
 
+async def test_an_html_artifact_can_ask_for_its_scripts(gateway, data_root):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        res = await call(
+            app,
+            "write_document",
+            {
+                "path": "documents/alex/mockup.html",
+                "body": "<p>hi</p><script>document.title='x'</script>",
+                "title": "Mockup",
+                "kind": "artifact",
+                "scripts": True,
+            },
+        )
+        # A replace that gives no scripts keeps the key, as the other fields.
+        kept = await call(
+            app,
+            "write_document",
+            {"path": "documents/alex/mockup.html", "body": "<p>two</p>", "status": "active"},
+        )
+        fm = as_json(await call(app, "read_document", {"path": "documents/alex/mockup.html"}))[
+            "frontmatter"
+        ]
+    assert res.is_error is False, res.content[0].text
+    assert kept.is_error is False, kept.content[0].text
+    assert fm["scripts"] is True
+    assert fm["status"] == "active"
+    assert "scripts: true" in (docs(data_root) / "alex" / "mockup.html").read_text()
+
+
+async def test_scripts_false_leaves_the_key_out(gateway, data_root):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app,
+            "write_document",
+            {
+                "path": "documents/alex/mockup.html",
+                "body": "<p>hi</p>",
+                "title": "Mockup",
+                "scripts": True,
+            },
+        )
+        off = await call(
+            app,
+            "write_document",
+            {"path": "documents/alex/mockup.html", "body": "<p>hi</p>", "scripts": False},
+        )
+        fm = as_json(await call(app, "read_document", {"path": "documents/alex/mockup.html"}))[
+            "frontmatter"
+        ]
+    assert off.is_error is False, off.content[0].text
+    assert "scripts" not in fm
+    assert "scripts" not in (docs(data_root) / "alex" / "mockup.html").read_text()
+
+
+async def test_scripts_is_refused_on_a_markdown_document(gateway, data_root):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        res = await call(
+            app,
+            "write_document",
+            {
+                "path": "documents/alex/plan.md",
+                "body": "# Week\n",
+                "title": "Plan",
+                "scripts": True,
+            },
+        )
+        text = await call(
+            app,
+            "write_document",
+            {
+                "path": "documents/alex/mockup.html",
+                "body": "<p>hi</p>",
+                "title": "Mockup",
+                "scripts": "yes",
+            },
+        )
+    assert res.is_error is True and "scripts is for an HTML artifact" in res.content[0].text
+    assert not (docs(data_root) / "alex" / "plan.md").exists()
+    assert text.is_error is True and "scripts is true or false" in text.content[0].text
+
+
 async def test_a_document_over_256_kb_is_refused(gateway, data_root):
     app = gateway(both_yaml())
     async with lifespan(app):

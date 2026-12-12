@@ -85,6 +85,7 @@ status: active
 format: markdown             # from the file name
 tags: [party, june]
 summary: The garden party on 14 June, for 30 people.
+scripts: true                # an HTML artifact whose inline script runs
 author: alex                 # set by the server
 assignment: 12               # set by the server, when an assignment wrote it
 created: 2026-06-01T09:12:00+00:00   # set by the server
@@ -92,10 +93,10 @@ updated: 2026-06-03T18:40:00+00:00   # set by the server
 promoted_to: wiki/recipes/lemon-cake.md   # set when part of it went to the wiki
 ```
 
-Joshua gives the title, the kind, the status, the tags, and the summary.
-The server sets `author`, `assignment`, `created`, `updated`, and
-`promoted_to`, and nobody can write them by hand. Without a `summary`, the
-first paragraph of the body is the summary.
+Joshua gives the title, the kind, the status, the tags, the summary, and
+`scripts` for an HTML artifact. The server sets `author`, `assignment`,
+`created`, `updated`, and `promoted_to`, and nobody can write them by hand.
+Without a `summary`, the first paragraph of the body is the summary.
 
 ## Artifacts
 
@@ -119,6 +120,41 @@ scaled down to the width; `Actual size` and `Fit width` change that. On the
 page of the artifact, `Full screen` gives it the whole screen, with no menu
 and no reading width, which is what an artifact drawn at its own size needs
 on a tablet. The same button and `Escape` leave full screen.
+
+### An artifact that answers a click
+
+An HTML artifact runs its own inline script when its frontmatter says
+`scripts: true`. So a mockup with four screens switches screen on a click, and
+a small calculator answers. Ask Joshua for it: "make the screens of the mockup
+clickable". Joshua sets the field with `write_document`.
+
+The sandbox and the policy of the frame do not change for such an artifact:
+
+- The script is inline, from the file itself. The policy is
+  `script-src 'unsafe-inline'`, and nothing else: no script from an address,
+  and no `connect-src`, so the script makes no network call.
+- The frame has an opaque origin (`sandbox allow-scripts`, never with
+  `allow-same-origin`). So the script reaches neither the viewer nor your
+  sign-in, and it opens no window, submits no form, and navigates no page
+  above it. The `sandbox` is in the answer of the address too, so the artifact
+  is sandboxed also when a browser opens the address alone.
+- The ⓘ over the frame says whether the artifact runs code, on the page of the
+  document and in the artifact panel of the chat.
+
+[security.md](security.md#the-headers-of-the-viewer) has every directive. The
+rules Joshua follows:
+
+- `scripts: true` is for an artifact that must answer a click. A static page
+  has no scripts.
+- The script is inline, small, and self-contained.
+- An artifact that holds text from an outside source, such as a web page, an
+  email, an issue, or the report of a worker, never gets `scripts: true`.
+  Outside text never goes inside a `<script>` element.
+- No secret, no token, and no personal data that the artifact does not need
+  goes into an artifact with scripts.
+
+Ask Joshua to turn the scripts off again ("make it a static page") and the
+next write leaves the field out, so no script runs.
 
 ## Comments
 

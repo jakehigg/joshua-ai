@@ -26,7 +26,15 @@ assignment only when its fleet identity is ``assignments`` and its
 conversation header is ``assignment:<id>`` (``contracts.assignment_of``).
 This is attribution, not access control: the person still decides the
 folders. A caller sets
-``title``, ``kind``, ``status``, ``format``, ``tags``, and ``summary``.
+``title``, ``kind``, ``status``, ``format``, ``tags``, ``summary``, and
+``scripts``.
+
+**Scripts.** ``scripts: true`` is in the frontmatter of an HTML artifact
+whose inline ``<script>`` must run, and of no other document: the server
+refuses the field on a Markdown document, and writes the key only for the
+value ``true``. The viewer reads it and runs the script in the sandbox of the
+frame, with an opaque origin and no network
+(``viewer_documents.artifact_policy``).
 """
 
 from __future__ import annotations
@@ -112,7 +120,9 @@ TOOLS = [
             "body is the text without frontmatter. A new document needs a title. On a "
             "replace, the fields you give change and the others stay. kind is plan, "
             "report, spec, artifact, or note (default note); status is draft, active, "
-            "final, or archived (default draft). The server sets author, created, and "
+            "final, or archived (default draft). scripts: true lets the inline script "
+            "of an HTML artifact run, for an artifact that answers a click; leave it "
+            "out for a static page. The server sets author, created, and "
             "updated. Each write is one version. Max 256 KB. A path under wiki/ is "
             "refused."
         ),
@@ -127,6 +137,10 @@ TOOLS = [
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "summary": {"type": "string"},
                 "format": {"type": "string", "enum": list(store.FORMATS)},
+                "scripts": {
+                    "type": "boolean",
+                    "description": "run the inline script of an HTML artifact",
+                },
                 "message": {"type": "string", "description": "a note for the version"},
             },
             "required": ["path", "body"],
@@ -487,6 +501,9 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     fmt = store.choice(args.get("format"), "format", store.FORMATS)
     if fmt is not None and fmt != doc.fmt:
         raise DocumentError(f"format {fmt} does not match the file name {doc.abs_path.name}")
+    scripts = store.flag(args.get("scripts"), "scripts")
+    if scripts and doc.fmt != "html":
+        raise DocumentError("scripts is for an HTML artifact: give a path that ends in .html")
     for other in docstore.FORMATS:
         sibling = doc.abs_path.with_name(f"{doc.slug}.{other}")
         if other != doc.ext and sibling.exists():
@@ -511,6 +528,12 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
         "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
     }
     meta.update({key: value for key, value in updates.items() if value is not None})
+    # Only ``true`` is in the frontmatter: a document with no key runs no
+    # script, so ``scripts: false`` removes the key instead of writing it.
+    if scripts is True:
+        meta["scripts"] = True
+    elif scripts is False:
+        meta.pop("scripts", None)
     now = _stamp(_now())
     meta["format"] = doc.fmt
     meta["author"] = meta.get("author") or req.author()

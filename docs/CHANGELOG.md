@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **An HTML artifact answers a click.** `write_document` takes `scripts`, so
+  Joshua marks an artifact whose inline script must run: a mockup that
+  switches screen, a small calculator. The viewer already ran the script of a
+  document with `scripts: true`, but no tool could set the field, so no
+  artifact had it. The sandbox and the content policy of the frame do not
+  change: the script is inline and from the file, the frame has an opaque
+  origin, and the artifact reaches no network, opens no window, submits no
+  form, and navigates no page above it. `scripts: true` is refused on a
+  document that is not HTML, and an artifact that holds text from an outside
+  source gets no scripts. The ⓘ over the frame now says whether the artifact
+  runs code in the artifact panel of the chat as well as on the page of the
+  document. See [documents.md](documents.md#an-artifact-that-answers-a-click).
+
 ## 0.5.0 - 2026-12-04
 
 A workspace runs an agent, and the agents are pages of the wiki, so a member

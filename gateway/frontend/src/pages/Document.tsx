@@ -30,8 +30,9 @@
  * An HTML document shows in an `<iframe sandbox>` that loads
  * `/documents/<owner>/<slug>/artifact`, a route of the server that sends the
  * content policy of the document. ArtifactFrame.tsx sizes the frame to its
- * content and fits it to the width. The note on scripts is in the Details fold
- * of the embed page, and the ⓘ of the bar on the full page. The full page also
+ * content and fits it to the width. The note on scripts is the ⓘ of the bar of
+ * the frame, on the embed page as on the full page, so a reader of the chat
+ * artifact panel sees whether the artifact runs code. The full page also
  * offers "Full screen", which lifts the frame out of this page and gives the
  * document the whole viewport.
  *
@@ -64,7 +65,7 @@ import type { TileData } from "../showcase/Tiles";
 import Shell, { embedded, type Session } from "../shell/Shell";
 import ErrorLine from "../ui/ErrorLine";
 import Fold from "../ui/Fold";
-import { ArtifactFrame, scriptsNote } from "./ArtifactFrame";
+import { ArtifactFrame } from "./ArtifactFrame";
 import Spinner from "../ui/Spinner";
 import { CommentsBadge, KindChip, StatusChip } from "./Documents";
 
@@ -217,9 +218,10 @@ function Props({ front }: { front: Record<string, unknown> }) {
 }
 
 /**
- * An HTML document, in the sandboxed frame of the artifact route. `page` is
- * the full page, which shows the note on scripts as the ⓘ of the bar and
- * offers "Full screen"; the embed page is in a frame already.
+ * An HTML document, in the sandboxed frame of the artifact route. The frame
+ * shows the note on scripts as the ⓘ of its bar on both pages, so a reader of
+ * the chat panel sees when an artifact runs code. `page` is the full page,
+ * which offers "Full screen"; the embed page is in a frame already.
  */
 function Frame({ doc, page }: { doc: DocumentData; page: boolean }) {
   return (
@@ -228,7 +230,6 @@ function Frame({ doc, page }: { doc: DocumentData; page: boolean }) {
       artifactUrl={doc.artifact_url ?? ""}
       title={doc.title}
       scripts={doc.frontmatter["scripts"] === true}
-      info={page}
       fullScreen={page}
     />
   );
@@ -450,9 +451,6 @@ export default function Document() {
             title="Details"
             hint={gutter.open > 0 ? `${count(gutter.open, "open comment")}` : doc.status}
           >
-            {doc.format === "html" && (
-              <p className="j-faint d-frame-note">{scriptsNote(doc.frontmatter["scripts"] === true)}</p>
-            )}
             {head}
             {folds}
           </Fold>

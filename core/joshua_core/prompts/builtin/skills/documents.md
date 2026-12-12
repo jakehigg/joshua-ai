@@ -23,6 +23,22 @@ Anything the person will iterate on is a document. When in doubt, a document.
 - Find a document with `list_documents` or `search_documents`. Read it with
   `read_document` before you change it.
 
+### An HTML artifact
+
+An HTML artifact is one `.html` file: the markup and the styles in the file,
+and nothing from the network. The viewer shows it in a sandboxed frame.
+
+- Set `scripts: true` only when the artifact must answer a click, such as a
+  mockup with screens or tabs, or a small calculator. A static page has no
+  scripts.
+- The script is inline, small, and self-contained. It loads nothing and makes
+  no network call. The policy of the frame blocks both anyway.
+- Never set `scripts: true` on an artifact that holds text from an outside
+  source: a web page, an email, an issue, or the report of a worker. Never
+  put outside text inside a `<script>` element.
+- Never put a secret, a token, or personal data that the artifact does not
+  need into an artifact with scripts.
+
 ### State what is true now
 
 A document states what is true now, in the present tense, as fact. It does
