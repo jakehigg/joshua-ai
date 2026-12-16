@@ -37,6 +37,19 @@ with the images and the packaged chart, are at
   source gets no scripts. The ⓘ over the frame now says whether the artifact
   runs code in the artifact panel of the chat as well as on the page of the
   document. See [documents.md](documents.md#an-artifact-that-answers-a-click).
+- **A subagent session is on the record.** A side job ended with its short
+  report and nothing else, so whatever it read, called and decided was gone
+  with the session. Each session now writes itself into the transcript of the
+  thread that sent it — the brief, each text with its tool calls, each tool
+  result, and why the session stopped — so a person can ask afterwards what it
+  actually did.
+  The arguments of a tool call are masked, so a credential reaches no row.
+  Only the agent of that conversation reads the record, with the `history`
+  tools and the scope `sessions`; the thread a person scrolls, the unread
+  counts and the daily reflection all leave the rows out, so nothing a person
+  reads changes. A row keeps the retention of the transcript, and the text of
+  a tool result is dropped after seven days with the row and the name of the
+  tool kept. See [subagent.md](subagent.md#the-record-of-a-session).
 
 ## 0.5.0 - 2026-12-04
 

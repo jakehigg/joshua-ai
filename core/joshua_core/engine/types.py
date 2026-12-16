@@ -7,9 +7,9 @@ stub mode and in the offline test run).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 OnDelta = Callable[[str], Awaitable[None]]
 
@@ -132,6 +132,24 @@ class SubagentRun:
     text: str = ""
     timed_out: bool = False
     error: str | None = None
+
+
+class SessionRecorder(Protocol):
+    """The record of one subagent session, written while the session runs.
+
+    ``agent.run_subagent_session`` hands it each message as it arrives: the
+    text the model wrote, with the tool calls of that message, and then the
+    result of each call. ``engine/subagent.py`` passes the recorder that
+    writes the transcript rows of the thread; a test passes its own. A
+    recorder that raises is logged once and never breaks the session.
+    """
+
+    async def assistant(self, text: str, calls: Sequence[Mapping[str, Any]]) -> None:
+        """One text of the subagent, with the tool calls it made with it.
+        Each call is ``{"id", "name", "input"}``."""
+
+    async def tool_result(self, call_id: str, text: str, *, failed: bool) -> None:
+        """The result of one tool call, named by the id of the call."""
 
 
 @dataclass

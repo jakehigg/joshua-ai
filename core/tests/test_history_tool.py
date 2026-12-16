@@ -2,7 +2,7 @@
 
 ``FakeTranscriptRepo`` is the in-memory equivalent of ``Repo.search_transcript``,
 ``Repo.read_transcript``, ``Repo.person_conversation_ids`` and
-``Repo.conversation_sources``. It uses the same visibility rule and page rule
+``Repo.conversation_sources``. It uses the same readability rule and page rule
 (``store.transcript``), and it records the conversation ids of each call. The
 SQL of the same rules is in ``test_history_integration.py``.
 
@@ -24,10 +24,12 @@ from joshua_core.engine.tools.history_scope import SHARED_REFUSAL, SHARED_WORKSP
 from joshua_core.store.models import Channel, Conversation, Workspace
 from joshua_core.store.transcript import (
     SILENT_REPLY,
+    SUB_DIRECTION,
     TranscriptHit,
     TranscriptPage,
     TranscriptRow,
     decode_cursor,
+    is_readable,
     is_visible,
     page_rows,
 )
@@ -65,6 +67,8 @@ class FakeTranscriptRepo:
         at: datetime,
         status: str = "ok",
         speaker: str | None = None,
+        handle: str | None = None,
+        role: str | None = None,
     ) -> None:
         self.rows.append(
             {
@@ -74,25 +78,33 @@ class FakeTranscriptRepo:
                 "content": content,
                 "status": status,
                 "speaker": speaker,
+                "handle": handle,
+                "role": role,
                 "created_at": at,
             }
         )
 
-    def _visible(self, ids: Collection[str]) -> list[dict[str, Any]]:
+    def _visible(self, ids: Collection[str], sessions: bool = False) -> list[dict[str, Any]]:
         return [
             r
             for r in self.rows
-            if r["conversation_id"] in ids and is_visible(r["direction"], r["status"], r["content"])
+            if r["conversation_id"] in ids
+            and is_readable(r["direction"], r["status"], r["content"], sessions=sessions)
         ]
 
     async def search_transcript(
-        self, conversation_ids: Collection[str], query: str, *, limit: int
+        self,
+        conversation_ids: Collection[str],
+        query: str,
+        *,
+        limit: int,
+        sessions: bool = False,
     ) -> list[TranscriptHit]:
         self.search_ids.append(list(conversation_ids))
         words = [w.lower() for w in query.split()]
         found = [
             r
-            for r in self._visible(conversation_ids)
+            for r in self._visible(conversation_ids, sessions)
             if all(w in r["content"].lower() for w in words)
         ]
         found.sort(key=lambda r: (r["created_at"], r["id"]), reverse=True)
@@ -104,6 +116,8 @@ class FakeTranscriptRepo:
                 speaker=r["speaker"],
                 created_at=r["created_at"],
                 snippet=r["content"],
+                handle=r["handle"],
+                role=r["role"],
             )
             for r in found[:limit]
         ]
@@ -117,15 +131,22 @@ class FakeTranscriptRepo:
         cursor: str | None = None,
         max_rows: int,
         max_chars: int,
+        sessions: bool = False,
     ) -> TranscriptPage:
         self.read_ids.append(list(conversation_ids))
         after = decode_cursor(cursor)
         rows = sorted(
-            (r for r in self._visible(conversation_ids) if start <= r["created_at"] < end),
+            (
+                r
+                for r in self._visible(conversation_ids, sessions)
+                if start <= r["created_at"] < end
+            ),
             key=lambda r: (r["created_at"], r["id"]),
         )
         if after is not None:
-            mark = next((r for r in self._visible(conversation_ids) if r["id"] == after), None)
+            mark = next(
+                (r for r in self._visible(conversation_ids, sessions) if r["id"] == after), None
+            )
             if mark is None:
                 return TranscriptPage(rows=[], cursor=None)
             key = (mark["created_at"], mark["id"])
@@ -138,6 +159,8 @@ class FakeTranscriptRepo:
                 speaker=r["speaker"],
                 created_at=r["created_at"],
                 content=r["content"],
+                handle=r["handle"],
+                role=r["role"],
             )
             for r in rows[: max_rows + 1]
         ]
@@ -453,6 +476,66 @@ def test_only_delivered_messages_are_visible() -> None:
     assert not is_visible("out", "ok", "  [IGNORE] \n")
     assert not is_visible("out", "ok", "  ")
     assert SILENT_REPLY == IGNORE_MARKER
+
+
+def test_a_session_row_reaches_only_a_reader_that_asked_for_the_sessions() -> None:
+    assert not is_readable(SUB_DIRECTION, "ok", "Brief (answer): find out X.")
+    assert is_readable(SUB_DIRECTION, "ok", "Brief (answer): find out X.", sessions=True)
+    assert not is_readable(SUB_DIRECTION, "ok", "  ", sessions=True)
+    # A message of the conversation comes back either way.
+    assert is_readable("in", "ok", "hello", sessions=True)
+
+
+async def test_the_agent_of_the_conversation_finds_the_session_of_its_subagent() -> None:
+    repo = FakeTranscriptRepo()
+    repo.sources = {MINE: "Telegram"}
+    repo.person_conversations = {"alex": [MINE, VIEWER]}
+    repo.add(
+        MINE,
+        SUB_DIRECTION,
+        "Brief (answer): compare the two kettles.",
+        at=T0,
+        handle="sub-1a2b3c4d",
+        role="brief",
+    )
+
+    found = await history.do_search_history(_deps(repo), query="kettles", scope="sessions")
+
+    assert "sub-1a2b3c4d brief: Brief (answer): compare the two kettles." in found
+    assert repo.search_ids == [[MINE]]
+
+
+async def test_no_other_read_returns_a_session_row() -> None:
+    """The default scope reads the messages, so a session row is in no answer."""
+    repo = FakeTranscriptRepo()
+    repo.person_conversations = {"alex": [MINE, VIEWER]}
+    repo.add(MINE, SUB_DIRECTION, "Brief (answer): compare the kettles.", at=T0, role="brief")
+
+    found = await history.do_search_history(_deps(repo), query="kettles")
+    read = await history.do_read_history(
+        _deps(repo), start="2026-03-10", end="2026-03-11", scope="here"
+    )
+
+    assert found == "No message in every conversation of alex matches."
+    assert read == "No message in this conversation in this window."
+
+
+async def test_another_conversation_never_reads_the_sessions_of_this_one() -> None:
+    """The scope of a session read is one conversation: the thread that sent it."""
+    repo = FakeTranscriptRepo()
+    repo.person_conversations = {"alex": [MINE, VIEWER]}
+    repo.add(MINE, SUB_DIRECTION, "Brief (answer): compare the kettles.", at=T0, role="brief")
+
+    other_chat = await history.do_search_history(
+        _deps(repo, VIEWER, channel=VIEWER_CHANNEL), query="kettles", scope="sessions"
+    )
+    group = await history.do_search_history(
+        _deps(repo, GROUP, channel=GROUP_CHANNEL), query="kettles", scope="sessions"
+    )
+
+    assert "No message" in other_chat
+    assert "No message" in group
+    assert repo.search_ids == [[VIEWER], [GROUP]]
 
 
 async def test_failed_task_and_silent_rows_are_not_returned() -> None:

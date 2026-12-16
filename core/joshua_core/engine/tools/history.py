@@ -14,6 +14,11 @@ channel and a shared workspace read their own rows only. ``scope`` narrows a
 read to this conversation (``here``) or to one personal workspace. Each result
 names the place it comes from and its time. Times are in ``ToolDeps.tz``; a
 time with no offset is read in that zone.
+
+``scope`` ``sessions`` reads one more thing: the record of the subagent
+sessions of this conversation, where each line names the session and its role
+instead of a speaker. No other scope returns such a row, and no other
+conversation reads this one's sessions.
 """
 
 from __future__ import annotations
@@ -27,10 +32,17 @@ from joshua_core.engine.tools import ToolDeps
 from joshua_core.engine.tools.history_scope import (
     SCOPE_ALL,
     SCOPE_HERE,
+    SCOPE_SESSIONS,
     HistoryScope,
     resolve_scope,
 )
-from joshua_core.store.transcript import UNKNOWN_SOURCE, TranscriptHit, TranscriptRow
+from joshua_core.store.transcript import (
+    UNKNOWN_SOURCE,
+    TranscriptHit,
+    TranscriptRow,
+    is_session,
+    session_label,
+)
 
 SERVER_NAME = "history"
 
@@ -68,7 +80,15 @@ def parse_time(value: Any, tz: str) -> datetime:
     return parsed
 
 
-def _label(direction: str, speaker: str | None, deps: ToolDeps) -> str:
+def _label(
+    direction: str,
+    speaker: str | None,
+    deps: ToolDeps,
+    handle: str | None = None,
+    role: str | None = None,
+) -> str:
+    if is_session(direction):
+        return session_label(handle, role)
     if direction == "out":
         return "you"
     return speaker or deps.conversation.person_id or "person"
@@ -97,7 +117,7 @@ def format_hits(
         snippet = _one_line(hit.snippet)
         if len(snippet) > SNIPPET_CHARS:
             snippet = snippet[: SNIPPET_CHARS - 3] + "..."
-        who = _label(hit.direction, hit.speaker, deps)
+        who = _label(hit.direction, hit.speaker, deps, hit.handle, hit.role)
         where = _source(hit.conversation_id, sources)
         lines.append(f"[{_stamp(hit.created_at, deps.tz)}, {where}] {who}: {snippet}")
     return "\n".join(lines)
@@ -115,7 +135,7 @@ def format_rows(
         return f"No message in {scope.label} in this window."
     lines = [f"{scope.label.capitalize()}. Times are in {deps.tz}."]
     for row in rows:
-        who = _label(row.direction, row.speaker, deps)
+        who = _label(row.direction, row.speaker, deps, row.handle, row.role)
         cut = " [message cut]" if row.cut else ""
         where = _source(row.conversation_id, sources)
         lines.append(f"[{_stamp(row.created_at, deps.tz)}, {where}] {who}: {row.content}{cut}")
@@ -143,7 +163,9 @@ async def do_search_history(
     reach = await resolve_scope(deps, str(scope) if scope else None)
     if reach.error:
         return reach.error
-    hits = await deps.repo.search_transcript(reach.conversation_ids, query, limit=n)
+    hits = await deps.repo.search_transcript(
+        reach.conversation_ids, query, limit=n, sessions=reach.sessions
+    )
     sources = await deps.repo.conversation_sources({hit.conversation_id for hit in hits})
     return format_hits(hits, deps, reach, sources)
 
@@ -176,6 +198,7 @@ async def do_read_history(
             cursor=str(cursor) if cursor else None,
             max_rows=READ_MAX_ROWS,
             max_chars=READ_MAX_CHARS,
+            sessions=reach.sessions,
         )
     except ValueError:
         return "The cursor is not valid. Use the cursor from the last read_history result."
@@ -201,8 +224,9 @@ _SEARCH_SCHEMA = {
                 f"Where to look: '{SCOPE_ALL}' (the default) is every conversation "
                 f"of the person, across channels and workspaces; '{SCOPE_HERE}' is "
                 "this conversation only; a workspace slug or id is that workspace "
-                "only. In a group chat or a shared workspace the read is always "
-                "that place alone."
+                f"only; '{SCOPE_SESSIONS}' is the record of the subagent sessions "
+                "of this conversation, which no other scope reads. In a group chat "
+                "or a shared workspace the read is always that place alone."
             ),
         },
     },
@@ -221,8 +245,9 @@ _READ_SCHEMA = {
                 f"Where to look: '{SCOPE_ALL}' (the default) is every conversation "
                 f"of the person, across channels and workspaces; '{SCOPE_HERE}' is "
                 "this conversation only; a workspace slug or id is that workspace "
-                "only. In a group chat or a shared workspace the read is always "
-                "that place alone."
+                f"only; '{SCOPE_SESSIONS}' is the record of the subagent sessions "
+                "of this conversation, which no other scope reads. In a group chat "
+                "or a shared workspace the read is always that place alone."
             ),
         },
     },

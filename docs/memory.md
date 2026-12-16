@@ -412,6 +412,18 @@ person who talks.
 `failed`), the prompt of a scheduled task (`task`), the text of an event
 (`inject`), or a reply of `[IGNORE]`, which sent nothing.
 
+**`sessions` reads the record of the subagents of this conversation.** A
+subagent writes its session into the transcript of the thread that sent it:
+the brief, each text with its tool calls, each tool result, and why the
+session stopped ([subagent.md](subagent.md#the-record-of-a-session)). The
+scope `sessions` is the one read that returns those rows, and it is this
+conversation alone, because a side job belongs to the thread that sent it: in
+another chat of the same person and in a group chat it finds nothing. Each
+line names the session and the role of the row instead of a speaker, as in
+`sub-1a2b3c4d brief`. Every other scope reads the messages only, and no person
+reads these rows at all. So Joshua can say afterwards what a side job did, and
+the daily reflection, which reads `in` and `out` rows, sees none of it.
+
 The queries are in the store (`Repo.search_transcript` and
 `Repo.read_transcript`), and each takes a list of the conversations that the
 caller may read. `engine/tools/history_scope.py` holds the rule that turns a

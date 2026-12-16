@@ -26,9 +26,26 @@ class AssistantMessage:
 
 
 class Block:
-    def __init__(self, *, text=None, name=None):
+    def __init__(self, *, text=None, name=None, id="", input=None):
         self.text = text
         self.name = name
+        self.id = id
+        self.input = input
+
+
+class UserMessage:
+    """The message a tool result rides back on."""
+
+    def __init__(self, content):
+        self.content = content
+        self.usage = None
+
+
+class ResultBlock:
+    def __init__(self, *, tool_use_id, content, is_error=False):
+        self.tool_use_id = tool_use_id
+        self.content = content
+        self.is_error = is_error
 
 
 class ResultMessage:
@@ -153,6 +170,84 @@ async def test_a_failed_call_gives_a_label_and_never_the_error_text(sdk) -> None
 
     assert run.error == "error"
     assert run.text == ""
+
+
+class FakeRecorder:
+    """What the session hands to the record, in the order it arrives."""
+
+    def __init__(self, *, breaks: bool = False) -> None:
+        self.breaks = breaks
+        self.seen: list[tuple[str, Any]] = []
+
+    async def assistant(self, text, calls):
+        self.seen.append(("assistant", (text, list(calls))))
+        if self.breaks:
+            raise RuntimeError("no row for you")
+
+    async def tool_result(self, call_id, text, *, failed=False):
+        self.seen.append(("tool", (call_id, text, failed)))
+        if self.breaks:
+            raise RuntimeError("no row for you")
+
+
+async def test_the_session_hands_each_message_to_the_recorder(sdk) -> None:
+    FakeClient.messages = [
+        AssistantMessage(
+            [Block(name="mcp__files__read_file", id="c1", input={"path": "wiki/kettles.md"})]
+        ),
+        UserMessage([ResultBlock(tool_use_id="c1", content="Steel, 2.2 kg.")]),
+        AssistantMessage([Block(text="The steel one.")]),
+        ResultMessage(result="The steel one."),
+    ]
+    recorder = FakeRecorder()
+
+    run = await _run(recorder=recorder)
+
+    assert run.text == "The steel one."
+    assert recorder.seen == [
+        (
+            "assistant",
+            (
+                "",
+                [
+                    {
+                        "id": "c1",
+                        "name": "mcp__files__read_file",
+                        "input": {"path": "wiki/kettles.md"},
+                    }
+                ],
+            ),
+        ),
+        ("tool", ("c1", "Steel, 2.2 kg.", False)),
+        ("assistant", ("The steel one.", [])),
+    ]
+
+
+async def test_a_failed_tool_result_is_handed_over_as_failed(sdk) -> None:
+    FakeClient.messages = [
+        AssistantMessage([Block(name="mcp__files__write_file", id="c1")]),
+        UserMessage([ResultBlock(tool_use_id="c1", content=[{"text": "refused"}], is_error=True)]),
+        ResultMessage(result="I could not write it."),
+    ]
+    recorder = FakeRecorder()
+
+    await _run(recorder=recorder)
+
+    assert ("tool", ("c1", "refused", True)) in recorder.seen
+
+
+async def test_a_recorder_that_fails_never_breaks_the_session(sdk) -> None:
+    FakeClient.messages = [
+        AssistantMessage([Block(name="mcp__files__read_file", id="c1")]),
+        UserMessage([ResultBlock(tool_use_id="c1", content="Steel, 2.2 kg.")]),
+        AssistantMessage([Block(text="The steel one.")]),
+        ResultMessage(result="The steel one."),
+    ]
+
+    run = await _run(recorder=FakeRecorder(breaks=True))
+
+    assert run.text == "The steel one."
+    assert run.error is None
 
 
 async def test_a_session_that_breaks_does_not_raise(sdk, monkeypatch) -> None:

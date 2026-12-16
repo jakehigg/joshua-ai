@@ -222,12 +222,14 @@ async def test_the_brief_is_the_whole_prompt() -> None:
     whole = f"{call['system_prompt']}\n{call['brief']}"
     # Nothing of the conversation, the person, or the memory of the turn: the
     # session gets the system prompt and the brief, and that is all it gets.
+    # ``recorder`` carries nothing into the session: it only writes the record.
     assert sorted(call) == [
         "brief",
         "inference",
         "max_tokens",
         "max_turns",
         "mcp_servers",
+        "recorder",
         "system_prompt",
         "timeout_s",
         "usage_out",

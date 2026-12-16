@@ -632,7 +632,9 @@ reaches the transcript.
 The messages are oldest first. `direction` is the stored value: `in` for a
 person's message, `out` for Joshua's reply, `task` for a scheduled task, and
 `inject` for an event or the call-out of a running subagent. `status` is `ok` or `failed`. `at` is the row time in
-UTC.
+UTC. The route never returns a `sub` row, the record of a subagent session,
+which only the agent of that conversation reads
+([subagent.md](subagent.md#the-record-of-a-session)).
 
 `limit` is 1 to 200, default 50. The page holds the newest `limit` rows with
 an `id` less than `before`. `next_before` is the smallest `id` in the page
