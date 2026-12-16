@@ -38,8 +38,10 @@ _LINE_BUDGET = 80
 # and ``kind``. The format grew when a skill gained an audience and a kind, so
 # the budget grew with it. Every line here is paid on every turn: cut before
 # you raise this again. The snapshot rule (offer the action, check the live
-# tool) added three lines, and the file types a message may carry five.
-_BUDGETS = {"people.md": 106}
+# tool) added three lines, the file types a message may carry five, and the
+# two calls that write a page (``edit_file`` for a change to one that exists,
+# ``write_file`` for a new page) five.
+_BUDGETS = {"people.md": 111}
 
 
 @pytest.mark.parametrize("path", _FILES, ids=lambda p: p.name)

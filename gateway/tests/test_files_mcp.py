@@ -588,6 +588,7 @@ async def test_inventory_shows_files_builtin(gateway, data_root):
     assert files["kind"] == "builtin"
     assert files["status"] == "connected"
     assert sorted(files["tools"]) == [
+        "edit_file",
         "list_files",
         "read_file",
         "rename_file",
@@ -1486,3 +1487,316 @@ async def test_the_text_of_an_attachment_is_wrapped_inside_the_window(gateway, d
     assert text.startswith("people/alex/attachments/2026/08/notes.txt: lines 1-500 of 700.")
     assert "<file_text>" in text
     assert "line 501" not in text
+
+
+# ── edit_file changes one page in place ──────────────────────────────────────
+
+
+PAGE = (
+    "---\ntitle: Pizza\ntags: [food]\n---\n\n# Pizza\n\nUse 00 flour for the dough.\nBake it hot.\n"
+)
+
+
+def page(data_root, text: str = PAGE, name: str = "wiki/pizza.md") -> Path:
+    path = data_root / Path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def _git_commit_message(wiki: Path, *, skip: int = 0) -> str:
+    """The whole message of one commit, ``skip`` commits back from the head."""
+    return subprocess.run(
+        ["git", "log", "-1", f"--skip={skip}", "--format=%B"],
+        cwd=wiki,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+async def _edit(gateway, args: dict, headers: dict | None = None):
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        sent = headers or {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", sent) as session:
+            return await session.call_tool("edit_file", args)
+
+
+async def test_an_edit_replaces_one_match_and_leaves_every_other_byte(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway,
+        {"path": "wiki/pizza.md", "old_string": "00 flour", "new_string": "bread flour"},
+    )
+
+    assert res.is_error is False
+    assert result_json(res) == {
+        "path": "wiki/pizza.md",
+        "edit": "1 replacement",
+        "replacements": 1,
+        "lines": 10,
+        "bytes": len(PAGE.replace("00 flour", "bread flour").encode()),
+    }
+    assert path.read_text() == PAGE.replace("00 flour", "bread flour")
+
+
+async def test_an_edit_changes_a_line_of_the_frontmatter(gateway, data_root):
+    """The edit runs on the whole file, so a field is one more line to match."""
+    path = page(data_root)
+    res = await _edit(
+        gateway,
+        {"path": "wiki/pizza.md", "old_string": "title: Pizza", "new_string": "title: Pizza dough"},
+    )
+
+    assert res.is_error is False
+    assert path.read_text() == PAGE.replace("title: Pizza", "title: Pizza dough")
+
+
+async def test_replace_all_changes_every_match(gateway, data_root):
+    path = page(data_root, "one\ntwo\none\n")
+    res = await _edit(
+        gateway,
+        {
+            "path": "wiki/pizza.md",
+            "old_string": "one",
+            "new_string": "three",
+            "replace_all": True,
+        },
+    )
+
+    assert result_json(res)["edit"] == "2 replacements"
+    assert path.read_text() == "three\ntwo\nthree\n"
+
+
+async def test_a_match_that_appears_twice_is_refused_with_both_lines(gateway, data_root):
+    path = page(data_root, "one\ntwo\none\n")
+    res = await _edit(
+        gateway, {"path": "wiki/pizza.md", "old_string": "one", "new_string": "three"}
+    )
+
+    assert res.is_error is True
+    text = res.content[0].text
+    assert "matches 2 times" in text
+    assert 'line 1 "one"' in text and 'line 3 "one"' in text
+    assert "replace_all" in text
+    assert path.read_text() == "one\ntwo\none\n"
+
+
+async def test_a_match_that_is_not_found_is_refused_with_the_nearest_line(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway, {"path": "wiki/pizza.md", "old_string": "Bake it cold.", "new_string": "Bake it."}
+    )
+
+    assert res.is_error is True
+    text = res.content[0].text
+    assert "old_string is not in the page" in text
+    assert 'the closest line is 9: "Bake it hot."' in text
+    assert "read_file" in text
+    assert path.read_text() == PAGE
+
+
+async def test_an_edit_with_both_forms_or_with_neither_is_refused(gateway, data_root):
+    page(data_root)
+    both = await _edit(
+        gateway,
+        {
+            "path": "wiki/pizza.md",
+            "old_string": "00 flour",
+            "new_string": "bread flour",
+            "start_line": 1,
+            "end_line": 1,
+        },
+    )
+    neither = await _edit(gateway, {"path": "wiki/pizza.md"})
+
+    assert both.is_error is True and "one edit, one form" in both.content[0].text
+    assert neither.is_error is True and "give what to change" in neither.content[0].text
+
+
+@pytest.mark.parametrize(
+    ("path", "words"),
+    [
+        ("wiki/journal/2026/01/01/visit.md", "write_journal_entry"),
+        ("wiki/people/alex.md", "profiles"),
+        ("wiki/joshua-docs/config.md", "documentation"),
+    ],
+)
+async def test_an_edit_in_an_owned_folder_is_refused(gateway, data_root, path, words):
+    """The folders another writer owns refuse an edit, as they refuse a move."""
+    file = page(data_root, "hello\n", path)
+    res = await _edit(gateway, {"path": path, "old_string": "hello", "new_string": "bye"})
+
+    assert res.is_error is True and words in res.content[0].text
+    assert file.read_text() == "hello\n"
+
+
+async def test_the_journal_refuses_an_edit_with_the_message_a_write_gives(gateway, data_root):
+    page(data_root, "hello\n", "wiki/journal/2026/01/01/visit.md")
+    args = {"path": "wiki/journal/2026/01/01/visit.md"}
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            edited = await session.call_tool(
+                "edit_file", {**args, "old_string": "hello", "new_string": "bye"}
+            )
+            written = await session.call_tool("write_file", {**args, "content": "bye\n"})
+
+    assert edited.is_error is True and written.is_error is True
+    assert edited.content[0].text == written.content[0].text
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["people/alex/attachments/2026/08/a.md", "shared/recipes.md", "wiki/notes.txt"],
+)
+async def test_an_edit_outside_a_writable_page_is_refused_as_a_write_is(gateway, data_root, path):
+    page(data_root, "shared pizza\n", "people/alex/attachments/2026/08/a.md")
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            edited = await session.call_tool(
+                "edit_file", {"path": path, "old_string": "pizza", "new_string": "pasta"}
+            )
+            written = await session.call_tool("write_file", {"path": path, "content": "pasta\n"})
+
+    assert edited.is_error is True and written.is_error is True
+    assert edited.content[0].text == written.content[0].text
+    assert str(data_root) not in edited.content[0].text
+
+
+async def test_a_guest_cannot_edit_a_page(gateway, data_root):
+    path = page(data_root)
+    guest = {"X-Joshua-Person": "unknown", "X-Joshua-Role": "guest"}
+    res = await _edit(
+        gateway,
+        {"path": "wiki/pizza.md", "old_string": "00 flour", "new_string": "bread flour"},
+        guest,
+    )
+
+    assert res.is_error is True and "read-only" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+async def test_an_edit_of_a_page_that_is_not_there_is_refused(gateway, data_root):
+    res = await _edit(gateway, {"path": "wiki/none.md", "old_string": "a", "new_string": "b"})
+
+    assert res.is_error is True and "file not found" in res.content[0].text
+
+
+async def test_a_number_from_a_read_window_names_the_same_line_in_an_edit(gateway, data_root):
+    """``read_file`` numbers the window over the whole file, and ``edit_file``
+    counts the same lines, so a number of a read names the line it read."""
+    long_page(data_root)
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            read = await session.call_tool(
+                "read_file", {"path": "wiki/long.md", "offset": 501, "limit": 2}
+            )
+            edited = await session.call_tool(
+                "edit_file",
+                {
+                    "path": "wiki/long.md",
+                    "start_line": 501,
+                    "end_line": 502,
+                    "new_string": "line 501 and 502",
+                },
+            )
+
+    text = read.content[0].text
+    assert text.startswith("wiki/long.md: lines 501-502 of 700.")
+    assert text.endswith("line 501\nline 502")
+    assert result_json(edited)["edit"] == "lines 501-502"
+    lines = (data_root / "wiki" / "long.md").read_text().split("\n")
+    assert lines[499:502] == ["line 500", "line 501 and 502", "line 503"]
+
+
+async def test_a_line_number_outside_the_page_is_refused(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway, {"path": "wiki/pizza.md", "start_line": 99, "end_line": 99, "new_string": "x"}
+    )
+
+    assert res.is_error is True and "the page has 10 lines" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+async def test_an_edit_that_leaves_the_frontmatter_unparseable_is_refused(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway,
+        {"path": "wiki/pizza.md", "old_string": "tags: [food]", "new_string": "tags: [food"},
+    )
+
+    assert res.is_error is True and "invalid YAML frontmatter" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+async def test_an_edit_that_removes_the_frontmatter_block_is_refused(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway, {"path": "wiki/pizza.md", "start_line": 4, "end_line": 4, "new_string": ""}
+    )
+
+    assert res.is_error is True and "keeps its frontmatter block" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+async def test_an_edit_that_makes_the_page_a_document_is_refused(gateway, data_root):
+    """The boundary with the documents holds after an edit, as after a write."""
+    path = page(data_root)
+    res = await _edit(
+        gateway,
+        {"path": "wiki/pizza.md", "old_string": "tags: [food]", "new_string": "status: draft"},
+    )
+
+    assert res.is_error is True and "use write_document" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+async def test_a_message_that_is_too_long_is_refused_and_nothing_is_written(gateway, data_root):
+    path = page(data_root)
+    res = await _edit(
+        gateway,
+        {
+            "path": "wiki/pizza.md",
+            "old_string": "00 flour",
+            "new_string": "bread flour",
+            "message": "x" * 501,
+        },
+    )
+
+    assert res.is_error is True and "at most 500 characters" in res.content[0].text
+    assert path.read_text() == PAGE
+
+
+@pytest.mark.skipif(_GIT_MISSING, reason="git binary required")
+async def test_each_edit_is_one_commit_that_says_what_changed(gateway, data_root):
+    page(data_root)
+    _wiki_repo(data_root)
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            await session.call_tool(
+                "edit_file",
+                {
+                    "path": "wiki/pizza.md",
+                    "old_string": "00 flour",
+                    "new_string": "bread flour",
+                    "message": "the shop had no 00",
+                },
+            )
+            await session.call_tool(
+                "edit_file",
+                {"path": "wiki/pizza.md", "old_string": "Bake it hot.", "new_string": "Bake hot."},
+            )
+
+    log = _git_log(data_root / "wiki").splitlines()
+    assert len(log) == 3  # the start commit and one for each edit
+    assert "edit_file: pizza.md (1 replacement)" in log[0]
+    assert "the shop had no 00" in _git_commit_message(data_root / "wiki", skip=1)

@@ -38,7 +38,12 @@ request decides: make that page and keep it current, and go on writing the
 entry for anything that matters.
 
 Put a page under `wiki/` in a sensible sub-folder. Search before you write,
-update an existing page instead of duplicating it, and link it from a related page.
+update an existing page instead of duplicating it, and link it from a related
+page. Change a page that exists with `edit_file`: give the `old_string` you
+replace, copied from the page, and the `new_string` that takes its place, or
+`start_line` and `end_line`, counted over the whole file as `read_file`
+numbers it, frontmatter included. `write_file` is for a new page and for a
+rewrite of one whole, so never send a whole page for a change to a part of it.
 
 Before you claim what a note says, read the file this turn, not your memory of
 an earlier one. The profile above is your memory of this person. Prefer it to
@@ -95,8 +100,8 @@ skill holds one person's own choices; ask when it is not obvious.
 - **Teach:** `write_file("wiki/skills/<slug>.md", mode="create")`, the body
   imperative and complete on its own. A slug is lower-case letters, digits,
   and hyphens.
-- **Change:** `read_file`, then `write_file(mode="overwrite")` with the whole
-  file. A partial overwrite loses the rest.
+- **Change:** `edit_file`, with the `old_string` you replace and the
+  `new_string` that takes its place. `read_file` first when you need the text.
 - **Stop:** overwrite with `triggers: []`. You have no delete tool. A member
   deletes the file in the viewer.
 

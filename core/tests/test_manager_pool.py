@@ -87,6 +87,13 @@ def test_a_mixed_turn_reports_the_write_that_landed() -> None:
     assert manager.failed_writes(calls) == 1
 
 
+def test_an_edit_of_a_page_is_reported_as_written() -> None:
+    """``edit_file`` writes the page it names, so the turn reports that path."""
+    calls = [_call("mcp__files__edit_file", "wiki/notes/ok.md", ok=True)]
+    assert manager.written_paths(calls) == ["wiki/notes/ok.md"]
+    assert manager.failed_writes(calls) == 0
+
+
 def test_a_turn_with_no_write_call_is_unchanged() -> None:
     calls = [
         {"id": "t-1", "name": "mcp__files__read_file", "input": {"path": "wiki/x.md"}, "ok": True}

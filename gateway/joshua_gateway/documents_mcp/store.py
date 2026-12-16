@@ -6,6 +6,10 @@ the resolution of a comment.
 files; this module only writes. A document is a YAML frontmatter block, then
 the body. The comments of a document are one JSON object per line in
 ``<slug>.comments.jsonl`` beside it.
+
+``edit_text`` and ``replace_lines`` are the edit of the files server as well:
+``edit_file`` changes a wiki page by the same two forms and the same refusals,
+and names the page instead of the document in a message.
 """
 
 from __future__ import annotations
@@ -198,16 +202,27 @@ def nearest_line(text: str, old_string: str) -> tuple[int, str] | None:
     return None if best is None else (best[1], best[2])
 
 
-def edit_text(text: str, old_string: Any, new_string: Any, replace_all: bool) -> tuple[str, int]:
+def edit_text(
+    text: str,
+    old_string: Any,
+    new_string: Any,
+    replace_all: bool,
+    *,
+    noun: str = "document",
+    reader: str = "read_document",
+) -> tuple[str, int]:
     """``text`` with ``old_string`` replaced by ``new_string``, and the count.
 
     One match is replaced. A match that is not unique is refused, with the
     line of each match, unless ``replace_all``. A match that is not found is
     refused, with the closest line the document does hold. ``text`` is the
     whole file, so a line of the frontmatter is one more line to match.
+
+    ``noun`` is what the text is in a refusal and ``reader`` the tool that
+    reads it, because the files server edits a wiki page with the same rules.
     """
     if not isinstance(old_string, str) or not old_string:
-        raise DocumentError("old_string is the text to replace, copied from the document")
+        raise DocumentError(f"old_string is the text to replace, copied from the {noun}")
     if not isinstance(new_string, str):
         raise DocumentError("new_string is the text that replaces old_string")
     if old_string == new_string:
@@ -216,13 +231,13 @@ def edit_text(text: str, old_string: Any, new_string: Any, replace_all: bool) ->
     if not hits:
         nearest = nearest_line(text, old_string)
         where = (
-            "the document is empty"
+            f"the {noun} is empty"
             if nearest is None
             else f'the closest line is {nearest[0]}: "{excerpt(nearest[1])}"'
         )
         raise DocumentError(
-            f"old_string is not in the document: {where}. Copy the text from "
-            "read_document, with its spaces and its case."
+            f"old_string is not in the {noun}: {where}. Copy the text from "
+            f"{reader}, with its spaces and its case."
         )
     if len(hits) > 1 and not replace_all:
         lines = text.split("\n")
@@ -237,26 +252,28 @@ def edit_text(text: str, old_string: Any, new_string: Any, replace_all: bool) ->
     return text.replace(old_string, new_string), len(hits)
 
 
-def replace_lines(text: str, start_line: Any, end_line: Any, new_string: Any) -> str:
+def replace_lines(
+    text: str, start_line: Any, end_line: Any, new_string: Any, *, noun: str = "document"
+) -> str:
     """``text`` with the lines ``start_line`` to ``end_line`` replaced by
     ``new_string``. An empty ``new_string`` removes the lines. The lines count
     the whole file, so line 1 is the opening ``---``."""
     if not isinstance(new_string, str):
         raise DocumentError("new_string is the text that replaces the lines")
     lines = text.split("\n")
-    start = _line_number(start_line, "start_line", len(lines))
-    end = _line_number(end_line, "end_line", len(lines))
+    start = _line_number(start_line, "start_line", len(lines), noun)
+    end = _line_number(end_line, "end_line", len(lines), noun)
     if end < start:
         raise DocumentError(f"end_line {end} is before start_line {start}")
     lines[start - 1 : end] = [] if new_string == "" else new_string.split("\n")
     return "\n".join(lines)
 
 
-def _line_number(value: Any, name: str, count: int) -> int:
+def _line_number(value: Any, name: str, count: int, noun: str = "document") -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise DocumentError(f"{name} is a line number, from 1")
     if not 1 <= value <= count:
-        raise DocumentError(f"{name} is from 1 to {count}: the document has {count} lines")
+        raise DocumentError(f"{name} is from 1 to {count}: the {noun} has {count} lines")
     return value
 
 

@@ -25,13 +25,13 @@ not come back in every turn that touches its subject. Joshua reads a
 document with `read_document` when it needs it. See
 [Documents in the index](#documents-in-the-index).
 
-The wiki does not take a document. `write_file` refuses a page whose
-frontmatter says `kind: plan`, `report`, `spec`, `artifact`, or `draft`, or
-`status: draft`. When a finished document holds something durable, such as a
-recipe out of a meal plan, Joshua writes that part to the wiki with
-`promote_document`, and the document is archived. The skill page
-`prompts/builtin/skills/documents.md` tells Joshua when to use which, and
-goes only to a member session that holds the `documents` server.
+The wiki does not take a document. `write_file`, and `edit_file` after its
+edit, refuse a page whose frontmatter says `kind: plan`, `report`, `spec`,
+`artifact`, or `draft`, or `status: draft`. When a finished document holds
+something durable, such as a recipe out of a meal plan, Joshua writes that
+part to the wiki with `promote_document`, and the document is archived. The
+skill page `prompts/builtin/skills/documents.md` tells Joshua when to use
+which, and goes only to a member session that holds the `documents` server.
 
 An assignment writes its deliverables as documents of the person, with
 `author: assignment:<id>`. Its own plan and report stay in the assignments
@@ -510,10 +510,10 @@ A member telling Joshua about a guest is enough for an entry that names the
 guest. The setting governs what a person shares about themselves, not what a
 member may tell Joshua about someone else.
 
-The journal has one writer: `write_journal_entry`. `write_file` and
-`rename_file` refuse a path under `wiki/journal/`, so every entry lands in the
-right day folder with the front matter the index reads, and the nightly page
-cannot be overwritten by a free write.
+The journal has one writer: `write_journal_entry`. `write_file`, `edit_file`,
+and `rename_file` refuse a path under `wiki/journal/`, so every entry lands in
+the right day folder with the front matter the index reads, and the nightly
+page cannot be overwritten by a free write.
 
 The indexer picks up a new or changed journal page like any other wiki page,
 and chunks it into `kb_chunk` at shared scope. A later turn that asks about the

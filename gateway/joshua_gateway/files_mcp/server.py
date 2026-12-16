@@ -1,6 +1,6 @@
 """The files MCP server, hosted in-process by the gateway as the ``files`` builtin.
 
-It lets the agent list, read, search, write, rename, and move a page in the one wiki
+It lets the agent list, read, search, write, edit, rename, and move a page in the one wiki
 (``wiki/``, a member writes, a guest reads), add an entry to Joshua's own
 journal there (``write_journal_entry``), and read a person's attachments and
 terminal outbox (``people/<person>/``) and the shared attachments (``shared/``).
@@ -20,9 +20,19 @@ returns a tool error with a plain message; it never echoes the absolute path.
 
 ``read_file`` gives back a window of lines: ``files.read_default_lines`` when
 the call names no ``limit``. The header names the lines it gives and how to ask
-for the rest, because the agent has no file tool to read on with. One whole
-long file is most of the context of a session, and a session that was reset
-reads it again.
+for the rest, because the agent has no file tool to read on with. A line number
+of that header counts the whole file, so it is the line number ``edit_file``
+takes. One whole long file is most of the context of a session, and a session
+that was reset reads it again.
+
+**An edit.** ``edit_file`` changes any line of a wiki page that exists, in the
+frontmatter or in the body, without sending the whole page. It replaces one
+unique match of ``old_string``, every match with ``replace_all``, or the lines
+``start_line`` to ``end_line``, over the whole file. It is ``edit_document`` of
+the documents server, with the rules of this one: the same roots, the same
+owned folders, and the same refusal for a page that is a document. The server
+checks the page the edit leaves and writes nothing when the check fails.
+``write_file`` writes a new page and rewrites one whole.
 
 There is no ``delete_file``. Deletion is a human action through the viewer or a
 shell. ``rename_file`` renames or moves a file inside ``wiki/``, and never
@@ -68,6 +78,8 @@ from mcp.server.lowlevel import Server
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from joshua_gateway.documents_mcp import store
+from joshua_gateway.documents_mcp.store import DocumentError
 from joshua_gateway.files_mcp.boundary import BoundaryError, check_boundary
 from joshua_gateway.files_mcp.paths import (
     DIR_ROOTS,
@@ -206,7 +218,8 @@ TOOLS = [
             "Read one file by its root-relative path, such as wiki/recipes/pizza.md "
             "or people/alex/attachments/2026/08/a.jpg. A long file comes back a window "
             "of lines at a time: the header names the lines and the length, and offset "
-            "and limit ask for more. An attachment whose text was "
+            "and limit ask for more. A line number of that header counts the whole "
+            "file, so it names the same line in edit_file. An attachment whose text was "
             "already read returns that text, so a receipt or a bill costs nothing to "
             "read again; pass view=image to see the picture itself instead. An "
             "attachment with no text returns an image block or its extracted text. "
@@ -252,9 +265,51 @@ TOOLS = [
         },
     ),
     types.Tool(
+        name="edit_file",
+        description=(
+            "Change any line of one wiki page that exists, in its frontmatter or in "
+            "its body, without sending the whole page. Use this for every change of a "
+            "page that exists, and write_file for a new page or a full rewrite. Give "
+            "one of the two forms, never both: old_string with new_string replaces one "
+            "exact match of old_string, copied from the page, and replace_all: true "
+            "replaces every match; or start_line with end_line replaces those lines "
+            "with new_string, where an empty new_string removes them. A line number "
+            "counts the whole file, as the header of read_file numbers it: line 1 is "
+            "the first line, the opening --- when the page has frontmatter, so "
+            "'title: Pizza' is one more line to match. A match that is not unique is "
+            "refused, with the line of each match; a match that is not found is "
+            "refused, with the closest line. The page is checked after the edit, and "
+            "nothing is written when the check fails: the frontmatter stays a block "
+            "that parses, and a page whose frontmatter says it is a plan or a draft is "
+            "a document. A path under wiki/journal/, wiki/people/, or "
+            "wiki/joshua-docs/ is refused: another writer owns those folders. "
+            "Each edit is one commit, "
+            "whose message says what changed. Max 256 KB, and message at most 500 "
+            "characters."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_string": {"type": "string", "description": "the exact text to replace"},
+                "new_string": {"type": "string", "description": "the text that replaces it"},
+                "replace_all": {"type": "boolean", "default": False},
+                "start_line": {
+                    "type": "integer",
+                    "description": "the first line to replace, from 1 at the first line",
+                },
+                "end_line": {"type": "integer", "description": "the last line to replace"},
+                "message": {"type": "string", "description": "a note for the version"},
+            },
+            "required": ["path"],
+        },
+    ),
+    types.Tool(
         name="write_file",
         description=(
-            "Write one .md file under wiki/. mode create fails if the file "
+            "Write one .md file under wiki/: a new page, or a full rewrite of one. "
+            "Change a page that exists with edit_file instead, which sends only what "
+            "changes. mode create fails if the file "
             "exists; overwrite replaces it; append adds to it. Max 256 KB. A "
             "path under wiki/journal/ is refused: the journal has one writer, "
             "write_journal_entry. A page whose frontmatter has kind plan, "
@@ -694,7 +749,8 @@ def write_wiki_page(
 
 
 # The folders of the wiki that another writer owns. A rename never
-# takes a page in or out of one: core finds each page there by its path.
+# takes a page in or out of one, and an edit never changes one: core finds
+# each page there by its path.
 _OWNED_FOLDERS = {
     "journal": "the journal is written with write_journal_entry",
     "people": "wiki/people/ holds the profiles that core writes",
@@ -709,6 +765,115 @@ def _check_movable(root: Root, abs_path: Path, root_dir: Path) -> None:
     parts = abs_path.relative_to(root.base).parts
     if parts and parts[0] in _OWNED_FOLDERS:
         raise FilesError(_OWNED_FOLDERS[parts[0]])
+
+
+def _edit_file(
+    roots: dict[str, Root], args: dict[str, Any], tz: ZoneInfo, root_dir: Path
+) -> types.CallToolResult:
+    """Change any line of one wiki page, frontmatter or body, in one commit.
+
+    The edit runs on the whole file, and the page it leaves is checked before
+    anything is written, so a refused edit leaves the page as it was. Every
+    rule of a write applies: the root set of the request, the folders another
+    writer owns, the frontmatter, the boundary with the documents, and 256 KB.
+    """
+    path = str(args.get("path") or "")
+    root, abs_path = resolve(path, roots, write=True)
+    _check_movable(root, abs_path, root_dir)
+    if not abs_path.is_file():
+        raise FilesError("file not found")
+    before = _read_utf8(abs_path)
+    if before is None:
+        raise FilesError("binary or non-UTF-8 file; it cannot be edited")
+    note = _message(args.get("message"))
+
+    text, edit, count = _edited(before, args)
+    _check_page(before, text)
+    data = text.encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise FilesError("file exceeds 256 KB")
+    try:
+        check_boundary(path, text, tool="edit_file")
+    except BoundaryError as exc:
+        raise FilesError(exc.message) from exc
+
+    _atomic_write(abs_path, data)
+    subject = f"edit_file: {_wiki_rel(root, abs_path)} ({edit})"
+    _commit_wiki(root, [abs_path], f"{subject}\n\n{note}" if note else subject)
+    return _json(
+        {
+            "path": path,
+            "edit": edit,
+            "replacements": count,
+            "lines": len(text.split("\n")),
+            "bytes": len(data),
+        }
+    )
+
+
+def _edited(text: str, args: dict[str, Any]) -> tuple[str, str, int]:
+    """The text an edit leaves, what it changed, and the number of replacements.
+
+    One of the two forms, never both, as in ``edit_document``: ``old_string``
+    with ``new_string``, or ``start_line`` with ``end_line``.
+    """
+    old_string = args.get("old_string")
+    new_string = args.get("new_string")
+    start_line, end_line = args.get("start_line"), args.get("end_line")
+    by_range = start_line is not None or end_line is not None
+    if old_string is not None and by_range:
+        raise FilesError(
+            "give old_string, or start_line and end_line, not both: one edit, one form"
+        )
+    if by_range:
+        edited = _edit(store.replace_lines, text, start_line, end_line, new_string, noun="page")
+        return edited, f"lines {start_line}-{end_line}", 1
+    if old_string is not None or new_string is not None:
+        edited, count = _edit(
+            store.edit_text,
+            text,
+            old_string,
+            new_string,
+            bool(args.get("replace_all")),
+            noun="page",
+            reader="read_file",
+        )
+        return edited, f"{count} replacement" if count == 1 else f"{count} replacements", count
+    raise FilesError("give what to change: old_string with new_string, or start_line with end_line")
+
+
+def _edit(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """``call`` of the documents store, with its refusal as a ``FilesError``.
+
+    The edit of a page is the edit of a document: the two servers share the
+    matching, the line numbers, and the message of each refusal.
+    """
+    try:
+        return call(*args, **kwargs)
+    except DocumentError as exc:
+        raise FilesError(exc.message) from exc
+
+
+def _message(value: Any) -> str | None:
+    """The optional note of an edit, as one line, or None when it has none."""
+    if not value:
+        return None
+    return _edit(store.one_line, value, "message", store.MAX_MESSAGE)
+
+
+def _check_page(before: str, after: str) -> None:
+    """Refuse the page an edit leaves when its frontmatter no longer parses.
+
+    An edit may change the frontmatter, as in the documents server, but a page
+    that had a block keeps one: a block that lost its opening or its closing
+    ``---`` is a page without frontmatter, and the index would read none.
+    """
+    if store.has_frontmatter(before) and not store.has_frontmatter(after):
+        raise FilesError(
+            "the page keeps its frontmatter block: line 1 is the opening --- and the "
+            "block has a closing --- line"
+        )
+    _check_frontmatter(after)
 
 
 def _rename_file(
@@ -841,6 +1006,7 @@ _HANDLERS = {
     "list_files": _list_files,
     "read_file": _read_file,
     "write_file": _write_file,
+    "edit_file": _edit_file,
     "rename_file": _rename_file,
     "search_files": _search_files,
     "save_attachment": _save_attachment,

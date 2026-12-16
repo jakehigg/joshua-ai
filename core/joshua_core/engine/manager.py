@@ -260,6 +260,7 @@ RENAME_TOOL = "mcp__files__rename_file"
 
 WRITE_TOOLS = (
     "mcp__files__write_file",
+    "mcp__files__edit_file",
     RENAME_TOOL,
     JOURNAL_TOOL,
 )

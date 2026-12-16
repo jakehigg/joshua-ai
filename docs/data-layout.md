@@ -131,9 +131,9 @@ directory is a common example. See [docs/enhancements.md](enhancements.md).
 as not under version control. Core makes it at the first start
 (`git init`), with `wiki/.gitignore` excluding `wiki/.trash/`. Core commits
 everything at each start, gateway commits each write the agent makes
-(`write_file`, `rename_file`, `write_journal_entry`) and each delete the
-viewer makes, and core commits the day page and the profiles at the nightly
-run, then anything else that changed. `wiki.git` turns this off; see
+(`write_file`, `edit_file`, `rename_file`, `write_journal_entry`) and each
+delete the viewer makes, and core commits the day page and the profiles at the
+nightly run, then anything else that changed. `wiki.git` turns this off; see
 [docs/config.md](config.md#wiki).
 
 ## Journal
