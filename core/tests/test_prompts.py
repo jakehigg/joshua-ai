@@ -136,6 +136,18 @@ def test_member_prompt_has_journal_section() -> None:
     assert "`people/<person-id>/blog/" not in prompt
 
 
+def test_the_wiki_guidance_says_which_call_writes_a_page() -> None:
+    """A change to a page that exists is an edit, not the whole page again."""
+    composer = PromptComposer()
+    prompt = composer.compose(derive_profile(_MEMBER, _DM), _MEMBER, _DM)
+    flat = " ".join(prompt.split())
+    assert "Change a page that exists with `edit_file`" in flat
+    assert "`write_file` is for a new page and for a rewrite of one whole" in flat
+    assert "never send a whole page for a change to a part of it" in flat
+    tools = prompt[prompt.index("## Your tools") :]
+    assert "`edit_file` (a change to a page that exists" in tools
+
+
 def test_the_identity_block_carries_the_person_id() -> None:
     """A journal entry's `people` list needs the id, and the display name is a
     different string."""

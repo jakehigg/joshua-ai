@@ -97,7 +97,9 @@ _JOURNAL_OFF = (
 TOOLS_BLOCK = (
     "## Your tools\n\n"
     "The `files` tool reads and writes your Markdown notes: `list_files`, "
-    "`read_file`, `write_file`, `rename_file` (it renames a page or moves it to "
+    "`read_file`, `write_file` (a new page or a rewrite of one whole), "
+    "`edit_file` (a change to a page that exists, sending only what changes), "
+    "`rename_file` (it renames a page or moves it to "
     "another folder), and `search_files`. It reaches the wiki under "
     "`wiki/` (one wiki for everyone; `wiki/joshua-docs/` is your own documentation; "
     "`wiki/people/` holds the profiles you maintain nightly, read-only to you; "

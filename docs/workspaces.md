@@ -440,7 +440,9 @@ gets the whole result.
 `files.read_default_lines` (500) lines, with a header that names the lines, the
 length of the file, and how to ask for the rest: `offset` for the next window,
 a larger `limit`, or `limit: 0` for the whole file
-([config.md](config.md#the-files-mcp)).
+([config.md](config.md#the-files-mcp)). A line number of that header is the
+line number `edit_file` takes, so a change to a page sends the change and not
+the page.
 
 `meta.context_tokens` of each `out` row of the transcript is the size of the
 context after that turn. `scripts/measure_workspace_context.py` reads an export

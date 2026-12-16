@@ -6,6 +6,22 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua changes a part of a wiki page.** `edit_file` replaces one match of
+  a string, every match with `replace_all`, or a range of lines, so a one word
+  change to a long page costs one short call instead of the whole page. It is
+  `edit_document` with the rules of the files server: the same arguments, the
+  same refusals, and the same messages. It reaches every line of the file, the
+  frontmatter included, and a line number counts the whole file, as the header
+  of `read_file` numbers it, so a line number of a read is the line number an
+  edit takes. A match that is not unique is refused with the line of each
+  match, and a match that is not found is refused with the closest line, so
+  Joshua can correct the call without reading the page again. A refused edit
+  writes nothing: the page keeps a frontmatter block that parses, a page that
+  the frontmatter makes a plan or a draft is still a document, and
+  `wiki/journal/`, `wiki/people/`, and `wiki/joshua-docs/` refuse an edit as
+  they refuse a move. Each edit is one commit in the wiki repository, and its
+  message says what it changed. `write_file` still writes a new page and
+  rewrites one whole. See [config.md](config.md#the-files-mcp).
 - **Joshua changes a part of a document.** `edit_document` replaces one match
   of a string, every match with `replace_all`, or a range of lines, so a one
   word change to a long plan costs one short call instead of the whole body.

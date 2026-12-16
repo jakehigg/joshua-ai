@@ -881,7 +881,7 @@ even when the store matches. See [docs/contracts.md](contracts.md).
 ### The files MCP
 
 `files` is a builtin. It is the agent's only file interface. It lists, reads,
-searches, writes, and renames files. Every path is confined to a root.
+searches, writes, edits, and renames files. Every path is confined to a root.
 
 The corpus is one corpus. The wiki is what Joshua knows, the journal records
 when something happened, and an attachment is the artifact. No root is keyed on
@@ -928,7 +928,7 @@ result says `overwritten: true`, so Joshua corrects an entry by writing the same
 slug again rather than adding a second one. The nightly page,
 `YYYY-MM-DD.md`, is core's and the slug pattern cannot name it.
 
-Tools: `list_files`, `read_file`, `write_file`, `rename_file`,
+Tools: `list_files`, `read_file`, `write_file`, `edit_file`, `rename_file`,
 `search_files`, `save_attachment`, and `write_journal_entry`.
 
 `read_file` gives back the text of an attachment when the text was already
@@ -945,9 +945,10 @@ first line, counted from 1; `limit` is how many lines. A call with no `limit`
 takes `files.read_default_lines` lines, and a cut read starts with a header
 that names the lines it has, how many lines the file has, and how to ask for
 the rest: `offset` for the next window, a larger `limit` for a longer one, and
-`limit: 0` for the whole file. One whole long page in one tool result is most
-of the context of a session, and a session that read it once reads it again
-after a reset.
+`limit: 0` for the whole file. The line numbers of that header count the whole
+file, so a line number of a read is the line number `edit_file` takes. One
+whole long page in one tool result is most of the context of a session, and a
+session that read it once reads it again after a reset.
 
 | Knob | Default | Effect |
 |---|---|---|
@@ -964,8 +965,32 @@ path and a markdown link for the page. Member only. The file that arrived is
 never moved and never changed. A file over 50 MB is refused.
 
 `write_file` writes `.md` only, at most 256 KB, and `mode: create` fails when
-the file exists. `rename_file` renames or moves one file under `wiki/`, and
-commits the change. `new_name` is a bare filename, which renames the file in
+the file exists. It writes a new page and rewrites one whole; `edit_file`
+changes a page that exists.
+
+`edit_file(path, old_string, new_string, replace_all, start_line, end_line,
+message)` changes any line of one wiki page, in its frontmatter or in its body,
+without sending the whole page. It is `edit_document` with the rules of this
+server. The edit runs on the whole file, so `title: Pizza` is one more line to
+match, and a line number counts the whole file, as the header of `read_file`
+numbers it. A call gives one of the two forms, never both: `old_string` with
+`new_string` replaces one exact match, and `replace_all: true` replaces every
+match; or `start_line` with `end_line` replaces those lines with `new_string`,
+where an empty `new_string` removes them. A match that is not unique is refused
+with the line of each match, and a match that is not found is refused with the
+closest line. A call with neither form is refused. Every rule of a write
+applies: the roots of the request, the 256 KB, the frontmatter, and the
+boundary with the documents. A path under `wiki/journal/`, `wiki/people/`, or
+`wiki/joshua-docs/` is refused, as it is for a move. The page is checked after
+the edit and nothing is written when the check fails, so a refused edit leaves
+the page as it was: a page that had a frontmatter block keeps one, and the
+block still parses. Each edit is one commit, whose message says what changed,
+such as `edit_file: recipes/pizza.md (1 replacement)`, and the optional
+`message` goes into the commit body. The answer has `path`, `edit`,
+`replacements`, `lines`, and `bytes`.
+
+`rename_file` renames or moves one file under `wiki/`, and commits the change.
+`new_name` is a bare filename, which renames the file in
 its folder, or a path such as `wiki/projects/idea.md`, which moves the file
 to that folder. The extension must not change. It refuses a file in, or a
 target in, `wiki/journal/`, `wiki/people/`, or `wiki/joshua-docs/`, a hidden
@@ -981,7 +1006,8 @@ shell.
 `spec`, `artifact`, or `draft`, or `status: draft`, with the message "a plan
 or a draft is a document: use write_document". Such a page is a document. The
 check is on the whole text that would be on disk, so an `append` that makes a
-draft is refused too. See [The documents MCP](#the-documents-mcp).
+draft is refused too, and so is an `edit_file` that leaves such a page. See
+[The documents MCP](#the-documents-mcp).
 
 ### The documents MCP
 
