@@ -50,6 +50,12 @@ the result, the handle, and the deliverable — a timeout and a failure included
 A subagent that runs is called out in the thread with its brief, and the
 running state of each conversation is what the chat shows while it works.
 
+The session itself is written down (:class:`Recorder`): the brief, each text
+of the subagent with its tool calls, each tool result, and why the session
+stopped, as ``sub`` rows of the transcript of the thread. The agent of that
+conversation reads them with the ``history`` tools and nobody else does, so a
+person can ask afterwards what a side job actually did.
+
 ``engine/agent.py`` runs the session; ``engine/tools/subagent.py`` is the tool
 the agent calls.
 """
@@ -57,7 +63,7 @@ the agent calls.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -75,13 +81,20 @@ from joshua_shared.log import get_logger
 from joshua_core.engine import inference as inference_plan
 from joshua_core.engine.mcp import allowed_gateway_servers, gateway_servers
 from joshua_core.engine.tools import ToolDeps
-from joshua_core.engine.types import SubagentRun
+from joshua_core.engine.types import MAX_TURNS_ERROR, TOKEN_CAP_ERROR, SubagentRun
 from joshua_core.engine.usage import Usage
 from joshua_core.engine.workspace import workspace_id_of
 from joshua_core.limits import LimitsTracker
 from joshua_core.memory.skill_registry import SkillRegistry
 from joshua_core.memory.skills import Skill, is_skill_path
 from joshua_core.store.repo import WORKSPACE_CHANNEL_TYPE
+from joshua_core.store.transcript import (
+    ROLE_ASSISTANT,
+    ROLE_BRIEF,
+    ROLE_OUTCOME,
+    ROLE_TOOL,
+    tool_line,
+)
 from joshua_core.store.usage_events import record_usage
 
 logger = get_logger("engine.subagent")
@@ -186,6 +199,26 @@ NO_PAGE = (
 # what it was asked for. The brief is one line of it, and no more.
 CALL_OUT_BRIEF_CHARS = 280
 CALL_OUT = "Subagent {handle} is running ({deliverable}): {brief}"
+
+# The rows of the record of a session (``Recorder``). The brief says what the
+# subagent was asked and what for; a result row names its tool, and a failed
+# call says so, because a refused write reads like a write that landed.
+BRIEF_ROW = "Brief ({deliverable}): {brief}"
+RESULT_ROW = "{tool} returned: {text}"
+FAILED_RESULT_ROW = "{tool} failed: {text}"
+EMPTY_RESULT = "(nothing)"
+UNKNOWN_TOOL = "a tool"
+
+# Why a session stopped, as the outcome row of its record says it. These are
+# the five ends of a session: it reported, it passed its deadline, it passed
+# its turn cap or its token cap, or it failed.
+OUTCOME_DONE = "The session finished and reported."
+OUTCOME_TIMEOUT = "The session stopped at its time cap."
+OUTCOME_TURNS = "The session stopped at its turn cap."
+OUTCOME_TOKENS = "The session stopped at its token cap."
+OUTCOME_FAILED = "The session failed: {error}."
+OUTCOME_WROTE = "It wrote {path}."
+OUTCOME_USED = "It used {tokens} tokens."
 
 # The first lines of the event turn that carries a background result home. The
 # report of the tool follows them.
@@ -667,6 +700,139 @@ class Caller:
         return str(getattr(self.conversation, "id", "") or "")
 
 
+# --- the record of a session -------------------------------------------------
+
+
+def outcome_text(result: SubagentResult) -> str:
+    """Why one session stopped, as the outcome row of its record says it.
+
+    It names the deliverable it wrote and the tokens it used, so the row is
+    the whole end of the session. The label of a failure is the short one of
+    ``SubagentRun.error`` and never the error text, which can name a host.
+    """
+    if result.status == TIMEOUT:
+        reason = OUTCOME_TIMEOUT
+    elif result.error == TOKEN_CAP_ERROR:
+        reason = OUTCOME_TOKENS
+    elif result.error == MAX_TURNS_ERROR:
+        reason = OUTCOME_TURNS
+    elif result.status == FAILED:
+        reason = OUTCOME_FAILED.format(error=result.error or FAILED)
+    else:
+        reason = OUTCOME_DONE
+    parts = [reason]
+    written = result.document or result.page
+    if written:
+        parts.append(OUTCOME_WROTE.format(path=written))
+    tokens = int(result.usage.get("total", 0) or 0)
+    if tokens:
+        parts.append(OUTCOME_USED.format(tokens=tokens))
+    return " ".join(parts)
+
+
+class Recorder:
+    """The record of one subagent session, in the transcript of its thread.
+
+    A side job of a turn is work nobody watched, so it is written down: the
+    brief, each text the subagent wrote with the tool calls of that text, the
+    result of each call, and why the session stopped. The rows carry the
+    handle of the session, the person it ran for, and the turn that sent it.
+
+    Each row is written as it arrives, so a session that fails keeps what it
+    wrote before the failure. No row ever breaks a session: a store that
+    refuses one logs a warning and the session goes on.
+    ``core/joshua_core/store/transcript.py`` holds the roles, the masking of
+    an argument, and how long a result stays.
+    """
+
+    def __init__(
+        self,
+        repo: Any,
+        conversation_id: str,
+        handle: str,
+        *,
+        person_id: str = "",
+        turn_id: str = "",
+    ) -> None:
+        self._repo = repo
+        self._conversation_id = conversation_id
+        self._handle = handle
+        self._person_id = person_id
+        self._turn_id = turn_id
+        # The tool of each call the session made, so the row of a result names
+        # the tool it came from: a result carries the id of its call only.
+        self._tools: dict[str, str] = {}
+
+    @property
+    def on(self) -> bool:
+        """True when there is a thread to write into and a store that takes a
+        session row."""
+        return bool(self._conversation_id) and hasattr(self._repo, "add_session_message")
+
+    async def brief(self, brief: str, deliverable: str) -> None:
+        """The first row: what the subagent was asked, and what for."""
+        await self._write(ROLE_BRIEF, BRIEF_ROW.format(deliverable=deliverable, brief=brief))
+
+    async def assistant(self, text: str, calls: Sequence[Mapping[str, Any]]) -> None:
+        """One text of the subagent, with the tool calls it made with it.
+
+        The arguments of a call are masked
+        (``store.transcript.mask_arguments``), so a credential the brief
+        carried into a call never reaches the record.
+        """
+        lines = [text.strip()] if text and text.strip() else []
+        for call in calls:
+            name = str(call.get("name") or "") or UNKNOWN_TOOL
+            call_id = str(call.get("id") or "")
+            if call_id:
+                self._tools[call_id] = name
+            arguments = call.get("input")
+            lines.append(tool_line(name, arguments if isinstance(arguments, Mapping) else None))
+        if lines:
+            await self._write(ROLE_ASSISTANT, "\n\n".join(lines))
+
+    async def tool_result(self, call_id: str, text: str, *, failed: bool = False) -> None:
+        """The result of one tool call. Its text is the part of the record that
+        goes away after ``TOOL_RESULT_DAYS``."""
+        tool = self._tools.get(str(call_id), "") or UNKNOWN_TOOL
+        body = (text or "").strip() or EMPTY_RESULT
+        row = FAILED_RESULT_ROW if failed else RESULT_ROW
+        await self._write(ROLE_TOOL, row.format(tool=tool, text=body), tool=tool)
+
+    async def outcome(self, result: SubagentResult) -> None:
+        """The last row: why the session stopped, what it wrote, what it cost."""
+        await self._write(ROLE_OUTCOME, outcome_text(result))
+
+    async def prune(self) -> None:
+        """Drop the text of every tool result of this instance that has passed
+        its window. The row stays, with a note in place of the text."""
+        prune = getattr(self._repo, "prune_tool_results", None)
+        if prune is None:
+            return
+        try:
+            await prune()
+        except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
+            logger.warning({"message": "tool result prune failed", "error": type(exc).__name__})
+
+    async def _write(self, role: str, content: str, tool: str = "") -> None:
+        if not self.on or not content.strip():
+            return
+        try:
+            await self._repo.add_session_message(
+                self._conversation_id,
+                self._handle,
+                role,
+                content,
+                person_id=self._person_id,
+                turn_id=self._turn_id,
+                tool=tool,
+            )
+        except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
+            logger.warning(
+                {"message": "subagent record failed", "role": role, "error": type(exc).__name__}
+            )
+
+
 @dataclass(frozen=True)
 class _Plan:
     """One checked call, ready to run: the prompt, the servers, and the caps."""
@@ -804,7 +970,7 @@ class Subagents:
             self._spawn(self._in_background(caller, record, plan))
             return SubagentResult(status=STARTED, handle=record.handle)
         try:
-            result = await self._session(caller, plan)
+            result = await self._session(caller, plan, record)
         finally:
             self.slots.give_back(record)
         result.handle = record.handle
@@ -834,15 +1000,16 @@ class Subagents:
         hears the end of a subagent it was told about.
         """
         try:
-            result = await self._session(caller, plan)
+            result = await self._session(caller, plan, record)
         finally:
             assert self.slots is not None
             self.slots.give_back(record)
         result.handle = record.handle
         await self._event_turn(caller, record, result)
 
-    async def _session(self, caller: Caller, plan: _Plan) -> SubagentResult:
-        """Run the session itself, write its usage row, and read its deliverable."""
+    async def _session(self, caller: Caller, plan: _Plan, record: Running) -> SubagentResult:
+        """Run the session itself, write its record and its usage row, and read
+        its deliverable."""
         config = self.settings.subagent
         conversation_id = caller.conversation_id
         inference = replace(
@@ -865,6 +1032,14 @@ class Subagents:
         )
         used: list[Usage] = []
         started = monotonic()
+        recorder = Recorder(
+            caller.repo,
+            conversation_id,
+            record.handle,
+            person_id=caller.person_id,
+            turn_id=caller.turn_id,
+        )
+        await recorder.brief(plan.brief, plan.want.label)
         token = _INSIDE.set(True)
         try:
             run = await (self.runner or _default_runner())(
@@ -876,6 +1051,7 @@ class Subagents:
                 max_turns=config.max_turns,
                 max_tokens=config.max_tokens,
                 usage_out=used,
+                recorder=recorder,
             )
         except Exception as exc:  # noqa: BLE001 — a subagent never breaks the turn
             logger.warning({"message": "subagent failed", "error": str(exc)})
@@ -894,6 +1070,8 @@ class Subagents:
             ref=usage_ref(caller.turn_id, plan.number),
         )
         result = self._outcome(run, plan.want, Usage.sum(used))
+        await recorder.outcome(result)
+        await recorder.prune()
         logger.info(
             {
                 "message": "subagent ran",

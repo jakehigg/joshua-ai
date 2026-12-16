@@ -18,6 +18,11 @@ never leaks a shared one. A caller can narrow the scope with the ``scope``
 argument: ``here`` for the current conversation, or the slug or the id of one
 personal workspace of the person.
 
+``sessions`` is the one scope that reads the record of the subagent sessions
+(``store/transcript.py``), and it reads this conversation alone, because the
+session of a side job belongs to the thread that sent it. Every other scope
+reads the messages only, so a session row reaches no other read.
+
 ``Repo.person_conversation_ids`` is the set of a person's private
 conversations, and it leaves out a shared workspace thread already. The store
 query takes the ids this module returns and nothing else, so a row of any
@@ -29,9 +34,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-# Scope: every conversation of the person (the default), and this conversation.
+# Scope: every conversation of the person (the default), this conversation,
+# and the record of the subagent sessions of this conversation.
 SCOPE_ALL = "all"
 SCOPE_HERE = "here"
+SCOPE_SESSIONS = "sessions"
 
 # The ``session_mode`` of a shared place: a group channel, and the channel of a
 # shared workspace (``store/db.py``, ``Repo.create_workspace``).
@@ -40,6 +47,7 @@ SHARED_SESSION_MODE = "shared"
 # What the answer calls each scope.
 HERE_LABEL = "this conversation"
 SHARED_LABEL = "this shared conversation"
+SESSIONS_LABEL = "the subagent sessions of this conversation"
 
 # Why a read in a shared place does not widen.
 SHARED_REFUSAL = (
@@ -59,11 +67,14 @@ class HistoryScope:
 
     ``conversation_ids`` is empty when nothing can be read. ``error`` is the
     one sentence that says why, or None when the scope is simply empty.
+    ``sessions`` is True for the one scope that reads the record of the
+    subagent sessions, and it names this conversation alone.
     """
 
     conversation_ids: list[str]
     label: str
     error: str | None = None
+    sessions: bool = False
 
 
 def is_shared_place(channel: Any) -> bool:
@@ -76,6 +87,12 @@ async def resolve_scope(deps: Any, scope: str | None) -> HistoryScope:
     """The conversations the turn in ``deps`` may read, for ``scope``."""
     asked = (scope or SCOPE_ALL).strip() or SCOPE_ALL
     here = str(deps.conversation.id)
+
+    if asked == SCOPE_SESSIONS:
+        # The record of a subagent session belongs to the thread that sent it,
+        # so this scope is one conversation: another chat of the same person
+        # and a group chat both find nothing of it.
+        return HistoryScope([here], SESSIONS_LABEL, sessions=True)
 
     if is_shared_place(deps.channel):
         if asked in (SCOPE_ALL, SCOPE_HERE):

@@ -16,6 +16,7 @@ from joshua_core.memory.nightly import (
     NightlyReflector,
 )
 from joshua_core.store.models import Person
+from joshua_core.store.transcript import SUB_DIRECTION
 from joshua_shared import layout, wikigit
 from nightly_fakes import (
     FakeIndexer,
@@ -485,6 +486,40 @@ async def test_a_task_or_an_event_is_never_the_person(tmp_path: Path) -> None:
     assert "Joshua: A reminder for the group." in together
     # The group reply to a task has no member speaker, so no member gets it.
     assert "A reminder for the group." not in mine
+
+
+SESSION = "Brief (answer): Compare the two kettles and say which one lasts longer."
+
+
+async def test_a_subagent_session_is_never_the_person(tmp_path: Path) -> None:
+    """The record of a subagent session is a side job of a turn, not a message
+    of the day: the reflection reads no row of it, in a private chat or a
+    group one. Joshua's own reply, which carries whatever he kept of it,
+    stays."""
+    _bootstrap(tmp_path)
+    rows = [
+        row("c1", "in", LONG, T10, turn_id="t1"),
+        row("c1", SUB_DIRECTION, SESSION, T10, turn_id="t1"),
+        row("c1", "out", "The steel one lasts longer.", T10, turn_id="t1"),
+        row("grp", SUB_DIRECTION, SESSION, T11, turn_id="g1", speaker="Alex"),
+        row("grp", "in", LONG, T11, turn_id="g1", speaker="Alex"),
+    ]
+    repo = FakeReflectRepo(
+        people=PEOPLE,
+        rows=rows,
+        conv_meta={
+            "c1": {"session_mode": "per_person", "person_id": "alex", "display_name": "Alex"},
+            "grp": {"session_mode": "shared", "person_id": None, "display_name": None},
+        },
+    )
+    reflector, _, _ = _reflector(tmp_path, repo)
+    buckets, group = await reflector._collect(DAY)
+
+    mine = buckets["alex"].render()
+    together = group.render()
+    for text in (mine, together):
+        assert SESSION not in text
+    assert "Joshua: The steel one lasts longer." in mine
 
 
 async def test_reflection_runs_the_reflection_job_with_the_time_limit(tmp_path: Path) -> None:

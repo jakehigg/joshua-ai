@@ -36,7 +36,13 @@ from joshua_shared.inference import TOOL_SEARCH_KEY, TOOL_SEARCH_ON, ResolvedInf
 from joshua_shared.log import get_logger
 
 from joshua_core import limits
-from joshua_core.engine.types import TOKEN_CAP_ERROR, OnDelta, SubagentRun, TurnResult
+from joshua_core.engine.types import (
+    TOKEN_CAP_ERROR,
+    OnDelta,
+    SessionRecorder,
+    SubagentRun,
+    TurnResult,
+)
 from joshua_core.engine.usage import Usage, UsageMeter
 
 try:  # The SDK is absent in stub mode and in the offline test run.
@@ -517,6 +523,7 @@ async def run_subagent_session(
     max_turns: int,
     max_tokens: int,
     usage_out: list[Usage] | None = None,
+    recorder: SessionRecorder | None = None,
 ) -> SubagentRun:
     """Run one subagent session and return what it wrote.
 
@@ -532,6 +539,9 @@ async def run_subagent_session(
     failure gives a short label in ``SubagentRun.error`` and never the error
     text. When ``usage_out`` is a list, the tokens of the session are appended
     to it.
+
+    With a ``recorder``, each message goes to it as it arrives, so the record
+    of a session that is stopped holds what the session did up to the stop.
     """
     cwd = Path(tempfile.mkdtemp(prefix="joshua-subagent-"))
     options = build_options(
@@ -548,7 +558,7 @@ async def run_subagent_session(
     parts: list[str] = []
     try:
         return await asyncio.wait_for(
-            _subagent_turn(client, brief, inference, meter, max_tokens, parts),
+            _subagent_turn(client, brief, inference, meter, max_tokens, parts, recorder),
             timeout=timeout_s,
         )
     except TimeoutError:
@@ -581,22 +591,29 @@ async def _subagent_turn(
     meter: UsageMeter,
     max_tokens: int,
     parts: list[str],
+    recorder: SessionRecorder | None = None,
 ) -> SubagentRun:
     """Send the brief, let the subagent use its servers, return its text.
 
     ``parts`` collects each text the model wrote, so the caller keeps the last
-    one when a timeout cancels this.
+    one when a timeout cancels this. ``recorder`` takes each message as it
+    arrives, so the record of the session is written while it runs.
     """
     await client.connect()
     await client.query(brief)
     async for msg in client.receive_response():
         meter.note(msg)
         kind = type(msg).__name__
+        if kind == "UserMessage":
+            # A tool result rides on a user message, so the record joins it to
+            # the call that made it by the id of that call.
+            await _record_results(recorder, msg)
         if kind == "AssistantMessage":
             for block in getattr(msg, "content", None) or []:
                 name = getattr(block, "name", None)
                 if name and not getattr(block, "text", None):
                     logger.info({"message": "subagent tool", "tool": str(name)})
+            await _record_assistant(recorder, msg)
             text = _assistant_text(msg)
             if text:
                 parts.append(text)
@@ -872,6 +889,70 @@ def _tool_results(msg: Any) -> dict[str, bool]:
         if use_id:
             results[str(use_id)] = bool(getattr(block, "is_error", False))
     return results
+
+
+def _result_text(content: Any) -> str:
+    """The text of one tool result, whose content is a string or a list of
+    blocks."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for item in content:
+        text = item.get("text") if isinstance(item, dict) else getattr(item, "text", None)
+        if text:
+            parts.append(str(text))
+    return "\n".join(parts)
+
+
+def _tool_result_texts(msg: Any) -> list[dict[str, Any]]:
+    """Each tool result of a user message: the id of its call, its text, and
+    whether the call failed.
+
+    ``_tool_results`` maps the ids to the failures alone; the record of a
+    subagent session needs the text as well.
+    """
+    found: list[dict[str, Any]] = []
+    content = getattr(msg, "content", None)
+    if not isinstance(content, list):
+        return found
+    for block in content:
+        use_id = getattr(block, "tool_use_id", None)
+        if not use_id:
+            continue
+        found.append(
+            {
+                "id": str(use_id),
+                "text": _result_text(getattr(block, "content", None)),
+                "failed": bool(getattr(block, "is_error", False)),
+            }
+        )
+    return found
+
+
+async def _record_assistant(recorder: SessionRecorder | None, msg: Any) -> None:
+    """Hand one text of a subagent, with the tool calls of that message, to the
+    recorder of the session. A recorder that fails logs one warning and never
+    breaks the session."""
+    if recorder is None:
+        return
+    try:
+        await recorder.assistant(_assistant_text(msg), _tool_calls(msg))
+    except Exception as exc:  # noqa: BLE001 — the record never breaks a session
+        logger.warning({"message": "subagent record failed", "error": type(exc).__name__})
+
+
+async def _record_results(recorder: SessionRecorder | None, msg: Any) -> None:
+    """Hand the tool results of one user message to the recorder of the
+    session, on the same terms as :func:`_record_assistant`."""
+    if recorder is None:
+        return
+    for result in _tool_result_texts(msg):
+        try:
+            await recorder.tool_result(result["id"], result["text"], failed=result["failed"])
+        except Exception as exc:  # noqa: BLE001 — the record never breaks a session
+            logger.warning({"message": "subagent record failed", "error": type(exc).__name__})
 
 
 async def _teardown(client: Any) -> None:

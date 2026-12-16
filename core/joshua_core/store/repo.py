@@ -45,14 +45,22 @@ from joshua_core.store.transcript import (
     BLANK_CHARS,
     FAILED_STATUS,
     HEADLINE_OPTIONS,
+    MAX_RESULT_CHARS,
+    PRUNED_RESULT,
+    ROLE_TOOL,
     SILENT_REPLY,
+    SUB_DIRECTION,
+    TOOL_RESULT_DAYS,
     TS_CONFIG,
-    VISIBLE_DIRECTIONS,
     TranscriptHit,
     TranscriptPage,
     TranscriptRow,
+    cut_to,
     decode_cursor,
     page_rows,
+    prune_before,
+    read_directions,
+    session_meta,
     source_label,
 )
 from joshua_core.store.usage_events import UsageEvent
@@ -919,7 +927,8 @@ class Repo:
         thread of one person has one writer.
 
         The rows counted are the ones a thread shows, as ``transcript_page``
-        gives them: a reply that says nothing is left out.
+        gives them: a reply that says nothing and the record of a subagent
+        session are both left out.
         """
         ids = [str(i) for i in conversation_ids]
         if not ids:
@@ -935,6 +944,7 @@ class Repo:
                     ON r.conversation_id = t.conversation_id AND r.person_id = %s
                 WHERE t.conversation_id = ANY(%s::uuid[])
                   AND t.id > COALESCE(r.last_read_turn_id, 0)
+                  AND t.direction <> %s
                   AND NOT (t.direction = 'out' AND btrim(t.content, %s) IN ('', %s))
                   AND NOT (
                       t.direction = 'in'
@@ -945,7 +955,7 @@ class Repo:
                   )
                 GROUP BY t.conversation_id
                 """,
-                (person_id, person_id, ids, BLANK_CHARS, SILENT_REPLY),
+                (person_id, person_id, ids, SUB_DIRECTION, BLANK_CHARS, SILENT_REPLY),
             )
             rows = await cur.fetchall()
         return {str(r["conversation_id"]): int(r["unread"]) for r in rows}
@@ -1230,6 +1240,7 @@ class Repo:
         content: str,
         status: str = "ok",
         meta: dict[str, Any] | None = None,
+        activity: bool = True,
     ) -> int:
         """Insert one transcript row and return its id.
 
@@ -1239,7 +1250,12 @@ class Repo:
         second statement matches the conversation to the workspace of its
         channel, so a conversation of any other channel touches no row. The
         stamp is what the list of the threads orders by, and it leaves the rest
-        of the workspace, ``updated_at`` with it, as it was."""
+        of the workspace, ``updated_at`` with it, as it was.
+
+        ``activity`` false writes the row and no stamp. A row of a subagent
+        session takes it: the record of a side job is not activity of the
+        thread, so the list of the threads stays where it was while one runs.
+        """
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
@@ -1250,14 +1266,15 @@ class Repo:
                 (conversation_id, direction, content, status, Json(meta or {})),
             )
             row = await cur.fetchone()
-            await conn.execute(
-                """
-                UPDATE workspaces w SET last_activity_at = now()
-                FROM conversations c
-                WHERE c.id = %s AND c.channel_id = 'workspace:' || w.id::text
-                """,
-                (conversation_id,),
-            )
+            if activity:
+                await conn.execute(
+                    """
+                    UPDATE workspaces w SET last_activity_at = now()
+                    FROM conversations c
+                    WHERE c.id = %s AND c.channel_id = 'workspace:' || w.id::text
+                    """,
+                    (conversation_id,),
+                )
         return int(row["id"])
 
     async def recent_transcripts(self, since: datetime) -> list[dict[str, Any]]:
@@ -1286,19 +1303,23 @@ class Repo:
         ]
 
     async def transcript_tail(self, conversation_id: str, limit: int = 40) -> list[dict[str, Any]]:
-        """The last ``limit`` transcript rows for a conversation, oldest-first."""
+        """The last ``limit`` transcript rows for a conversation, oldest-first.
+
+        The record of a subagent session is not one of them: it is the work of
+        another session, and a session of the conversation reads it with the
+        ``history`` tools or not at all."""
         async with self._pool.connection() as conn:
             cur = await conn.execute(
                 """
                 SELECT * FROM (
                     SELECT direction, content, status, meta, created_at
                     FROM transcript
-                    WHERE conversation_id = %s
+                    WHERE conversation_id = %s AND direction <> %s
                     ORDER BY created_at DESC
                     LIMIT %s
                 ) t ORDER BY created_at ASC
                 """,
-                (conversation_id, limit),
+                (conversation_id, SUB_DIRECTION, limit),
             )
             rows = await cur.fetchall()
         return [
@@ -1339,7 +1360,12 @@ class Repo:
         return {str(row["id"]): source_label(row) for row in rows}
 
     async def search_transcript(
-        self, conversation_ids: Collection[str], query: str, *, limit: int
+        self,
+        conversation_ids: Collection[str],
+        query: str,
+        *,
+        limit: int,
+        sessions: bool = False,
     ) -> list[TranscriptHit]:
         """Word search over the visible rows of ``conversation_ids``, newest first.
 
@@ -1347,6 +1373,10 @@ class Repo:
         collection or an empty query returns ``[]``. ``query`` is web search
         syntax (``websearch_to_tsquery``): words, ``"a phrase"``, ``or``,
         ``-word``.
+
+        With ``sessions`` the rows of the subagent sessions of those
+        conversations are searched too, and each hit names its session and its
+        role. Without it, no session row ever comes back.
         """
         ids = list(conversation_ids)
         query = (query or "").strip()
@@ -1356,7 +1386,7 @@ class Repo:
             cur = await conn.execute(
                 f"""
                 SELECT t.id, t.conversation_id, t.direction, t.meta->>'speaker' AS speaker,
-                       t.created_at,
+                       t.created_at, t.meta->>'handle' AS handle, t.meta->>'role' AS role,
                        ts_headline('{TS_CONFIG}', t.content, q, %(opts)s) AS snippet
                 FROM transcript t, websearch_to_tsquery('{TS_CONFIG}', %(query)s) AS q
                 WHERE t.conversation_id = ANY(%(ids)s::uuid[])
@@ -1371,7 +1401,7 @@ class Repo:
                     "opts": HEADLINE_OPTIONS,
                     "query": query,
                     "ids": ids,
-                    "dirs": list(VISIBLE_DIRECTIONS),
+                    "dirs": read_directions(sessions),
                     "failed": FAILED_STATUS,
                     "silent": SILENT_REPLY,
                     "ws": BLANK_CHARS,
@@ -1387,6 +1417,8 @@ class Repo:
                 speaker=r.get("speaker"),
                 created_at=r["created_at"],
                 snippet=r["snippet"] or "",
+                handle=r.get("handle"),
+                role=r.get("role"),
             )
             for r in rows
         ]
@@ -1400,6 +1432,7 @@ class Repo:
         cursor: str | None = None,
         max_rows: int,
         max_chars: int,
+        sessions: bool = False,
     ) -> TranscriptPage:
         """The visible rows of ``conversation_ids`` from ``start`` (included) to
         ``end`` (not included), oldest first, one page at a time.
@@ -1408,6 +1441,10 @@ class Repo:
         cursor of the page before. A cursor that names a row of another
         conversation returns an empty page. A row of any other conversation
         is never returned. Raises ``ValueError`` for a cursor that is not valid.
+
+        With ``sessions`` the rows of the subagent sessions of those
+        conversations come too, each with its session and its role. Without
+        it, no session row ever comes back.
         """
         ids = list(conversation_ids)
         after = decode_cursor(cursor)
@@ -1417,7 +1454,8 @@ class Repo:
             cur = await conn.execute(
                 """
                 SELECT t.id, t.conversation_id, t.direction, t.meta->>'speaker' AS speaker,
-                       t.created_at, t.content
+                       t.created_at, t.content, t.meta->>'handle' AS handle,
+                       t.meta->>'role' AS role
                 FROM transcript t
                 WHERE t.conversation_id = ANY(%(ids)s::uuid[])
                   AND t.direction = ANY(%(dirs)s)
@@ -1437,7 +1475,7 @@ class Repo:
                 """,
                 {
                     "ids": ids,
-                    "dirs": list(VISIBLE_DIRECTIONS),
+                    "dirs": read_directions(sessions),
                     "failed": FAILED_STATUS,
                     "silent": SILENT_REPLY,
                     "ws": BLANK_CHARS,
@@ -1456,6 +1494,8 @@ class Repo:
                 speaker=r.get("speaker"),
                 created_at=r["created_at"],
                 content=r["content"],
+                handle=r.get("handle"),
+                role=r.get("role"),
             )
             for r in rows
         ]
@@ -1474,15 +1514,18 @@ class Repo:
 
         A reply that says nothing (``out`` with a blank text or the silent
         marker ``SILENT_REPLY``) is left out, as delivery drops it, so the
-        viewer never shows it. The row stays stored. A failed reply and an
-        event line stay: the viewer shows both.
+        viewer never shows it. The row stays stored. The record of a subagent
+        session is left out as well: the thread shows the call-out of the
+        session and not its messages. A failed reply and an event line stay:
+        the viewer shows both.
         """
         limit = max(1, min(limit, TRANSCRIPT_PAGE_MAX))
         clauses = [
             "conversation_id = %s",
+            "direction <> %s",
             "NOT (direction = 'out' AND btrim(content, %s) IN ('', %s))",
         ]
-        params: list[Any] = [conversation_id, BLANK_CHARS, SILENT_REPLY]
+        params: list[Any] = [conversation_id, SUB_DIRECTION, BLANK_CHARS, SILENT_REPLY]
         if before is not None:
             clauses.append("id < %s")
             params.append(before)
@@ -1881,6 +1924,64 @@ class Repo:
         return await self.add_transcript(
             conversation_id, "inject", text, meta={"source": SUBAGENT_SOURCE}
         )
+
+    async def add_session_message(
+        self,
+        conversation_id: str,
+        handle: str,
+        role: str,
+        content: str,
+        *,
+        person_id: str = "",
+        turn_id: str = "",
+        tool: str = "",
+    ) -> int:
+        """Write one message of a subagent session into the transcript of the
+        thread that sent it, and return the id of the row.
+
+        ``role`` is one of ``store.transcript.SESSION_ROLES``, ``handle`` is
+        the handle of the session, and the row carries the person and the turn
+        the session ran for. The row is a ``sub`` one, so the thread a person
+        scrolls, the unread counts and the daily reflection all leave it out,
+        and the agent of this conversation reads it with the ``history``
+        tools. A long text is cut: the record says what the session did, not
+        everything it read."""
+        return await self.add_transcript(
+            conversation_id,
+            SUB_DIRECTION,
+            cut_to(content, MAX_RESULT_CHARS),
+            meta=session_meta(handle, role, person_id=person_id, turn_id=turn_id, tool=tool),
+            activity=False,
+        )
+
+    async def prune_tool_results(
+        self, *, days: int = TOOL_RESULT_DAYS, now: datetime | None = None
+    ) -> int:
+        """Drop the text of every tool result of a subagent session older than
+        ``days``, and return how many rows changed.
+
+        The row stays, with ``PRUNED_RESULT`` in place of the text, so the
+        record still says which tool ran and what it was asked. The brief, the
+        texts of the subagent, and the outcome stay as long as the transcript
+        does."""
+        cutoff = prune_before(now or datetime.now(UTC), days)
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE transcript SET content = %(note)s
+                WHERE direction = %(sub)s
+                  AND meta->>'role' = %(role)s
+                  AND created_at < %(cutoff)s
+                  AND content <> %(note)s
+                """,
+                {
+                    "note": PRUNED_RESULT,
+                    "sub": SUB_DIRECTION,
+                    "role": ROLE_TOOL,
+                    "cutoff": cutoff,
+                },
+            )
+        return int(cur.rowcount)
 
     async def unseen_chat_rows(self, conversation_id: str) -> list[dict[str, Any]]:
         """The rows from normal chat that no block has shown yet, oldest first."""

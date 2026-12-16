@@ -127,6 +127,10 @@ CREATE INDEX IF NOT EXISTS idx_transcript_created ON transcript (created_at DESC
 -- must equal `store/transcript.py::TS_CONFIG`.
 CREATE INDEX IF NOT EXISTS idx_transcript_fts
     ON transcript USING gin (to_tsvector('english', content));
+-- The record of the subagent sessions, which `Repo.prune_tool_results` walks
+-- by age at the end of each session.
+CREATE INDEX IF NOT EXISTS idx_transcript_sub
+    ON transcript (created_at) WHERE direction = 'sub';
 
 -- What a person has read of a conversation. `last_read_turn_id` is the id of
 -- the newest transcript row they have seen, so the rows after it are their
