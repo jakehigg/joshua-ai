@@ -120,8 +120,12 @@ async def test_a_new_document_gets_defaults_and_server_fields(gateway, data_root
         "created": STAMP,
         "updated": STAMP,
     }
-    assert as_json(read)["numbered_body"] == "1\t# Week\n2\t\n3\tSoup on Monday.\n4\t"
-    assert as_json(read)["lines"] == 4
+    # The read numbers the whole file: line 1 is the opening ``---``, so a line
+    # number of a read is the line number an edit takes.
+    numbered = as_json(read)["numbered_document"]
+    assert numbered.startswith(" 1\t---\n 2\ttitle: Meal plan\n")
+    assert numbered.endswith("10\t---\n11\t# Week\n12\t\n13\tSoup on Monday.\n14\t")
+    assert as_json(read)["lines"] == 14
     assert "body" not in as_json(read)
     text = (docs(data_root) / "alex" / "meal-plan.md").read_text()
     assert text.startswith("---\ntitle: Meal plan\n")
@@ -461,6 +465,19 @@ async def write_party(app, body: str = LONG, path: str = "documents/alex/party.m
     )
 
 
+def line_no(file: Path, text: str) -> int:
+    """The number of the first line of ``file`` that holds ``text``, counting
+    the whole file, so line 1 is the opening ``---``."""
+    lines = file.read_text().split("\n")
+    return next(number for number, line in enumerate(lines, start=1) if text in line)
+
+
+def front_text(file: Path) -> str:
+    """The frontmatter of ``file``, the opening and the closing ``---`` included."""
+    lines = file.read_text().split("\n")
+    return "\n".join(lines[: lines.index("---", 1) + 1])
+
+
 async def test_an_edit_replaces_one_match_and_leaves_every_other_byte(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
@@ -492,8 +509,10 @@ async def test_an_edit_replaces_one_match_and_leaves_every_other_byte(gateway, d
 async def test_a_match_that_is_not_unique_is_refused_with_each_line(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
     async with lifespan(app):
         await write_party(app, "# Plan\nBuy milk\nBuy eggs\nBuy milk later\n")
+        first, second = line_no(file, "Buy milk"), line_no(file, "Buy milk later")
         res = await call(
             app, "edit_document", {"path": path, "old_string": "Buy milk", "new_string": "Buy oats"}
         )
@@ -501,7 +520,7 @@ async def test_a_match_that_is_not_unique_is_refused_with_each_line(gateway, dat
     assert res.is_error is True
     text = res.content[0].text
     assert "matches 2 times" in text
-    assert 'line 2 "Buy milk"' in text and 'line 4 "Buy milk later"' in text
+    assert f'line {first} "Buy milk"' in text and f'line {second} "Buy milk later"' in text
     assert "replace_all: true" in text
     assert read["body"] == "# Plan\nBuy milk\nBuy eggs\nBuy milk later\n"
 
@@ -509,8 +528,10 @@ async def test_a_match_that_is_not_unique_is_refused_with_each_line(gateway, dat
 async def test_a_match_that_is_not_found_names_the_nearest_line(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
     async with lifespan(app):
         await write_party(app, "# Plan\nBuy milk\nBuy eggs\n")
+        nearest = line_no(file, "Buy milk")
         res = await call(
             app, "edit_document", {"path": path, "old_string": "Buy mlk", "new_string": "Buy oats"}
         )
@@ -520,7 +541,7 @@ async def test_a_match_that_is_not_found_names_the_nearest_line(gateway, data_ro
             {"path": "documents/alex/none.md", "old_string": "x", "new_string": "y"},
         )
     assert res.is_error is True
-    assert 'the closest line is 2: "Buy milk"' in res.content[0].text
+    assert f'the closest line is {nearest}: "Buy milk"' in res.content[0].text
     assert empty.is_error is True and "not found" in empty.content[0].text
 
 
@@ -601,20 +622,24 @@ async def test_an_edit_of_an_html_artifact_keeps_its_frontmatter(gateway, data_r
 async def test_a_line_range_edit_replaces_those_lines_only(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
     async with lifespan(app):
         await write_party(app, "one\ntwo\nthree\nfour\n")
+        two, three = line_no(file, "two"), line_no(file, "three")
         res = await call(
             app,
             "edit_document",
-            {"path": path, "start_line": 2, "end_line": 3, "new_string": "TWO"},
+            {"path": path, "start_line": two, "end_line": three, "new_string": "TWO"},
         )
         read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
         gone = await call(
-            app, "edit_document", {"path": path, "start_line": 2, "end_line": 2, "new_string": ""}
+            app,
+            "edit_document",
+            {"path": path, "start_line": two, "end_line": two, "new_string": ""},
         )
         after = as_json(await call(app, "read_document", {"path": path, "plain": True}))
     assert res.is_error is False, res.content[0].text
-    assert as_json(res)["edit"] == "lines 2-3"
+    assert as_json(res)["edit"] == f"lines {two}-{three}"
     assert read["body"] == "one\nTWO\nfour\n"
     assert gone.is_error is False and after["body"] == "one\nfour\n"
 
@@ -623,8 +648,8 @@ async def test_a_line_range_edit_replaces_those_lines_only(gateway, data_root):
     ("args", "words"),
     [
         ({"old_string": "one", "start_line": 1, "end_line": 1}, "not both"),
-        ({"start_line": 2, "end_line": 9}, "end_line is from 1 to 3"),
-        ({"start_line": 3, "end_line": 2}, "before start_line"),
+        ({"start_line": 2, "end_line": 99}, "end_line is from 1 to 15"),
+        ({"start_line": 14, "end_line": 13}, "before start_line"),
         ({"start_line": "2", "end_line": 2}, "start_line is a line number"),
         ({"old_string": "one", "new_string": "one"}, "are the same"),
         ({"old_string": ""}, "old_string is the text to replace"),
@@ -641,74 +666,7 @@ async def test_a_bad_edit_is_refused(gateway, data_root, args, words):
     assert read["body"] == "one\ntwo\n"
 
 
-async def test_an_edit_never_writes_frontmatter(gateway, data_root):
-    app = gateway(both_yaml())
-    path = "documents/alex/party.md"
-    async with lifespan(app):
-        await write_party(app, "one\ntwo\n")
-        res = await call(
-            app,
-            "edit_document",
-            {"path": path, "old_string": "one", "new_string": "---\ntitle: Mine\n---\none"},
-        )
-        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
-    assert res.is_error is True and "never writes frontmatter" in res.content[0].text
-    assert read["body"] == "one\ntwo\n"
-    assert read["frontmatter"]["title"] == "Party"
-
-
-# -- an edit of the frontmatter ----------------------------------------------
-
-
-async def test_an_edit_of_the_fields_alone_keeps_the_body(gateway, data_root):
-    app = gateway(both_yaml())
-    path = "documents/alex/party.md"
-    file = docs(data_root) / "alex" / "party.md"
-    async with lifespan(app):
-        await write_party(app)
-        before = file.read_text()
-        res = await call(app, "edit_document", {"path": path, "title": "The June party"})
-        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
-    assert res.is_error is False, res.content[0].text
-    assert as_json(res)["edit"] == "set title"
-    assert as_json(res)["replacements"] == 0
-    # The title changed, and every byte of the body is the one that was there.
-    assert file.read_text() == before.replace("title: Party\n", "title: The June party\n")
-    assert read["body"] == LONG
-    assert read["frontmatter"]["title"] == "The June party"
-    assert read["frontmatter"]["tags"] == ["party"]
-
-
-@needs_git
-async def test_an_edit_of_the_body_and_a_field_is_one_version(gateway, data_root):
-    app = gateway(both_yaml())
-    path = "documents/alex/party.md"
-    async with lifespan(app):
-        await write_party(app, "one\ntwo\n")
-        res = await call(
-            app,
-            "edit_document",
-            {
-                "path": path,
-                "old_string": "one",
-                "new_string": "ONE",
-                "title": "The June party",
-                "status": "active",
-            },
-        )
-        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
-    assert res.is_error is False, res.content[0].text
-    assert as_json(res)["edit"] == "1 replacement, set title, status"
-    assert read["body"] == "ONE\ntwo\n"
-    assert read["frontmatter"]["title"] == "The June party"
-    assert read["frontmatter"]["status"] == "active"
-    assert git_log(docs(data_root), "--", "alex/party.md").splitlines() == [
-        "edit_document: alex/party.md (1 replacement, set title, status)|Joshua",
-        "write_document: alex/party.md|Joshua",
-    ]
-
-
-async def test_an_edit_with_no_body_change_and_no_field_is_refused(gateway, data_root):
+async def test_an_edit_with_neither_form_is_refused(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
     async with lifespan(app):
@@ -718,21 +676,183 @@ async def test_an_edit_with_no_body_change_and_no_field_is_refused(gateway, data
     text = res.content[0].text
     assert "give what to change" in text
     assert "old_string with new_string" in text and "start_line with end_line" in text
-    assert "title, status, tags, summary, or scripts" in text
 
 
-async def test_an_edit_refuses_scripts_on_a_markdown_document(gateway, data_root):
+# -- an edit of the frontmatter ----------------------------------------------
+
+
+async def test_an_edit_of_the_title_line_changes_the_title_and_keeps_the_body(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app)
+        before = file.read_text()
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "title: Party", "new_string": "title: The June party"},
+        )
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["edit"] == "1 replacement"
+    # The title changed, and every byte of the body is the one that was there.
+    assert file.read_text() == before.replace("title: Party\n", "title: The June party\n")
+    assert read["body"] == LONG
+    assert read["frontmatter"]["title"] == "The June party"
+    assert read["frontmatter"]["tags"] == ["party"]
+
+
+async def test_an_edit_of_the_body_keeps_the_frontmatter_byte_for_byte(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app)
+        front = front_text(file)
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "Mia orders the cake", "new_string": "Mia bakes the cake"},
+        )
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert front_text(file) == front
+    assert read["body"] == LONG.replace("Mia orders the cake", "Mia bakes the cake")
+
+
+@needs_git
+async def test_one_call_changes_a_frontmatter_line_and_a_body_line(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/party.md"
     async with lifespan(app):
+        await write_party(app, "Party at six.\n")
+        res = await call(
+            app,
+            "edit_document",
+            {
+                "path": path,
+                "old_string": "Party",
+                "new_string": "Gathering",
+                "replace_all": True,
+                "message": "one word, the title and the body",
+            },
+        )
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["replacements"] == 2
+    assert as_json(res)["edit"] == "2 replacements"
+    assert read["frontmatter"]["title"] == "Gathering"
+    assert read["body"] == "Gathering at six.\n"
+    # One call, one version.
+    assert git_log(docs(data_root), "--", "alex/party.md").splitlines() == [
+        "edit_document: alex/party.md (2 replacements)|Joshua",
+        "write_document: alex/party.md|Joshua",
+    ]
+
+
+async def test_an_edit_that_leaves_the_frontmatter_unparseable_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
         await write_party(app, "one\ntwo\n")
-        res = await call(app, "edit_document", {"path": path, "scripts": True})
+        before = file.read_text()
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "title: Party", "new_string": "title: [Party"},
+        )
+        no_open = await call(
+            app, "edit_document", {"path": path, "start_line": 1, "end_line": 1, "new_string": ""}
+        )
+        no_close = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "---\none", "new_string": "one"},
+        )
+    assert res.is_error is True
+    # The reason, and the line of the fault.
+    assert "the frontmatter is not valid YAML" in res.content[0].text
+    assert res.content[0].text.startswith("line 3: ")
+    assert no_open.is_error is True
+    assert "line 1 is no longer the opening ---" in no_open.content[0].text
+    assert no_close.is_error is True
+    assert "no closing --- line" in no_close.content[0].text
+    # Nothing is written: the document is the one that was there.
+    assert file.read_text() == before
+
+
+async def test_an_edit_that_leaves_the_frontmatter_without_fields_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        before = file.read_text()
+        close = before.split("\n").index("---", 1) + 1
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "start_line": 2, "end_line": close - 1, "new_string": "- a\n- b"},
+        )
+    assert res.is_error is True
+    assert "the frontmatter is not a mapping" in res.content[0].text
+    # The two lines the edit leaves, and the closing ``---`` on line 4.
+    assert "line 1 to line 4" in res.content[0].text
+    assert file.read_text() == before
+
+
+async def test_an_edit_that_sets_a_status_outside_the_four_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        before = file.read_text()
+        status_line = line_no(file, "status: draft")
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "status: draft", "new_string": "status: done"},
+        )
+        ok = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "status: draft", "new_string": "status: final"},
+        )
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is True
+    assert f"line {status_line}: status is one of draft, active, final, archived" in (
+        res.content[0].text
+    )
+    assert before == file.read_text().replace("status: final", "status: draft")
+    assert ok.is_error is False and read["frontmatter"]["status"] == "final"
+
+
+async def test_an_edit_that_sets_scripts_on_a_markdown_document_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        before = file.read_text()
+        res = await call(
+            app,
+            "edit_document",
+            {
+                "path": path,
+                "old_string": "status: draft",
+                "new_string": "status: draft\nscripts: true",
+            },
+        )
         read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
     assert res.is_error is True and "scripts is for an HTML artifact" in res.content[0].text
     assert "scripts" not in read["frontmatter"]
+    assert file.read_text() == before
 
 
-async def test_an_edit_of_a_field_keeps_the_scripts_of_an_artifact(gateway, data_root):
+async def test_an_edit_of_an_artifact_keeps_its_scripts(gateway, data_root):
     app = gateway(both_yaml())
     path = "documents/alex/mockup.html"
     body = "<p>hi</p><script>document.title='x'</script>"
@@ -742,14 +862,62 @@ async def test_an_edit_of_a_field_keeps_the_scripts_of_an_artifact(gateway, data
             "write_document",
             {"path": path, "body": body, "title": "Mockup", "kind": "artifact", "scripts": True},
         )
-        res = await call(app, "edit_document", {"path": path, "status": "final"})
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": "status: draft", "new_string": "status: final"},
+        )
         read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
     assert res.is_error is False, res.content[0].text
-    assert as_json(res)["edit"] == "set status"
     assert read["frontmatter"]["scripts"] is True
     assert read["frontmatter"]["status"] == "final"
     assert read["body"] == body
     assert "scripts: true" in (docs(data_root) / "alex" / "mockup.html").read_text()
+
+
+@pytest.mark.parametrize("field", ["author", "created", "updated"])
+async def test_an_edit_never_changes_a_field_of_the_server(gateway, data_root, field):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        before = file.read_text()
+        old = next(line for line in before.split("\n") if line.startswith(f"{field}:"))
+        res = await call(
+            app,
+            "edit_document",
+            {"path": path, "old_string": old, "new_string": f"{field}: mia"},
+        )
+    assert res.is_error is True
+    assert f"line {line_no(file, old)}: an edit never changes {field}" in res.content[0].text
+    assert file.read_text() == before
+
+
+async def test_a_line_number_of_a_read_is_the_line_number_of_an_edit(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "# The party\nMia orders the cake.\n")
+        read = as_json(await call(app, "read_document", {"path": path}))
+        numbered = read["numbered_document"].split("\n")
+        wanted = next(line for line in numbered if "Mia orders the cake." in line)
+        number = int(wanted.split("\t")[0])
+        res = await call(
+            app,
+            "edit_document",
+            {
+                "path": path,
+                "start_line": number,
+                "end_line": number,
+                "new_string": "Mia bakes the cake.",
+            },
+        )
+        after = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert numbered[0] == f"{' ' * (len(str(read['lines'])) - 1)}1\t---"
+    assert res.is_error is False, res.content[0].text
+    assert after["body"] == "# The party\nMia bakes the cake.\n"
+    assert after["frontmatter"]["title"] == "Party"
 
 
 # -- a write of the frontmatter alone ----------------------------------------
@@ -1504,10 +1672,28 @@ def test_the_edit_helpers():
     assert store.match_lines(body, "gamma") == []
     assert store.nearest_line(body, "beta the second") == (2, "beta")
     assert store.nearest_line("\n\n", "x") is None
-    assert store.edit_body(body, "beta", "gamma", False) == ("alpha\ngamma\nalpha\n", 1)
-    assert store.edit_body(body, "alpha", "gamma", True) == ("gamma\nbeta\ngamma\n", 2)
+    assert store.edit_text(body, "beta", "gamma", False) == ("alpha\ngamma\nalpha\n", 1)
+    assert store.edit_text(body, "alpha", "gamma", True) == ("gamma\nbeta\ngamma\n", 2)
     assert store.replace_lines(body, 1, 2, "one\ntwo") == "one\ntwo\nalpha\n"
     assert store.excerpt("x" * 100).endswith("…")
+
+
+def test_the_frontmatter_helpers():
+    text = "---\ntitle: T\nstatus: draft\n---\nbody\n"
+    assert store.front_block(text) == (["title: T", "status: draft"], 4)
+    assert store.key_line(["title: T", "status: draft"], "status") == 3
+    assert store.key_line(["title: T"], "updated") == 1
+    assert store.check_front(text, {}, "markdown") is None
+    with pytest.raises(store.DocumentError):
+        store.front_block("title: T\n")
+    with pytest.raises(store.DocumentError):
+        store.check_front(text, {"status": "draft", "author": "alex"}, "markdown")
+    # ``updated`` goes in before the closing ``---`` when there is none yet.
+    assert store.set_updated(text, STAMP) == (
+        f"---\ntitle: T\nstatus: draft\nupdated: '{STAMP}'\n---\nbody\n"
+    )
+    stamped = store.set_updated(text.replace("status: draft", "updated: x"), STAMP)
+    assert stamped == f"---\ntitle: T\nupdated: '{STAMP}'\n---\nbody\n"
 
 
 def test_a_resolution_keeps_every_other_line(tmp_path):

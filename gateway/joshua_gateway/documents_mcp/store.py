@@ -1,5 +1,6 @@
 """The writes of the documents server: the frontmatter it writes, the fields a
-caller sets, the edit of a body, and the resolution of a comment.
+caller sets, the edit of a document, the check of the file an edit leaves, and
+the resolution of a comment.
 
 ``viewer_docstore`` is the one reader of the documents and their comments
 files; this module only writes. A document is a YAML frontmatter block, then
@@ -38,6 +39,9 @@ FIELD_ORDER = (
     "updated",
     "promoted_to",
 )
+
+# The frontmatter keys the server owns. An edit never changes one of them.
+SERVER_FIELDS = ("author", "created", "updated")
 
 MAX_TITLE = 200
 MAX_SUMMARY = 300
@@ -141,16 +145,17 @@ def tags_of(value: Any) -> list[str] | None:
     return list(dict.fromkeys(tags))
 
 
-# -- an edit of the body ------------------------------------------------------
+# -- an edit of the document --------------------------------------------------
 
 
-def numbered(body: str) -> str:
-    """``body`` with the number of each line before it, from 1, after a tab.
+def numbered(text: str) -> str:
+    """``text`` with the number of each line before it, from 1, after a tab.
 
-    The lines are the lines a comment counts (``Document.body_lines``), so a
-    line number of a comment and a line number here name the same line.
+    ``read_document`` numbers the whole file, so line 1 is the opening ``---``
+    of the frontmatter and a line number of a read is the line number
+    ``edit_document`` takes.
     """
-    lines = body.split("\n")
+    lines = text.split("\n")
     width = len(str(len(lines)))
     return "\n".join(f"{number:>{width}}\t{line}" for number, line in enumerate(lines, start=1))
 
@@ -161,8 +166,8 @@ def excerpt(text: str) -> str:
     return one if len(one) <= MAX_EXCERPT else one[: MAX_EXCERPT - 1] + "…"
 
 
-def match_lines(body: str, old_string: str) -> list[int]:
-    """The line number of each match of ``old_string`` in ``body``, from 1.
+def match_lines(text: str, old_string: str) -> list[int]:
+    """The line number of each match of ``old_string`` in ``text``, from 1.
 
     The matches are the ones ``str.replace`` makes: left to right, and never
     overlapping.
@@ -170,19 +175,20 @@ def match_lines(body: str, old_string: str) -> list[int]:
     out: list[int] = []
     start = 0
     while True:
-        found = body.find(old_string, start)
+        found = text.find(old_string, start)
         if found < 0:
             return out
-        out.append(body.count("\n", 0, found) + 1)
+        out.append(text.count("\n", 0, found) + 1)
         start = found + max(len(old_string), 1)
 
 
-def nearest_line(body: str, old_string: str) -> tuple[int, str] | None:
-    """The line of ``body`` that looks most like the first line of
-    ``old_string``, with its number, or None when the body has no text."""
+def nearest_line(text: str, old_string: str) -> tuple[int, str] | None:
+    """The line of ``text`` that looks most like the first line of
+    ``old_string``, with its number, or None when the text has no line with
+    anything on it."""
     wanted = " ".join(old_string.split("\n", 1)[0].split())
     best: tuple[float, int, str] | None = None
-    for number, line in enumerate(body.split("\n"), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
         text = " ".join(line.split())
         if not text:
             continue
@@ -192,12 +198,13 @@ def nearest_line(body: str, old_string: str) -> tuple[int, str] | None:
     return None if best is None else (best[1], best[2])
 
 
-def edit_body(body: str, old_string: Any, new_string: Any, replace_all: bool) -> tuple[str, int]:
-    """``body`` with ``old_string`` replaced by ``new_string``, and the count.
+def edit_text(text: str, old_string: Any, new_string: Any, replace_all: bool) -> tuple[str, int]:
+    """``text`` with ``old_string`` replaced by ``new_string``, and the count.
 
     One match is replaced. A match that is not unique is refused, with the
     line of each match, unless ``replace_all``. A match that is not found is
-    refused, with the closest line the body does hold.
+    refused, with the closest line the document does hold. ``text`` is the
+    whole file, so a line of the frontmatter is one more line to match.
     """
     if not isinstance(old_string, str) or not old_string:
         raise DocumentError("old_string is the text to replace, copied from the document")
@@ -205,20 +212,20 @@ def edit_body(body: str, old_string: Any, new_string: Any, replace_all: bool) ->
         raise DocumentError("new_string is the text that replaces old_string")
     if old_string == new_string:
         raise DocumentError("old_string and new_string are the same: nothing to change")
-    hits = match_lines(body, old_string)
+    hits = match_lines(text, old_string)
     if not hits:
-        nearest = nearest_line(body, old_string)
+        nearest = nearest_line(text, old_string)
         where = (
-            "the body of the document is empty"
+            "the document is empty"
             if nearest is None
             else f'the closest line is {nearest[0]}: "{excerpt(nearest[1])}"'
         )
         raise DocumentError(
-            f"old_string is not in the body of the document: {where}. Copy the text from "
+            f"old_string is not in the document: {where}. Copy the text from "
             "read_document, with its spaces and its case."
         )
     if len(hits) > 1 and not replace_all:
-        lines = body.split("\n")
+        lines = text.split("\n")
         where = ", ".join(
             f'line {number} "{excerpt(lines[number - 1])}"' for number in hits[:MAX_MATCHES]
         )
@@ -227,15 +234,16 @@ def edit_body(body: str, old_string: Any, new_string: Any, replace_all: bool) ->
             f"old_string matches {len(hits)} times: {where}{more}. Give more of the text "
             "around it, so one match is left, or set replace_all: true."
         )
-    return body.replace(old_string, new_string), len(hits)
+    return text.replace(old_string, new_string), len(hits)
 
 
-def replace_lines(body: str, start_line: Any, end_line: Any, new_string: Any) -> str:
-    """``body`` with the lines ``start_line`` to ``end_line`` replaced by
-    ``new_string``. An empty ``new_string`` removes the lines."""
+def replace_lines(text: str, start_line: Any, end_line: Any, new_string: Any) -> str:
+    """``text`` with the lines ``start_line`` to ``end_line`` replaced by
+    ``new_string``. An empty ``new_string`` removes the lines. The lines count
+    the whole file, so line 1 is the opening ``---``."""
     if not isinstance(new_string, str):
         raise DocumentError("new_string is the text that replaces the lines")
-    lines = body.split("\n")
+    lines = text.split("\n")
     start = _line_number(start_line, "start_line", len(lines))
     end = _line_number(end_line, "end_line", len(lines))
     if end < start:
@@ -248,8 +256,100 @@ def _line_number(value: Any, name: str, count: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise DocumentError(f"{name} is a line number, from 1")
     if not 1 <= value <= count:
-        raise DocumentError(f"{name} is from 1 to {count}: the body has {count} lines")
+        raise DocumentError(f"{name} is from 1 to {count}: the document has {count} lines")
     return value
+
+
+# -- the file an edit leaves --------------------------------------------------
+
+
+def front_block(text: str) -> tuple[list[str], int]:
+    """The frontmatter lines of ``text`` and the line of its closing ``---``.
+
+    The lines are the ones between the two ``---``, and a line number counts
+    the whole file, so line 1 is the opening ``---``. Raises ``DocumentError``
+    when the block does not open on line 1 or is never closed.
+    """
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        raise DocumentError(
+            "line 1 is no longer the opening --- of the frontmatter: a document keeps its "
+            "frontmatter block"
+        )
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            return lines[1:index], index + 1
+    raise DocumentError(
+        "the frontmatter has no closing --- line: a document keeps its frontmatter block"
+    )
+
+
+def key_line(block: list[str], key: str) -> int:
+    """The line of ``key:`` in a frontmatter ``block``, counting the whole file.
+
+    1, the line of the opening ``---``, when the block holds no such key.
+    """
+    for number, line in enumerate(block, start=2):
+        if line.startswith(f"{key}:"):
+            return number
+    return 1
+
+
+def check_front(text: str, before: dict[str, Any], fmt: str) -> None:
+    """Refuse the file an edit leaves when its frontmatter is not valid.
+
+    The block stays well formed and parses as a mapping, ``status`` is one of
+    ``STATUSES``, ``scripts: true`` is on an HTML document only, and the
+    fields the server owns are the ones ``before`` holds. Each message names
+    the line of the fault.
+    """
+    block, close = front_block(text)
+    try:
+        data = yaml.safe_load("\n".join(block))
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        where = f"line {mark.line + 2}" if mark is not None else f"line 1 to line {close}"
+        problem = getattr(exc, "problem", None) or "it does not parse"
+        raise DocumentError(f"{where}: the frontmatter is not valid YAML: {problem}") from exc
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise DocumentError(
+            f"line 1 to line {close}: the frontmatter is not a mapping: each line of it is "
+            "a field, such as title: Party plan"
+        )
+    status = data.get("status")
+    if status is not None and status not in STATUSES:
+        raise DocumentError(
+            f"line {key_line(block, 'status')}: status is one of {', '.join(STATUSES)}"
+        )
+    if data.get("scripts") is True and fmt != "html":
+        raise DocumentError(
+            f"line {key_line(block, 'scripts')}: scripts is for an HTML artifact, and this "
+            "document is markdown"
+        )
+    for key in SERVER_FIELDS:
+        if plain(data.get(key)) != plain(before.get(key)):
+            raise DocumentError(
+                f"line {key_line(block, key)}: an edit never changes {key}: the server owns "
+                f"{', '.join(SERVER_FIELDS)}, and sets updated itself on the write"
+            )
+
+
+def set_updated(text: str, when: str) -> str:
+    """``text`` with ``updated`` set to ``when``, and every other byte as it is.
+
+    The key goes in before the closing ``---`` when the frontmatter has none.
+    """
+    line = yaml.safe_dump({"updated": when}, sort_keys=False, allow_unicode=True).strip("\n")
+    lines = text.split("\n")
+    block, close = front_block(text)
+    number = key_line(block, "updated")
+    if number == 1:
+        lines.insert(close - 1, line)
+    else:
+        lines[number - 1] = line
+    return "\n".join(lines)
 
 
 # -- comments ----------------------------------------------------------------
