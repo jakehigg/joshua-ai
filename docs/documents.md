@@ -98,6 +98,28 @@ Joshua gives the title, the kind, the status, the tags, the summary, and
 `created`, `updated`, and `promoted_to`, and nobody can write them by hand.
 Without a `summary`, the first paragraph of the body is the summary.
 
+### How Joshua changes one
+
+Two calls write a document, and each one sends only what changes:
+
+- `edit_document` changes any line of a document that exists, in the
+  frontmatter or in the body. It replaces one match of a string, every match,
+  or a range of lines, anywhere in the file, so `title: Party plan` is one
+  more line to match. A line number counts the whole file, as the read of a
+  document numbers it: line 1 is the opening `---`.
+- `write_document` makes a new document or replaces one whole. With no `body`
+  it changes the frontmatter of a document that exists, and it also takes the
+  kind. A new document needs a body.
+
+So a change of the title of a long plan sends the title line, and a change of
+one line of the body sends that line.
+
+Joshua gets each refusal with the reason and the line, and a refused edit
+writes nothing. An edit keeps the frontmatter a well formed block of fields,
+the status one of the four, and `scripts: true` on an HTML document alone.
+`author`, `created`, and `updated` are the server's: an edit that changes one
+of them is refused, and the server sets `updated` itself on each write.
+
 ## Artifacts
 
 An artifact is a document of kind `artifact`: a thing to look at more than
@@ -126,7 +148,7 @@ on a tablet. The same button and `Escape` leave full screen.
 An HTML artifact runs its own inline script when its frontmatter says
 `scripts: true`. So a mockup with four screens switches screen on a click, and
 a small calculator answers. Ask Joshua for it: "make the screens of the mockup
-clickable". Joshua sets the field with `write_document`.
+clickable". Joshua sets the field with `edit_document`.
 
 The sandbox and the policy of the frame do not change for such an artifact:
 
@@ -219,9 +241,12 @@ same history as the document. A comment that an event holds carries
 
 ## Versions
 
-Each write of a document is one version. `/data/documents` is a git
-repository of its own, and each write is one commit by Joshua. A comment is
-a commit too.
+Each write of a document is one version, and so is each edit of a part of
+it. `/data/documents` is a git repository of its own, and each write is one
+commit by Joshua. The message of an edit says what it changed, such as
+`edit_document: alex/party.md (2 replacements)`, and the message of
+a write of the frontmatter alone names the fields, such as
+`write_document: alex/party.md (set title)`. A comment is a commit too.
 
 In the viewer, the `Versions` fold of a document lists its versions, the
 newest first. Click one to read the document as it was. An old version is
@@ -297,8 +322,9 @@ The `documents` server gives Joshua these tools, for a member only:
 | Tool | What it does |
 |---|---|
 | `list_documents` | lists your documents and the shared ones, with a filter on the owner, the kind, the status, or a tag |
-| `read_document` | gives the frontmatter, the body, and the count of open comments |
-| `write_document` | makes a document, or changes one. Each write is one version. |
+| `read_document` | gives the frontmatter, the whole file with a line number on each line, and the count of open comments |
+| `edit_document` | changes any line of a document that exists, in the frontmatter or in the body, by one match of a string, every match, or a range of lines. Each edit is one version. |
+| `write_document` | makes a document, replaces one whole, or, with no `body`, changes the frontmatter alone. Each write is one version. |
 | `set_document_status` | sets `draft`, `active`, `final`, or `archived` |
 | `search_documents` | finds the documents that hold some words |
 | `promote_document` | writes a wiki page from a document, and archives the document |

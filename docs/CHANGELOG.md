@@ -6,6 +6,37 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua changes a part of a document.** `edit_document` replaces one match
+  of a string, every match with `replace_all`, or a range of lines, so a one
+  word change to a long plan costs one short call instead of the whole body.
+  It reaches every line of the file, the frontmatter included, so the same
+  call changes the title and a line of the body, and a field that is new
+  tomorrow needs no new argument. A match that is not unique is refused with
+  the line of each match, and a match that is not found is refused with the
+  closest line, so Joshua can correct the call without reading the document
+  again. A refused edit writes nothing, and names the reason and the line:
+  the frontmatter stays a well formed block, the status is one of the four,
+  `scripts: true` is on an HTML document only, and `author`, `created`, and
+  `updated` stay the server's. `read_document` gives the whole file with a
+  line number on each line, and the plain body with `plain: true`, so a line
+  number of a read is the line number an edit takes. Each edit is one
+  version, and its message says what it changed. `write_document` still makes
+  a new document and replaces one whole, and a call with no `body` changes
+  the title, the status, the tags, or the summary of a document that exists
+  and keeps the body as it is.
+  See [documents.md](documents.md#the-tools-of-joshua).
+- **An HTML artifact answers a click.** `write_document` takes `scripts`, so
+  Joshua marks an artifact whose inline script must run: a mockup that
+  switches screen, a small calculator. The viewer already ran the script of a
+  document with `scripts: true`, but no tool could set the field, so no
+  artifact had it. The sandbox and the content policy of the frame do not
+  change: the script is inline and from the file, the frame has an opaque
+  origin, and the artifact reaches no network, opens no window, submits no
+  form, and navigates no page above it. `scripts: true` is refused on a
+  document that is not HTML, and an artifact that holds text from an outside
+  source gets no scripts. The ⓘ over the frame now says whether the artifact
+  runs code in the artifact panel of the chat as well as on the page of the
+  document. See [documents.md](documents.md#an-artifact-that-answers-a-click).
 - **A subagent session is on the record.** A side job ended with its short
   report and nothing else, so whatever it read, called and decided was gone
   with the session. Each session now writes itself into the transcript of the
@@ -19,18 +50,6 @@ with the images and the packaged chart, are at
   reads changes. A row keeps the retention of the transcript, and the text of
   a tool result is dropped after seven days with the row and the name of the
   tool kept. See [subagent.md](subagent.md#the-record-of-a-session).
-- **An HTML artifact answers a click.** `write_document` takes `scripts`, so
-  Joshua marks an artifact whose inline script must run: a mockup that
-  switches screen, a small calculator. The viewer already ran the script of a
-  document with `scripts: true`, but no tool could set the field, so no
-  artifact had it. The sandbox and the content policy of the frame do not
-  change: the script is inline and from the file, the frame has an opaque
-  origin, and the artifact reaches no network, opens no window, submits no
-  form, and navigates no page above it. `scripts: true` is refused on a
-  document that is not HTML, and an artifact that holds text from an outside
-  source gets no scripts. The ⓘ over the frame now says whether the artifact
-  runs code in the artifact panel of the chat as well as on the page of the
-  document. See [documents.md](documents.md#an-artifact-that-answers-a-click).
 
 ## 0.5.0 - 2026-12-04
 

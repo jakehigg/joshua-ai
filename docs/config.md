@@ -1061,11 +1061,37 @@ Tools:
   `include_archived` or `status: archived`. An item has `path`, `title`,
   `kind`, `status`, `tags`, `summary`, `author`, `updated`, `assignment`,
   and `open_comments`.
-- `read_document(path)`: the frontmatter, the body, and `open_comments`.
+- `read_document(path, plain)`: the frontmatter, `lines`, the number of lines
+  of the whole file, `open_comments`, and the text. The text is
+  `numbered_document`, each line of the file as `<number>\t<text>`, line 1
+  being the opening `---`; with `plain: true` it is `body`, the plain body.
+- `edit_document(path, old_string, new_string, replace_all, start_line,
+  end_line, message)`: change any line of a document that exists, in the
+  frontmatter or in the body. The edit runs on the whole file, so
+  `title: Party plan` is one more line to match, and a line number counts the
+  whole file, as `read_document` numbers it. A call gives one of the two
+  forms, never both: `old_string` with `new_string` replaces one exact match,
+  and `replace_all: true` replaces every match; or `start_line` with
+  `end_line` replaces those lines with `new_string`, where an empty
+  `new_string` removes them. A match that is not unique is refused with the
+  line of each match, and a match that is not found is refused with the
+  closest line. A call with neither form is refused. The file is checked after
+  the edit and nothing is written when the check fails, with the reason and
+  the line: the frontmatter stays a well formed block that parses as a
+  mapping, `status` is one of the four, `scripts: true` is on an HTML
+  document only, and an edit never changes `author`, `created`, or `updated`,
+  which the server sets itself. Each edit is one version, whose message names
+  what changed, such as `(1 replacement)`. The answer has `replacements`,
+  `edit`, `lines`, and `bytes`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
-  scripts, message)`: create or replace. At most 256 KB. `scripts: true` is
-  refused on a document that is not HTML, and `scripts: false` removes the
-  key.
+  scripts, message)`: create, rewrite whole, or change the frontmatter.
+  `body` is required for a new document. A call with no `body` on a document
+  that exists changes the fields it gives, keeps the body byte for byte, and
+  is one version whose message names the fields, such as `(set title)`. At
+  most 256 KB, `title` at most 200 characters, `summary` at most 300, at most
+  20 `tags` of at most 40 characters each, and `message` at most 500.
+  `scripts: true` is refused on a document that is not HTML, and
+  `scripts: false` removes the key.
 - `set_document_status(path, status)`.
 - `search_documents(query, include_archived)`: a case-insensitive substring
   match on the title, the tags, the summary, and the body. It gives `path`,
