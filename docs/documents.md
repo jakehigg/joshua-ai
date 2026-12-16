@@ -102,17 +102,23 @@ Without a `summary`, the first paragraph of the body is the summary.
 
 Two calls write a document, and each one sends only what changes:
 
-- `edit_document`, for a document that exists: the body, the frontmatter, or
-  both, in one call. The body changes by one match of a string, every match,
-  or a range of lines. The frontmatter takes the title, the status, the tags,
-  the summary, and `scripts`; a field the call leaves out stays as it is, and
-  a call with the fields alone keeps the body byte for byte.
-- `write_document`, for a new document or a full rewrite. With no `body` it
-  changes the frontmatter of a document that exists, and it also takes the
+- `edit_document` changes any line of a document that exists, in the
+  frontmatter or in the body. It replaces one match of a string, every match,
+  or a range of lines, anywhere in the file, so `title: Party plan` is one
+  more line to match. A line number counts the whole file, as the read of a
+  document numbers it: line 1 is the opening `---`.
+- `write_document` makes a new document or replaces one whole. With no `body`
+  it changes the frontmatter of a document that exists, and it also takes the
   kind. A new document needs a body.
 
-So a change of the title of a long plan sends the title, and a change of one
-line of it sends that line.
+So a change of the title of a long plan sends the title line, and a change of
+one line of the body sends that line.
+
+Joshua gets each refusal with the reason and the line, and a refused edit
+writes nothing. An edit keeps the frontmatter a well formed block of fields,
+the status one of the four, and `scripts: true` on an HTML document alone.
+`author`, `created`, and `updated` are the server's: an edit that changes one
+of them is refused, and the server sets `updated` itself on each write.
 
 ## Artifacts
 
@@ -238,7 +244,7 @@ same history as the document. A comment that an event holds carries
 Each write of a document is one version, and so is each edit of a part of
 it. `/data/documents` is a git repository of its own, and each write is one
 commit by Joshua. The message of an edit says what it changed, such as
-`edit_document: alex/party.md (1 replacement, set title)`, and the message of
+`edit_document: alex/party.md (2 replacements)`, and the message of
 a write of the frontmatter alone names the fields, such as
 `write_document: alex/party.md (set title)`. A comment is a commit too.
 
@@ -316,9 +322,9 @@ The `documents` server gives Joshua these tools, for a member only:
 | Tool | What it does |
 |---|---|
 | `list_documents` | lists your documents and the shared ones, with a filter on the owner, the kind, the status, or a tag |
-| `read_document` | gives the frontmatter, the body with a line number on each line, and the count of open comments |
-| `edit_document` | changes a document that exists: a part of the body by one match of a string, every match, or a range of lines, the frontmatter, or both. Each edit is one version. |
-| `write_document` | makes a document, rewrites one whole, or, with no `body`, changes the frontmatter alone. Each write is one version. |
+| `read_document` | gives the frontmatter, the whole file with a line number on each line, and the count of open comments |
+| `edit_document` | changes any line of a document that exists, in the frontmatter or in the body, by one match of a string, every match, or a range of lines. Each edit is one version. |
+| `write_document` | makes a document, replaces one whole, or, with no `body`, changes the frontmatter alone. Each write is one version. |
 | `set_document_status` | sets `draft`, `active`, `final`, or `archived` |
 | `search_documents` | finds the documents that hold some words |
 | `promote_document` | writes a wiki page from a document, and archives the document |

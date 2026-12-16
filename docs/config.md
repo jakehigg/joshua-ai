@@ -1061,23 +1061,28 @@ Tools:
   `include_archived` or `status: archived`. An item has `path`, `title`,
   `kind`, `status`, `tags`, `summary`, `author`, `updated`, `assignment`,
   and `open_comments`.
-- `read_document(path, plain)`: the frontmatter, `lines`, `open_comments`,
-  and the body. The body is `numbered_body`, each line as `<number>\t<text>`;
-  with `plain: true` it is `body`, the plain text.
+- `read_document(path, plain)`: the frontmatter, `lines`, the number of lines
+  of the whole file, `open_comments`, and the text. The text is
+  `numbered_document`, each line of the file as `<number>\t<text>`, line 1
+  being the opening `---`; with `plain: true` it is `body`, the plain body.
 - `edit_document(path, old_string, new_string, replace_all, start_line,
-  end_line, title, status, tags, summary, scripts, message)`: change a
-  document that exists, the body, the frontmatter, or both. A body edit gives
-  one of the two forms, never both: `old_string` with `new_string` replaces
-  one exact match, and `replace_all: true` replaces every match; or
-  `start_line` with `end_line` replaces those lines with `new_string`, where
-  an empty `new_string` removes them. A match that is not unique is refused
-  with the line of each match, and a match that is not found is refused with
-  the closest line of the body. `title`, `status`, `tags`, `summary`, and
-  `scripts` change the frontmatter, a field the call leaves out stays as it
-  is, and a call with the fields alone keeps the body byte for byte. A call
-  with no body edit and no field is refused. Each edit is one version, whose
-  message names what changed, such as `(1 replacement, set title)`. The
-  answer has `replacements`, `edit`, `lines`, and `bytes`.
+  end_line, message)`: change any line of a document that exists, in the
+  frontmatter or in the body. The edit runs on the whole file, so
+  `title: Party plan` is one more line to match, and a line number counts the
+  whole file, as `read_document` numbers it. A call gives one of the two
+  forms, never both: `old_string` with `new_string` replaces one exact match,
+  and `replace_all: true` replaces every match; or `start_line` with
+  `end_line` replaces those lines with `new_string`, where an empty
+  `new_string` removes them. A match that is not unique is refused with the
+  line of each match, and a match that is not found is refused with the
+  closest line. A call with neither form is refused. The file is checked after
+  the edit and nothing is written when the check fails, with the reason and
+  the line: the frontmatter stays a well formed block that parses as a
+  mapping, `status` is one of the four, `scripts: true` is on an HTML
+  document only, and an edit never changes `author`, `created`, or `updated`,
+  which the server sets itself. Each edit is one version, whose message names
+  what changed, such as `(1 replacement)`. The answer has `replacements`,
+  `edit`, `lines`, and `bytes`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
   scripts, message)`: create, rewrite whole, or change the frontmatter.
   `body` is required for a new document. A call with no `body` on a document
