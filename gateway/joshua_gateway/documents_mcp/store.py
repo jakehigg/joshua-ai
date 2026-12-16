@@ -189,10 +189,10 @@ def nearest_line(text: str, old_string: str) -> tuple[int, str] | None:
     wanted = " ".join(old_string.split("\n", 1)[0].split())
     best: tuple[float, int, str] | None = None
     for number, line in enumerate(text.split("\n"), start=1):
-        text = " ".join(line.split())
-        if not text:
+        one = " ".join(line.split())
+        if not one:
             continue
-        ratio = SequenceMatcher(None, wanted, text).ratio()
+        ratio = SequenceMatcher(None, wanted, one).ratio()
         if best is None or ratio > best[0]:
             best = (ratio, number, line)
     return None if best is None else (best[1], best[2])
