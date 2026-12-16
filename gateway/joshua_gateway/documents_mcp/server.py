@@ -9,8 +9,19 @@ body is never recall.
 ``shared/`` for every member. A tool path is ``documents/<owner>/<slug>.md``
 (or ``.html``). ``.trash/<UTC timestamp>/`` holds a removed document. The root
 is its own git repository, made on first use; each write is one commit by
-Joshua with the message ``<tool>: <path>``, so the versions of a document are
-its ``git log``.
+Joshua with the message ``<tool>: <path>``, and an edit adds what it changed,
+so the versions of a document are its ``git log``.
+
+**An edit.** ``edit_document`` changes any line of a document that exists, in
+the frontmatter or in the body, in one version. It replaces one unique match
+of ``old_string``, every match with ``replace_all``, or the lines
+``start_line`` to ``end_line``, over the whole file: ``title: Party plan`` is
+one more line to match. A line number counts the whole file too, so line 1 is
+the opening ``---`` and a line number from ``read_document`` is the line
+number an edit takes. The server checks the file the edit leaves and writes
+nothing when the check fails (``store.check_front``). ``write_document``
+writes a new document and rewrites one whole; with no ``body`` it changes the
+frontmatter of a document that exists.
 
 **Access.** Members only. A member reads and writes their own folder and
 ``shared/``, and never the folder of another member. A guest, and a request
@@ -27,13 +38,14 @@ conversation header is ``assignment:<id>`` (``contracts.assignment_of``).
 This is attribution, not access control: the person still decides the
 folders. A caller sets
 ``title``, ``kind``, ``status``, ``format``, ``tags``, ``summary``, and
-``scripts``.
+``scripts`` on a write, and an edit that changes ``author``, ``created``, or
+``updated`` is refused.
 
 **Scripts.** ``scripts: true`` is in the frontmatter of an HTML artifact
 whose inline ``<script>`` must run, and of no other document: the server
-refuses the field on a Markdown document, and writes the key only for the
-value ``true``. The viewer reads it and runs the script in the sandbox of the
-frame, with an opaque origin and no network
+refuses the field, and an edit that sets it, on a Markdown document, and
+writes the key only for the value ``true``. The viewer reads it and runs the
+script in the sandbox of the frame, with an opaque origin and no network
 (``viewer_documents.artifact_policy``).
 """
 
@@ -109,28 +121,97 @@ TOOLS = [
     ),
     types.Tool(
         name="read_document",
-        description="Read one document: its frontmatter, its body, and its open comment count.",
-        input_schema={"type": "object", "properties": {"path": _PATH}, "required": ["path"]},
-    ),
-    types.Tool(
-        name="write_document",
         description=(
-            "Create or replace one document at documents/<owner>/<slug>.md (or .html "
-            "for an HTML artifact). Use a short slug of lower case words and hyphens. "
-            "body is the text without frontmatter. A new document needs a title. On a "
-            "replace, the fields you give change and the others stay. kind is plan, "
-            "report, spec, artifact, or note (default note); status is draft, active, "
-            "final, or archived (default draft). scripts: true lets the inline script "
-            "of an HTML artifact run, for an artifact that answers a click; leave it "
-            "out for a static page. The server sets author, created, and "
-            "updated. Each write is one version. Max 256 KB. A path under wiki/ is "
-            "refused."
+            "Read one document: its frontmatter, the whole file with a line number on "
+            "each line, the number of lines, and its open comment count. "
+            "numbered_document holds the file as <number>\\t<text>, line 1 being the "
+            "opening --- of the frontmatter, so you can name a line for edit_document. "
+            "With plain: true the body comes back as body instead, with no frontmatter "
+            "and no numbers, for a caller that needs the text itself."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "path": _PATH,
-                "body": {"type": "string"},
+                "plain": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "give the plain body, with no line numbers",
+                },
+            },
+            "required": ["path"],
+        },
+    ),
+    types.Tool(
+        name="edit_document",
+        description=(
+            "Change any line of one document that exists, in its frontmatter or in its "
+            "body, without sending the whole file. Use this for every change of a "
+            "document, and write_document for a new document or a full rewrite. Give "
+            "one of the two forms, never both: old_string with new_string replaces one "
+            "exact match of old_string, copied from the document, and replace_all: "
+            "true replaces every match; or start_line with end_line replaces those "
+            "lines with new_string, where an empty new_string removes them. A line "
+            "number counts the whole file, as read_document numbers it: line 1 is the "
+            "opening ---, so 'title: Party plan' is one more line to match. A match "
+            "that is not unique is refused, with the line of each match; a match that "
+            "is not found is refused, with the closest line. The file is checked after "
+            "the edit, and nothing is written when the check fails: the frontmatter "
+            "stays a well formed block of fields, status is draft, active, final, or "
+            "archived, scripts: true is on an HTML document only, and author, created, "
+            "and updated are the server's, which sets updated itself. Each edit is one "
+            "version, whose message says what changed. Max 256 KB, and message at most "
+            "500 characters."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "old_string": {"type": "string", "description": "the exact text to replace"},
+                "new_string": {"type": "string", "description": "the text that replaces it"},
+                "replace_all": {"type": "boolean", "default": False},
+                "start_line": {
+                    "type": "integer",
+                    "description": "the first line to replace, from 1 at the opening ---",
+                },
+                "end_line": {"type": "integer", "description": "the last line to replace"},
+                "message": {"type": "string", "description": "a note for the version"},
+            },
+            "required": ["path"],
+        },
+    ),
+    types.Tool(
+        name="write_document",
+        description=(
+            "Create a document, rewrite one whole, or change the frontmatter of one, "
+            "at documents/<owner>/<slug>.md (or .html for an HTML artifact). Change a "
+            "document that exists with edit_document instead: it changes any line of "
+            "it, in the frontmatter or in the body. Use a short slug of lower case "
+            "words and hyphens. "
+            "body is the text without frontmatter: it is required for a new document, "
+            "and optional for a change to the frontmatter of one that exists, where "
+            "the body stays as it is, so a change of the title alone sends no body. A "
+            "new document needs a title. On a rewrite, the fields you give change and "
+            "the others stay. kind is plan, report, spec, artifact, or note (default "
+            "note); status is draft, active, final, or archived (default draft). "
+            "scripts: true lets the inline script of an HTML artifact run, for an "
+            "artifact that answers a click; leave it out for a static page. The "
+            "server sets author, created, and updated. Each write is one version. Max "
+            "256 KB, title at most 200 characters, summary at most 300, at most 20 "
+            "tags of at most 40 characters each, and message at most 500. A path under "
+            "wiki/ is refused."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "body": {
+                    "type": "string",
+                    "description": (
+                        "the text of the document; leave it out to change the frontmatter "
+                        "of a document that exists"
+                    ),
+                },
                 "title": {"type": "string"},
                 "kind": {"type": "string", "enum": list(store.KINDS)},
                 "status": {"type": "string", "enum": list(store.STATUSES)},
@@ -143,7 +224,7 @@ TOOLS = [
                 },
                 "message": {"type": "string", "description": "a note for the version"},
             },
-            "required": ["path", "body"],
+            "required": ["path"],
         },
     ),
     types.Tool(
@@ -421,13 +502,18 @@ def _commit(root_dir: Path, paths: Iterable[Path], subject: str, message: Any = 
         _logger.warning({"message": "documents commit failed", "error": str(exc)})
 
 
-def _save(req: Request, doc: Doc, meta: dict[str, Any], body: str) -> int:
-    data = store.join(meta, body).encode("utf-8")
+def _save_text(req: Request, doc: Doc, text: str) -> int:
+    """Write the whole file of a document, and give its size in bytes."""
+    data = text.encode("utf-8")
     if len(data) > MAX_BYTES:
         raise DocumentError("document exceeds 256 KB")
     _ensure_root(req.root_dir)
     store.atomic_write(doc.abs_path, data)
     return len(data)
+
+
+def _save(req: Request, doc: Doc, meta: dict[str, Any], body: str) -> int:
+    return _save_text(req, doc, store.join(meta, body))
 
 
 # -- handlers -----------------------------------------------------------------
@@ -481,11 +567,88 @@ def _list_documents(req: Request, args: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _read_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     doc, found = _existing(req, args.get("path"))
-    return {
+    plain = store.flag(args.get("plain"), "plain") or False
+    payload: dict[str, Any] = {
         "path": doc.path,
         "frontmatter": _meta(found),
-        "body": found.body,
+        "lines": len(found.lines),
         "open_comments": docstore.open_count(found),
+    }
+    # One key or the other, never both: the name says what the text is. The
+    # numbered text is the whole file, line 1 being the opening ``---``, so a
+    # line number here is the line number ``edit_document`` takes.
+    if plain:
+        payload["body"] = found.body
+    else:
+        payload["numbered_document"] = store.numbered(found.text)
+    return payload
+
+
+def _scripts_of(doc: Doc, args: dict[str, Any]) -> bool | None:
+    """The ``scripts`` of a call. The field is for an HTML artifact only."""
+    scripts = store.flag(args.get("scripts"), "scripts")
+    if scripts and doc.fmt != "html":
+        raise DocumentError("scripts is for an HTML artifact: give a path that ends in .html")
+    return scripts
+
+
+def _apply_fields(meta: dict[str, Any], updates: dict[str, Any], scripts: bool | None) -> list[str]:
+    """Put each field the call gives into ``meta``, and name the ones it changed.
+
+    A field the call leaves out is None and stays as it is.
+    """
+    changed = [key for key, value in updates.items() if value is not None]
+    meta.update({key: value for key, value in updates.items() if value is not None})
+    # Only ``true`` is in the frontmatter: a document with no key runs no
+    # script, so ``scripts: false`` removes the key instead of writing it.
+    if scripts is True:
+        meta["scripts"] = True
+        changed.append("scripts")
+    elif scripts is False:
+        meta.pop("scripts", None)
+        changed.append("scripts")
+    return changed
+
+
+def _edit_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
+    """Change any line of a document, frontmatter or body, in one version.
+
+    The edit runs on the whole file, and the file it leaves is checked before
+    anything is written: a refused edit leaves the document as it was.
+    """
+    doc, found = _existing(req, args.get("path"))
+    old_string = args.get("old_string")
+    new_string = args.get("new_string")
+    start_line, end_line = args.get("start_line"), args.get("end_line")
+    by_range = start_line is not None or end_line is not None
+    if old_string is not None and by_range:
+        raise DocumentError(
+            "give old_string, or start_line and end_line, not both: one edit, one form"
+        )
+    if by_range:
+        text = store.replace_lines(found.text, start_line, end_line, new_string)
+        count = 1
+        note = f"lines {start_line}-{end_line}"
+    elif old_string is not None or new_string is not None:
+        text, count = store.edit_text(
+            found.text, old_string, new_string, bool(args.get("replace_all"))
+        )
+        note = f"{count} replacement" if count == 1 else f"{count} replacements"
+    else:
+        raise DocumentError(
+            "give what to change: old_string with new_string, or start_line with end_line"
+        )
+
+    store.check_front(text, _meta(found), doc.fmt)
+    text = store.set_updated(text, _stamp(_now()))
+    size = _save_text(req, doc, text)
+    _commit(req.root_dir, [doc.abs_path], f"edit_document: {doc.rel} ({note})", args.get("message"))
+    return {
+        "path": doc.path,
+        "edit": note,
+        "replacements": count,
+        "lines": len(text.split("\n")),
+        "bytes": size,
     }
 
 
@@ -493,17 +656,21 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     path = str(args.get("path") or "")
     check_boundary(path, "", tool="write_document")
     doc = _resolve(req, path)
+    # No ``body`` changes the frontmatter of a document that exists and keeps
+    # the body as it is, so a change of the title alone sends no body.
     body = args.get("body")
-    if not isinstance(body, str):
-        raise DocumentError("body is the text of the document")
-    if store.has_frontmatter(body):
-        raise DocumentError("body has no frontmatter: give title, kind, status, and tags as fields")
+    frontmatter_only = body is None
+    if not frontmatter_only:
+        if not isinstance(body, str):
+            raise DocumentError("body is the text of the document")
+        if store.has_frontmatter(body):
+            raise DocumentError(
+                "body has no frontmatter: give title, kind, status, and tags as fields"
+            )
     fmt = store.choice(args.get("format"), "format", store.FORMATS)
     if fmt is not None and fmt != doc.fmt:
         raise DocumentError(f"format {fmt} does not match the file name {doc.abs_path.name}")
-    scripts = store.flag(args.get("scripts"), "scripts")
-    if scripts and doc.fmt != "html":
-        raise DocumentError("scripts is for an HTML artifact: give a path that ends in .html")
+    scripts = _scripts_of(doc, args)
     for other in docstore.FORMATS:
         sibling = doc.abs_path.with_name(f"{doc.slug}.{other}")
         if other != doc.ext and sibling.exists():
@@ -513,27 +680,32 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
 
     created = not doc.abs_path.is_file()
     if created:
+        if frontmatter_only:
+            raise DocumentError("a new document needs a body: give body with the text of it")
         meta: dict[str, Any] = {"kind": "note", "status": "draft", "tags": []}
         title = store.one_line(args.get("title"), "title", store.MAX_TITLE, required=True)
     else:
         _, found = _existing(req, path)
         meta = _meta(found)
         title = store.one_line(args.get("title"), "title", store.MAX_TITLE)
+        if frontmatter_only:
+            body = found.body
 
-    updates = {
-        "title": title,
-        "kind": store.choice(args.get("kind"), "kind", store.KINDS),
-        "status": store.choice(args.get("status"), "status", store.STATUSES),
-        "tags": store.tags_of(args.get("tags")),
-        "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
-    }
-    meta.update({key: value for key, value in updates.items() if value is not None})
-    # Only ``true`` is in the frontmatter: a document with no key runs no
-    # script, so ``scripts: false`` removes the key instead of writing it.
-    if scripts is True:
-        meta["scripts"] = True
-    elif scripts is False:
-        meta.pop("scripts", None)
+    changed = _apply_fields(
+        meta,
+        {
+            "title": title,
+            "kind": store.choice(args.get("kind"), "kind", store.KINDS),
+            "status": store.choice(args.get("status"), "status", store.STATUSES),
+            "tags": store.tags_of(args.get("tags")),
+            "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
+        },
+        scripts,
+    )
+    if frontmatter_only and not changed:
+        raise DocumentError(
+            "give a field to change, such as title, or body to rewrite the document"
+        )
     now = _stamp(_now())
     meta["format"] = doc.fmt
     meta["author"] = meta.get("author") or req.author()
@@ -543,7 +715,10 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     meta["updated"] = now
 
     size = _save(req, doc, meta, body)
-    _commit(req.root_dir, [doc.abs_path], f"write_document: {doc.rel}", args.get("message"))
+    subject = f"write_document: {doc.rel}"
+    if frontmatter_only:
+        subject = f"{subject} (set {', '.join(changed)})"
+    _commit(req.root_dir, [doc.abs_path], subject, args.get("message"))
     return {
         "path": doc.path,
         "created": created,
@@ -741,6 +916,7 @@ def _resolve_document_comment(req: Request, args: dict[str, Any]) -> dict[str, A
 _HANDLERS: dict[str, Callable[[Request, dict[str, Any]], Any]] = {
     "list_documents": _list_documents,
     "read_document": _read_document,
+    "edit_document": _edit_document,
     "write_document": _write_document,
     "set_document_status": _set_document_status,
     "search_documents": _search_documents,

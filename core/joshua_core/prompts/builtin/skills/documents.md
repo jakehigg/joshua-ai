@@ -10,18 +10,28 @@ Anything the person will iterate on is a document. When in doubt, a document.
 
 ### Write a document
 
-- Write it with `write_document`, at `documents/<person id>/<slug>.md`, or
-  at `documents/shared/<slug>.md` when it is for every member. Give it a
-  `title` and a `kind`: `plan`, `report`, `spec`, `artifact`, or `note`. An
-  HTML artifact is `<slug>.html`.
+- Write a new one with `write_document`, at `documents/<person id>/<slug>.md`,
+  or at `documents/shared/<slug>.md` when it is for every member. Give it a
+  `title`, a `body`, and a `kind`: `plan`, `report`, `spec`, `artifact`, or
+  `note`. An HTML artifact is `<slug>.html`.
 - Keep its `status` honest: `draft` while it changes, `active` while it is
-  in use, `final` when it is done. Set it with `set_document_status` or in
-  the next write.
-- When the person refines it, write the same path again. Give only the
-  fields that change; the others stay. Do not make a second document.
+  in use, `final` when it is done. Set it with `set_document_status`.
+- Two calls change a document, and each one sends only what changes:
+  - `edit_document` changes any line of a document that exists, in the
+    frontmatter or in the body, in one call. Give `old_string`, the text you
+    replace, copied from the document, and `new_string`, the text that takes
+    its place; or `start_line` and `end_line` with the `new_string` that
+    replaces those lines. A line number counts the whole file, so line 1 is
+    the opening `---`, and `title: Party plan` is one more line to match. The
+    server refuses an edit that breaks the frontmatter, and `author`,
+    `created`, and `updated` are the server's.
+  - `write_document` makes a new document, or replaces one whole.
+- Do not send the whole body again for a change of a part of it or of a
+  field, and do not make a second document.
 - Tell the person where to read it: the viewer, Documents, and the path.
 - Find a document with `list_documents` or `search_documents`. Read it with
-  `read_document` before you change it.
+  `read_document` before you change it: each line of the file comes with its
+  number, so you can name a line in the edit.
 
 ### An HTML artifact
 
@@ -79,7 +89,7 @@ says that they left comments, or asks you to apply them:
 1. Call `document_comments(path)`. It gives each open comment with its line.
    When `stale` is true, the line changed after the comment, so compare
    `line_text` with `line_now` first.
-2. Make the changes and write the document with `write_document`.
+2. Make each change with `edit_document`, one call for each passage.
    Rewrite each passage as fact. Do not add a note about the change.
 3. Call `resolve_document_comment(path, id, resolution)` for each comment,
    with one line on what you did. The resolution records the change.
