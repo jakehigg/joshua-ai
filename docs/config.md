@@ -1075,10 +1075,14 @@ Tools:
   body only, so the frontmatter stays as it is. The answer has
   `replacements`, `edit`, `lines`, and `bytes`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
-  scripts, message)`: create, or rewrite whole. At most 256 KB, `title` at
-  most 200 characters, `summary` at most 300, at most 20 `tags` of at most 40
-  characters each, and `message` at most 500. `scripts: true` is refused on a
-  document that is not HTML, and `scripts: false` removes the key.
+  scripts, message)`: create, rewrite whole, or change the frontmatter.
+  `body` is required for a new document. A call with no `body` on a document
+  that exists changes the fields it gives, keeps the body byte for byte, and
+  is one version whose message names the fields, such as `(set title)`. At
+  most 256 KB, `title` at most 200 characters, `summary` at most 300, at most
+  20 `tags` of at most 40 characters each, and `message` at most 500.
+  `scripts: true` is refused on a document that is not HTML, and
+  `scripts: false` removes the key.
 - `set_document_status(path, status)`.
 - `search_documents(query, include_archived)`: a case-insensitive substring
   match on the title, the tags, the summary, and the body. It gives `path`,

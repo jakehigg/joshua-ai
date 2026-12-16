@@ -16,7 +16,9 @@ so the versions of a document are its ``git log``.
 ``edit_document`` changes a part: one unique match of ``old_string``, every
 match with ``replace_all``, or the lines ``start_line`` to ``end_line``. It
 writes the body only, so the frontmatter of the document stays as it is, and
-it is one version as a full write is.
+it is one version as a full write is. ``write_document`` with no ``body``
+changes the frontmatter of a document that exists and keeps the body byte for
+byte; a new document needs a ``body``.
 
 **Access.** Members only. A member reads and writes their own folder and
 ``shared/``, and never the folder of another member. A guest, and a request
@@ -171,11 +173,14 @@ TOOLS = [
     types.Tool(
         name="write_document",
         description=(
-            "Create a document, or rewrite one whole, at documents/<owner>/<slug>.md "
-            "(or .html for an HTML artifact). Change part of a document that exists "
-            "with edit_document instead. Use a short slug of lower case words and "
-            "hyphens. body is the text without frontmatter. A new document needs a "
-            "title. On a rewrite, the fields you give change and the others stay. kind "
+            "Create a document, rewrite one whole, or change the frontmatter of one, "
+            "at documents/<owner>/<slug>.md (or .html for an HTML artifact). Change "
+            "part of the body of a document that exists with edit_document instead. "
+            "Use a short slug of lower case words and hyphens. body is the text "
+            "without frontmatter: it is required for a new document, and optional for "
+            "a change to the frontmatter of one that exists, where the body stays as "
+            "it is, so a change of the title alone sends no body. A new document needs "
+            "a title. On a rewrite, the fields you give change and the others stay. kind "
             "is plan, report, spec, artifact, or note (default note); status is draft, "
             "active, final, or archived (default draft). scripts: true lets the inline "
             "script of an HTML artifact run, for an artifact that answers a click; "
@@ -188,7 +193,13 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "path": _PATH,
-                "body": {"type": "string"},
+                "body": {
+                    "type": "string",
+                    "description": (
+                        "the text of the document; leave it out to change the frontmatter "
+                        "of a document that exists"
+                    ),
+                },
                 "title": {"type": "string"},
                 "kind": {"type": "string", "enum": list(store.KINDS)},
                 "status": {"type": "string", "enum": list(store.STATUSES)},
@@ -201,7 +212,7 @@ TOOLS = [
                 },
                 "message": {"type": "string", "description": "a note for the version"},
             },
-            "required": ["path", "body"],
+            "required": ["path"],
         },
     ),
     types.Tool(
@@ -594,11 +605,17 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     path = str(args.get("path") or "")
     check_boundary(path, "", tool="write_document")
     doc = _resolve(req, path)
+    # No ``body`` changes the frontmatter of a document that exists and keeps
+    # the body as it is, so a change of the title alone sends no body.
     body = args.get("body")
-    if not isinstance(body, str):
-        raise DocumentError("body is the text of the document")
-    if store.has_frontmatter(body):
-        raise DocumentError("body has no frontmatter: give title, kind, status, and tags as fields")
+    frontmatter_only = body is None
+    if not frontmatter_only:
+        if not isinstance(body, str):
+            raise DocumentError("body is the text of the document")
+        if store.has_frontmatter(body):
+            raise DocumentError(
+                "body has no frontmatter: give title, kind, status, and tags as fields"
+            )
     fmt = store.choice(args.get("format"), "format", store.FORMATS)
     if fmt is not None and fmt != doc.fmt:
         raise DocumentError(f"format {fmt} does not match the file name {doc.abs_path.name}")
@@ -614,12 +631,16 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
 
     created = not doc.abs_path.is_file()
     if created:
+        if frontmatter_only:
+            raise DocumentError("a new document needs a body: give body with the text of it")
         meta: dict[str, Any] = {"kind": "note", "status": "draft", "tags": []}
         title = store.one_line(args.get("title"), "title", store.MAX_TITLE, required=True)
     else:
         _, found = _existing(req, path)
         meta = _meta(found)
         title = store.one_line(args.get("title"), "title", store.MAX_TITLE)
+        if frontmatter_only:
+            body = found.body
 
     updates = {
         "title": title,
@@ -628,13 +649,20 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
         "tags": store.tags_of(args.get("tags")),
         "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
     }
+    changed = [key for key, value in updates.items() if value is not None]
     meta.update({key: value for key, value in updates.items() if value is not None})
     # Only ``true`` is in the frontmatter: a document with no key runs no
     # script, so ``scripts: false`` removes the key instead of writing it.
     if scripts is True:
         meta["scripts"] = True
+        changed.append("scripts")
     elif scripts is False:
         meta.pop("scripts", None)
+        changed.append("scripts")
+    if frontmatter_only and not changed:
+        raise DocumentError(
+            "give a field to change, such as title, or body to rewrite the document"
+        )
     now = _stamp(_now())
     meta["format"] = doc.fmt
     meta["author"] = meta.get("author") or req.author()
@@ -644,7 +672,10 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     meta["updated"] = now
 
     size = _save(req, doc, meta, body)
-    _commit(req.root_dir, [doc.abs_path], f"write_document: {doc.rel}", args.get("message"))
+    subject = f"write_document: {doc.rel}"
+    if frontmatter_only:
+        subject = f"{subject} (set {', '.join(changed)})"
+    _commit(req.root_dir, [doc.abs_path], subject, args.get("message"))
     return {
         "path": doc.path,
         "created": created,

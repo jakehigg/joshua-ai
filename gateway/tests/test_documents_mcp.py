@@ -657,6 +657,84 @@ async def test_an_edit_never_writes_frontmatter(gateway, data_root):
     assert read["frontmatter"]["title"] == "Party"
 
 
+# -- a write of the frontmatter alone ----------------------------------------
+
+
+async def test_a_write_with_no_body_changes_the_title_and_keeps_the_body(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app)
+        before = file.read_text()
+        res = await call(app, "write_document", {"path": path, "title": "The June party"})
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["created"] is False
+    # The title changed, and every byte of the body is the one that was there.
+    assert file.read_text() == before.replace("title: Party\n", "title: The June party\n")
+    assert read["body"] == LONG
+    assert read["frontmatter"]["title"] == "The June party"
+    assert read["frontmatter"]["kind"] == "plan"
+    assert read["frontmatter"]["tags"] == ["party"]
+
+
+async def test_a_write_with_no_body_needs_a_document_that_exists(gateway, data_root):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        res = await call(app, "write_document", {"path": "documents/alex/new.md", "title": "New"})
+    assert res.is_error is True and "a new document needs a body" in res.content[0].text
+    assert not (docs(data_root) / "alex" / "new.md").exists()
+
+
+@needs_git
+async def test_a_write_of_the_frontmatter_alone_is_one_version(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        res = await call(app, "write_document", {"path": path, "title": "The June party"})
+    assert res.is_error is False, res.content[0].text
+    assert git_log(docs(data_root), "--", "alex/party.md").splitlines() == [
+        "write_document: alex/party.md (set title)|Joshua",
+        "write_document: alex/party.md|Joshua",
+    ]
+
+
+async def test_a_write_with_no_body_keeps_the_scripts_of_an_artifact(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/mockup.html"
+    body = "<p>hi</p><script>document.title='x'</script>"
+    async with lifespan(app):
+        await call(
+            app,
+            "write_document",
+            {
+                "path": path,
+                "body": body,
+                "title": "Mockup",
+                "kind": "artifact",
+                "scripts": True,
+            },
+        )
+        res = await call(app, "write_document", {"path": path, "status": "final"})
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert read["frontmatter"]["scripts"] is True
+    assert read["frontmatter"]["status"] == "final"
+    assert read["body"] == body
+    assert "scripts: true" in (docs(data_root) / "alex" / "mockup.html").read_text()
+
+
+async def test_a_write_with_no_body_and_no_field_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        res = await call(app, "write_document", {"path": path})
+    assert res.is_error is True and "give a field to change" in res.content[0].text
+
+
 # -- the git repository -------------------------------------------------------
 
 

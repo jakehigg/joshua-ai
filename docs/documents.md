@@ -98,6 +98,21 @@ Joshua gives the title, the kind, the status, the tags, the summary, and
 `created`, `updated`, and `promoted_to`, and nobody can write them by hand.
 Without a `summary`, the first paragraph of the body is the summary.
 
+### How Joshua changes one
+
+Three calls write a document, and each one sends only what changes:
+
+- `edit_document`, for the body of a document that exists: one match of a
+  string, every match, or a range of lines.
+- `write_document` with no `body`, for the frontmatter alone: the title, the
+  kind, the status, the tags, the summary, or `scripts`. The body stays as
+  it is, byte for byte.
+- `write_document` with a `body`, for a new document or a full rewrite. A
+  new document needs a body.
+
+So a change of the title of a long plan sends the title, and a change of one
+line of it sends that line.
+
 ## Artifacts
 
 An artifact is a document of kind `artifact`: a thing to look at more than
@@ -222,7 +237,9 @@ same history as the document. A comment that an event holds carries
 Each write of a document is one version, and so is each edit of a part of
 it. `/data/documents` is a git repository of its own, and each write is one
 commit by Joshua. The message of an edit says what it changed, such as
-`edit_document: alex/party.md (1 replacement)`. A comment is a commit too.
+`edit_document: alex/party.md (1 replacement)`, and the message of a write of
+the frontmatter alone names the fields, such as
+`write_document: alex/party.md (set title)`. A comment is a commit too.
 
 In the viewer, the `Versions` fold of a document lists its versions, the
 newest first. Click one to read the document as it was. An old version is
@@ -300,7 +317,7 @@ The `documents` server gives Joshua these tools, for a member only:
 | `list_documents` | lists your documents and the shared ones, with a filter on the owner, the kind, the status, or a tag |
 | `read_document` | gives the frontmatter, the body with a line number on each line, and the count of open comments |
 | `edit_document` | changes a part of a document: one match of a string, every match, or a range of lines. Each edit is one version. |
-| `write_document` | makes a document, or rewrites one whole. Each write is one version. |
+| `write_document` | makes a document, rewrites one whole, or, with no `body`, changes the frontmatter alone. Each write is one version. |
 | `set_document_status` | sets `draft`, `active`, `final`, or `archived` |
 | `search_documents` | finds the documents that hold some words |
 | `promote_document` | writes a wiki page from a document, and archives the document |
