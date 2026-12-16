@@ -168,6 +168,48 @@ While it works, the thread shows the one running indicator the chat already
 has. A turn in flight wins; with no turn in flight the running subagent of the
 thread is the state the chat reads. There is no second indicator.
 
+## The record of a session
+
+A session nobody watched is written down, as rows of the transcript of the
+thread that sent it. So a person can ask afterwards what a side job actually
+did, and Joshua can answer from the record instead of from the few hundred
+words of the report.
+
+Each session writes four kinds of row, in the order they happen:
+
+| Row | What it holds |
+|---|---|
+| `brief` | The deliverable and the whole brief, as the session got it. |
+| `assistant` | One text the subagent wrote, and the tool calls it made with it: the name of each tool and its arguments. |
+| `tool` | The result of one tool call, with the tool it came from and whether the call failed. |
+| `outcome` | Why the session stopped — it reported, its time cap, its turn cap, its token cap, or a failure — with the path it wrote and the tokens it used. |
+
+Every row carries the handle of the session, the person it ran for, and the
+turn that sent it. A row is written as it arrives, so a session that fails
+keeps what it wrote before the failure, and a store that refuses a row never
+breaks a session.
+
+**The arguments of a tool call are masked.** A value whose name is a
+credential — a token, a password, a key, an authorization header, a cookie, a
+signature — is written as `[masked]`, whatever it holds and however deeply it
+sits in the arguments. A long argument and a long result are cut: the record
+says what the subagent did, not everything it read.
+
+**Only the agent of that conversation reads it.** Joshua reads the record with
+the `history` tools and the scope `sessions`, which is this conversation and
+nothing else: another chat of the same person and a group chat find no row of
+it ([memory.md](memory.md#the-history-of-a-person)). No person-facing read
+returns one either — the thread a person scrolls, the transcript route, and
+the unread counts all leave the rows out — so a person asks Joshua for the
+record and Joshua reads it out.
+
+**How long it stays.** A row stays as long as the transcript of the
+conversation does: nothing deletes a transcript, and removing a person keeps
+it. The text of a `tool` row is the exception. Seven days after the session,
+the end of the next session drops it and leaves the row with a note in its
+place, so the record still says which tool ran and what it was asked long
+after the page it read is of no use to anybody.
+
 ## Cost, caps, and how many run at once
 
 - **The subscription windows come first.** A call is refused when the 5-hour
@@ -229,7 +271,9 @@ subagent:
 ## The code
 
 - `core/joshua_core/engine/subagent.py`: the rules, the servers, the skill, the
-  caps, the prompt, and the run.
+  caps, the prompt, the run, and the recorder of the session.
+- `core/joshua_core/store/transcript.py`: the rows of the record, the masking,
+  and how long a tool result stays.
 - `core/joshua_core/engine/tools/subagent.py`: the in-process `subagent` tool
   and the report the agent reads.
 - `core/joshua_core/engine/agent.py` (`run_subagent_session`): the session
