@@ -1061,11 +1061,24 @@ Tools:
   `include_archived` or `status: archived`. An item has `path`, `title`,
   `kind`, `status`, `tags`, `summary`, `author`, `updated`, `assignment`,
   and `open_comments`.
-- `read_document(path)`: the frontmatter, the body, and `open_comments`.
+- `read_document(path, plain)`: the frontmatter, `lines`, `open_comments`,
+  and the body. The body is `numbered_body`, each line as `<number>\t<text>`;
+  with `plain: true` it is `body`, the plain text.
+- `edit_document(path, old_string, new_string, replace_all, start_line,
+  end_line, message)`: change a part of the body of a document that exists.
+  A call gives one of the two forms, never both: `old_string` with
+  `new_string` replaces one exact match, and `replace_all: true` replaces
+  every match; or `start_line` with `end_line` replaces those lines with
+  `new_string`, where an empty `new_string` removes them. A match that is not
+  unique is refused with the line of each match, and a match that is not
+  found is refused with the closest line of the body. The edit writes the
+  body only, so the frontmatter stays as it is. The answer has
+  `replacements`, `edit`, `lines`, and `bytes`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
-  scripts, message)`: create or replace. At most 256 KB. `scripts: true` is
-  refused on a document that is not HTML, and `scripts: false` removes the
-  key.
+  scripts, message)`: create, or rewrite whole. At most 256 KB, `title` at
+  most 200 characters, `summary` at most 300, at most 20 `tags` of at most 40
+  characters each, and `message` at most 500. `scripts: true` is refused on a
+  document that is not HTML, and `scripts: false` removes the key.
 - `set_document_status(path, status)`.
 - `search_documents(query, include_archived)`: a case-insensitive substring
   match on the title, the tags, the summary, and the body. It gives `path`,

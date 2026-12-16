@@ -1,5 +1,5 @@
 """The writes of the documents server: the frontmatter it writes, the fields a
-caller sets, and the resolution of a comment.
+caller sets, the edit of a body, and the resolution of a comment.
 
 ``viewer_docstore`` is the one reader of the documents and their comments
 files; this module only writes. A document is a YAML frontmatter block, then
@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 from datetime import date, datetime
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +45,11 @@ MAX_TAGS = 20
 MAX_TAG = 40
 MAX_RESOLUTION = 300
 MAX_MESSAGE = 500
+
+# A refusal names at most this many matching lines, and shows at most this
+# many characters of each one.
+MAX_MATCHES = 10
+MAX_EXCERPT = 80
 
 
 class DocumentError(Exception):
@@ -133,6 +139,117 @@ def tags_of(value: Any) -> list[str] | None:
     if any(len(tag) > MAX_TAG for tag in tags):
         raise DocumentError(f"a tag is at most {MAX_TAG} characters")
     return list(dict.fromkeys(tags))
+
+
+# -- an edit of the body ------------------------------------------------------
+
+
+def numbered(body: str) -> str:
+    """``body`` with the number of each line before it, from 1, after a tab.
+
+    The lines are the lines a comment counts (``Document.body_lines``), so a
+    line number of a comment and a line number here name the same line.
+    """
+    lines = body.split("\n")
+    width = len(str(len(lines)))
+    return "\n".join(f"{number:>{width}}\t{line}" for number, line in enumerate(lines, start=1))
+
+
+def excerpt(text: str) -> str:
+    """``text`` on one line, short enough for a refusal."""
+    one = " ".join(text.split())
+    return one if len(one) <= MAX_EXCERPT else one[: MAX_EXCERPT - 1] + "…"
+
+
+def match_lines(body: str, old_string: str) -> list[int]:
+    """The line number of each match of ``old_string`` in ``body``, from 1.
+
+    The matches are the ones ``str.replace`` makes: left to right, and never
+    overlapping.
+    """
+    out: list[int] = []
+    start = 0
+    while True:
+        found = body.find(old_string, start)
+        if found < 0:
+            return out
+        out.append(body.count("\n", 0, found) + 1)
+        start = found + max(len(old_string), 1)
+
+
+def nearest_line(body: str, old_string: str) -> tuple[int, str] | None:
+    """The line of ``body`` that looks most like the first line of
+    ``old_string``, with its number, or None when the body has no text."""
+    wanted = " ".join(old_string.split("\n", 1)[0].split())
+    best: tuple[float, int, str] | None = None
+    for number, line in enumerate(body.split("\n"), start=1):
+        text = " ".join(line.split())
+        if not text:
+            continue
+        ratio = SequenceMatcher(None, wanted, text).ratio()
+        if best is None or ratio > best[0]:
+            best = (ratio, number, line)
+    return None if best is None else (best[1], best[2])
+
+
+def edit_body(body: str, old_string: Any, new_string: Any, replace_all: bool) -> tuple[str, int]:
+    """``body`` with ``old_string`` replaced by ``new_string``, and the count.
+
+    One match is replaced. A match that is not unique is refused, with the
+    line of each match, unless ``replace_all``. A match that is not found is
+    refused, with the closest line the body does hold.
+    """
+    if not isinstance(old_string, str) or not old_string:
+        raise DocumentError("old_string is the text to replace, copied from the document")
+    if not isinstance(new_string, str):
+        raise DocumentError("new_string is the text that replaces old_string")
+    if old_string == new_string:
+        raise DocumentError("old_string and new_string are the same: nothing to change")
+    hits = match_lines(body, old_string)
+    if not hits:
+        nearest = nearest_line(body, old_string)
+        where = (
+            "the body of the document is empty"
+            if nearest is None
+            else f'the closest line is {nearest[0]}: "{excerpt(nearest[1])}"'
+        )
+        raise DocumentError(
+            f"old_string is not in the body of the document: {where}. Copy the text from "
+            "read_document, with its spaces and its case."
+        )
+    if len(hits) > 1 and not replace_all:
+        lines = body.split("\n")
+        where = ", ".join(
+            f'line {number} "{excerpt(lines[number - 1])}"' for number in hits[:MAX_MATCHES]
+        )
+        more = "" if len(hits) <= MAX_MATCHES else f", and {len(hits) - MAX_MATCHES} more"
+        raise DocumentError(
+            f"old_string matches {len(hits)} times: {where}{more}. Give more of the text "
+            "around it, so one match is left, or set replace_all: true."
+        )
+    return body.replace(old_string, new_string), len(hits)
+
+
+def replace_lines(body: str, start_line: Any, end_line: Any, new_string: Any) -> str:
+    """``body`` with the lines ``start_line`` to ``end_line`` replaced by
+    ``new_string``. An empty ``new_string`` removes the lines."""
+    if not isinstance(new_string, str):
+        raise DocumentError("new_string is the text that replaces the lines")
+    lines = body.split("\n")
+    start = _line_number(start_line, "start_line", len(lines))
+    end = _line_number(end_line, "end_line", len(lines))
+    if end < start:
+        raise DocumentError(f"end_line {end} is before start_line {start}")
+    lines[start - 1 : end] = [] if new_string == "" else new_string.split("\n")
+    return "\n".join(lines)
+
+
+def _line_number(value: Any, name: str, count: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DocumentError(f"{name} is a line number, from 1")
+    if not 1 <= value <= count:
+        raise DocumentError(f"{name} is from 1 to {count}: the body has {count} lines")
+    return value
 
 
 # -- comments ----------------------------------------------------------------

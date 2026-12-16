@@ -6,6 +6,16 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua changes a part of a document.** `edit_document` replaces one match
+  of a string, every match with `replace_all`, or a range of lines, so a one
+  word change to a long plan costs one short call instead of the whole body.
+  A match that is not unique is refused with the line of each match, and a
+  match that is not found is refused with the closest line, so Joshua can
+  correct the call without reading the document again. `read_document` gives
+  the body with a line number on each line, and the plain text with
+  `plain: true`. Each edit is one version, and its message says what it
+  changed. `write_document` still writes a new document and a full rewrite.
+  See [documents.md](documents.md#the-tools-of-joshua).
 - **An HTML artifact answers a click.** `write_document` takes `scripts`, so
   Joshua marks an artifact whose inline script must run: a mockup that
   switches screen, a small calculator. The viewer already ran the script of a

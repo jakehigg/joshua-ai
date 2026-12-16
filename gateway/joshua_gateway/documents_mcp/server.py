@@ -9,8 +9,14 @@ body is never recall.
 ``shared/`` for every member. A tool path is ``documents/<owner>/<slug>.md``
 (or ``.html``). ``.trash/<UTC timestamp>/`` holds a removed document. The root
 is its own git repository, made on first use; each write is one commit by
-Joshua with the message ``<tool>: <path>``, so the versions of a document are
-its ``git log``.
+Joshua with the message ``<tool>: <path>``, and an edit adds what it changed,
+so the versions of a document are its ``git log``.
+
+**An edit.** ``write_document`` writes a new document and rewrites one whole.
+``edit_document`` changes a part: one unique match of ``old_string``, every
+match with ``replace_all``, or the lines ``start_line`` to ``end_line``. It
+writes the body only, so the frontmatter of the document stays as it is, and
+it is one version as a full write is.
 
 **Access.** Members only. A member reads and writes their own folder and
 ``shared/``, and never the folder of another member. A guest, and a request
@@ -109,22 +115,74 @@ TOOLS = [
     ),
     types.Tool(
         name="read_document",
-        description="Read one document: its frontmatter, its body, and its open comment count.",
-        input_schema={"type": "object", "properties": {"path": _PATH}, "required": ["path"]},
+        description=(
+            "Read one document: its frontmatter, its body with a line number on each "
+            "line, the number of lines, and its open comment count. numbered_body holds "
+            "the body as <number>\\t<text>, so you can name a line for edit_document. "
+            "With plain: true the plain text comes back as body instead, with no "
+            "numbers, for a caller that needs the text itself."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "plain": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "give the plain body, with no line numbers",
+                },
+            },
+            "required": ["path"],
+        },
+    ),
+    types.Tool(
+        name="edit_document",
+        description=(
+            "Change part of one document that exists, without sending the whole body. "
+            "Use this for every change of a document, and write_document for a new "
+            "document or a full rewrite. A call gives one of the two forms, never "
+            "both: old_string with new_string replaces one exact match of old_string, "
+            "copied from the document, and replace_all: true replaces every match; or "
+            "start_line with end_line replaces those lines with new_string, where an "
+            "empty new_string removes them, and the lines are the ones read_document "
+            "numbers. A match that is not unique is refused, with the line of each "
+            "match; a match that is not found is refused, with the closest line. The "
+            "edit changes the body only: the title, the status, the tags, the summary, "
+            "and scripts stay as they are, so change a field with write_document. Each "
+            "edit is one version. Max 256 KB. message is at most 500 characters."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "old_string": {"type": "string", "description": "the exact text to replace"},
+                "new_string": {"type": "string", "description": "the text that replaces it"},
+                "replace_all": {"type": "boolean", "default": False},
+                "start_line": {
+                    "type": "integer",
+                    "description": "the first line to replace, from 1",
+                },
+                "end_line": {"type": "integer", "description": "the last line to replace"},
+                "message": {"type": "string", "description": "a note for the version"},
+            },
+            "required": ["path", "new_string"],
+        },
     ),
     types.Tool(
         name="write_document",
         description=(
-            "Create or replace one document at documents/<owner>/<slug>.md (or .html "
-            "for an HTML artifact). Use a short slug of lower case words and hyphens. "
-            "body is the text without frontmatter. A new document needs a title. On a "
-            "replace, the fields you give change and the others stay. kind is plan, "
-            "report, spec, artifact, or note (default note); status is draft, active, "
-            "final, or archived (default draft). scripts: true lets the inline script "
-            "of an HTML artifact run, for an artifact that answers a click; leave it "
-            "out for a static page. The server sets author, created, and "
-            "updated. Each write is one version. Max 256 KB. A path under wiki/ is "
-            "refused."
+            "Create a document, or rewrite one whole, at documents/<owner>/<slug>.md "
+            "(or .html for an HTML artifact). Change part of a document that exists "
+            "with edit_document instead. Use a short slug of lower case words and "
+            "hyphens. body is the text without frontmatter. A new document needs a "
+            "title. On a rewrite, the fields you give change and the others stay. kind "
+            "is plan, report, spec, artifact, or note (default note); status is draft, "
+            "active, final, or archived (default draft). scripts: true lets the inline "
+            "script of an HTML artifact run, for an artifact that answers a click; "
+            "leave it out for a static page. The server sets author, created, and "
+            "updated. Each write is one version. Max 256 KB, title at most 200 "
+            "characters, summary at most 300, at most 20 tags of at most 40 characters "
+            "each, and message at most 500. A path under wiki/ is refused."
         ),
         input_schema={
             "type": "object",
@@ -481,11 +539,54 @@ def _list_documents(req: Request, args: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _read_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     doc, found = _existing(req, args.get("path"))
-    return {
+    plain = store.flag(args.get("plain"), "plain") or False
+    payload: dict[str, Any] = {
         "path": doc.path,
         "frontmatter": _meta(found),
-        "body": found.body,
+        "lines": len(found.body_lines),
         "open_comments": docstore.open_count(found),
+    }
+    # One key or the other, never both: the name says whether the text holds
+    # the line numbers.
+    if plain:
+        payload["body"] = found.body
+    else:
+        payload["numbered_body"] = store.numbered(found.body)
+    return payload
+
+
+def _edit_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
+    """Replace a part of the body, and leave the frontmatter as it is."""
+    doc, found = _existing(req, args.get("path"))
+    old_string = args.get("old_string")
+    start_line, end_line = args.get("start_line"), args.get("end_line")
+    by_range = start_line is not None or end_line is not None
+    if old_string is not None and by_range:
+        raise DocumentError(
+            "give old_string, or start_line and end_line, not both: one edit, one form"
+        )
+    if by_range:
+        body = store.replace_lines(found.body, start_line, end_line, args.get("new_string"))
+        count = 1
+        note = f"lines {start_line}-{end_line}"
+    else:
+        body, count = store.edit_body(
+            found.body, old_string, args.get("new_string"), bool(args.get("replace_all"))
+        )
+        note = f"{count} replacement" if count == 1 else f"{count} replacements"
+    if store.has_frontmatter(body):
+        raise DocumentError("an edit never writes frontmatter: change a field with write_document")
+
+    meta = _meta(found)
+    meta["updated"] = _stamp(_now())
+    size = _save(req, doc, meta, body)
+    _commit(req.root_dir, [doc.abs_path], f"edit_document: {doc.rel} ({note})", args.get("message"))
+    return {
+        "path": doc.path,
+        "edit": note,
+        "replacements": count,
+        "lines": len(body.split("\n")),
+        "bytes": size,
     }
 
 
@@ -741,6 +842,7 @@ def _resolve_document_comment(req: Request, args: dict[str, Any]) -> dict[str, A
 _HANDLERS: dict[str, Callable[[Request, dict[str, Any]], Any]] = {
     "list_documents": _list_documents,
     "read_document": _read_document,
+    "edit_document": _edit_document,
     "write_document": _write_document,
     "set_document_status": _set_document_status,
     "search_documents": _search_documents,
