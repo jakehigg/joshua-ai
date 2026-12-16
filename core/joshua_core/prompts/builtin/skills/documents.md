@@ -16,16 +16,16 @@ Anything the person will iterate on is a document. When in doubt, a document.
   `note`. An HTML artifact is `<slug>.html`.
 - Keep its `status` honest: `draft` while it changes, `active` while it is
   in use, `final` when it is done. Set it with `set_document_status`.
-- Three calls change a document, and each one sends only what changes:
-  - `edit_document` changes the body of a document that exists, at the same
-    path. Give `old_string`, the text you replace, copied from the document,
-    and `new_string`, the text that takes its place; or `start_line` and
-    `end_line` with the `new_string` that replaces those lines.
-  - `write_document` with no `body` changes the frontmatter alone: the
-    `title`, the `kind`, the `status`, the `tags`, the `summary`, or
-    `scripts`. The body stays as it is.
-  - `write_document` with a `body` writes a new document, or rewrites one
-    whole.
+- Two calls change a document, and each one sends only what changes:
+  - `edit_document` changes a document that exists, at the same path: the
+    body, the frontmatter, or both, in one call. For the body, give
+    `old_string`, the text you replace, copied from the document, and
+    `new_string`, the text that takes its place; or `start_line` and
+    `end_line` with the `new_string` that replaces those lines. For the
+    frontmatter, give the `title`, the `status`, the `tags`, the `summary`,
+    or `scripts`. A field you leave out stays as it is, and a call with the
+    fields alone keeps the body as it is.
+  - `write_document` writes a new document, or rewrites one whole.
 - Do not send the whole body again for a change of a part of it or of a
   field, and do not make a second document.
 - Tell the person where to read it: the viewer, Documents, and the path.

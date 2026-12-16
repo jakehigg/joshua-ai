@@ -657,6 +657,101 @@ async def test_an_edit_never_writes_frontmatter(gateway, data_root):
     assert read["frontmatter"]["title"] == "Party"
 
 
+# -- an edit of the frontmatter ----------------------------------------------
+
+
+async def test_an_edit_of_the_fields_alone_keeps_the_body(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    file = docs(data_root) / "alex" / "party.md"
+    async with lifespan(app):
+        await write_party(app)
+        before = file.read_text()
+        res = await call(app, "edit_document", {"path": path, "title": "The June party"})
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["edit"] == "set title"
+    assert as_json(res)["replacements"] == 0
+    # The title changed, and every byte of the body is the one that was there.
+    assert file.read_text() == before.replace("title: Party\n", "title: The June party\n")
+    assert read["body"] == LONG
+    assert read["frontmatter"]["title"] == "The June party"
+    assert read["frontmatter"]["tags"] == ["party"]
+
+
+@needs_git
+async def test_an_edit_of_the_body_and_a_field_is_one_version(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        res = await call(
+            app,
+            "edit_document",
+            {
+                "path": path,
+                "old_string": "one",
+                "new_string": "ONE",
+                "title": "The June party",
+                "status": "active",
+            },
+        )
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["edit"] == "1 replacement, set title, status"
+    assert read["body"] == "ONE\ntwo\n"
+    assert read["frontmatter"]["title"] == "The June party"
+    assert read["frontmatter"]["status"] == "active"
+    assert git_log(docs(data_root), "--", "alex/party.md").splitlines() == [
+        "edit_document: alex/party.md (1 replacement, set title, status)|Joshua",
+        "write_document: alex/party.md|Joshua",
+    ]
+
+
+async def test_an_edit_with_no_body_change_and_no_field_is_refused(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        res = await call(app, "edit_document", {"path": path})
+    assert res.is_error is True
+    text = res.content[0].text
+    assert "give what to change" in text
+    assert "old_string with new_string" in text and "start_line with end_line" in text
+    assert "title, status, tags, summary, or scripts" in text
+
+
+async def test_an_edit_refuses_scripts_on_a_markdown_document(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/party.md"
+    async with lifespan(app):
+        await write_party(app, "one\ntwo\n")
+        res = await call(app, "edit_document", {"path": path, "scripts": True})
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is True and "scripts is for an HTML artifact" in res.content[0].text
+    assert "scripts" not in read["frontmatter"]
+
+
+async def test_an_edit_of_a_field_keeps_the_scripts_of_an_artifact(gateway, data_root):
+    app = gateway(both_yaml())
+    path = "documents/alex/mockup.html"
+    body = "<p>hi</p><script>document.title='x'</script>"
+    async with lifespan(app):
+        await call(
+            app,
+            "write_document",
+            {"path": path, "body": body, "title": "Mockup", "kind": "artifact", "scripts": True},
+        )
+        res = await call(app, "edit_document", {"path": path, "status": "final"})
+        read = as_json(await call(app, "read_document", {"path": path, "plain": True}))
+    assert res.is_error is False, res.content[0].text
+    assert as_json(res)["edit"] == "set status"
+    assert read["frontmatter"]["scripts"] is True
+    assert read["frontmatter"]["status"] == "final"
+    assert read["body"] == body
+    assert "scripts: true" in (docs(data_root) / "alex" / "mockup.html").read_text()
+
+
 # -- a write of the frontmatter alone ----------------------------------------
 
 

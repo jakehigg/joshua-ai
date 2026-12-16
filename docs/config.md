@@ -1065,15 +1065,19 @@ Tools:
   and the body. The body is `numbered_body`, each line as `<number>\t<text>`;
   with `plain: true` it is `body`, the plain text.
 - `edit_document(path, old_string, new_string, replace_all, start_line,
-  end_line, message)`: change a part of the body of a document that exists.
-  A call gives one of the two forms, never both: `old_string` with
-  `new_string` replaces one exact match, and `replace_all: true` replaces
-  every match; or `start_line` with `end_line` replaces those lines with
-  `new_string`, where an empty `new_string` removes them. A match that is not
-  unique is refused with the line of each match, and a match that is not
-  found is refused with the closest line of the body. The edit writes the
-  body only, so the frontmatter stays as it is. The answer has
-  `replacements`, `edit`, `lines`, and `bytes`.
+  end_line, title, status, tags, summary, scripts, message)`: change a
+  document that exists, the body, the frontmatter, or both. A body edit gives
+  one of the two forms, never both: `old_string` with `new_string` replaces
+  one exact match, and `replace_all: true` replaces every match; or
+  `start_line` with `end_line` replaces those lines with `new_string`, where
+  an empty `new_string` removes them. A match that is not unique is refused
+  with the line of each match, and a match that is not found is refused with
+  the closest line of the body. `title`, `status`, `tags`, `summary`, and
+  `scripts` change the frontmatter, a field the call leaves out stays as it
+  is, and a call with the fields alone keeps the body byte for byte. A call
+  with no body edit and no field is refused. Each edit is one version, whose
+  message names what changed, such as `(1 replacement, set title)`. The
+  answer has `replacements`, `edit`, `lines`, and `bytes`.
 - `write_document(path, body, title, kind, status, tags, summary, format,
   scripts, message)`: create, rewrite whole, or change the frontmatter.
   `body` is required for a new document. A call with no `body` on a document

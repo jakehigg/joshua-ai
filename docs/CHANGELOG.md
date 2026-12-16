@@ -14,9 +14,11 @@ with the images and the packaged chart, are at
   correct the call without reading the document again. `read_document` gives
   the body with a line number on each line, and the plain text with
   `plain: true`. Each edit is one version, and its message says what it
-  changed. `write_document` still writes a new document and a full rewrite,
-  and a call with no `body` changes the title, the status, the tags, or the
-  summary of a document that exists and keeps the body as it is.
+  changed. `edit_document` also takes `title`, `status`, `tags`, `summary`,
+  and `scripts`, so one call changes the body of a document that exists, its
+  frontmatter, or both. `write_document` still writes a new document and a
+  full rewrite, and a call with no `body` changes the title, the status, the
+  tags, or the summary of a document that exists and keeps the body as it is.
   See [documents.md](documents.md#the-tools-of-joshua).
 - **An HTML artifact answers a click.** `write_document` takes `scripts`, so
   Joshua marks an artifact whose inline script must run: a mockup that

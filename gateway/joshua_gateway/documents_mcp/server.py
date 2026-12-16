@@ -12,13 +12,14 @@ is its own git repository, made on first use; each write is one commit by
 Joshua with the message ``<tool>: <path>``, and an edit adds what it changed,
 so the versions of a document are its ``git log``.
 
-**An edit.** ``write_document`` writes a new document and rewrites one whole.
-``edit_document`` changes a part: one unique match of ``old_string``, every
-match with ``replace_all``, or the lines ``start_line`` to ``end_line``. It
-writes the body only, so the frontmatter of the document stays as it is, and
-it is one version as a full write is. ``write_document`` with no ``body``
-changes the frontmatter of a document that exists and keeps the body byte for
-byte; a new document needs a ``body``.
+**An edit.** ``edit_document`` changes a document that exists: the body, the
+frontmatter, or both, in one version. It replaces one unique match of
+``old_string``, every match with ``replace_all``, or the lines ``start_line``
+to ``end_line``, and it sets ``title``, ``status``, ``tags``, ``summary``, and
+``scripts``. A field the call leaves out stays as it is, and a call with the
+fields alone keeps the body byte for byte. A call with no body edit and no
+field is refused. ``write_document`` writes a new document and rewrites one
+whole; with no ``body`` it changes the frontmatter of a document that exists.
 
 **Access.** Members only. A member reads and writes their own folder and
 ``shared/``, and never the folder of another member. A guest, and a request
@@ -140,18 +141,24 @@ TOOLS = [
     types.Tool(
         name="edit_document",
         description=(
-            "Change part of one document that exists, without sending the whole body. "
-            "Use this for every change of a document, and write_document for a new "
-            "document or a full rewrite. A call gives one of the two forms, never "
-            "both: old_string with new_string replaces one exact match of old_string, "
-            "copied from the document, and replace_all: true replaces every match; or "
-            "start_line with end_line replaces those lines with new_string, where an "
-            "empty new_string removes them, and the lines are the ones read_document "
-            "numbers. A match that is not unique is refused, with the line of each "
-            "match; a match that is not found is refused, with the closest line. The "
-            "edit changes the body only: the title, the status, the tags, the summary, "
-            "and scripts stay as they are, so change a field with write_document. Each "
-            "edit is one version. Max 256 KB. message is at most 500 characters."
+            "Change one document that exists, without sending the whole body: the "
+            "body, the frontmatter, or both. Use this for every change of a document, "
+            "and write_document for a new document or a full rewrite. A body edit "
+            "gives one of the two forms, never both: old_string with new_string "
+            "replaces one exact match of old_string, copied from the document, and "
+            "replace_all: true replaces every match; or start_line with end_line "
+            "replaces those lines with new_string, where an empty new_string removes "
+            "them, and the lines are the ones read_document numbers. A match that is "
+            "not unique is refused, with the line of each match; a match that is not "
+            "found is refused, with the closest line. title, status, tags, summary, "
+            "and scripts change the frontmatter, and a field you leave out stays as it "
+            "is, so a call with a title alone keeps the body as it is. status is "
+            "draft, active, final, or archived. scripts: true lets the inline script "
+            "of an HTML artifact run, and is refused on a document that is not HTML; "
+            "scripts: false removes the key. A call with no body edit and no field is "
+            "refused. Each edit is one version, body and fields together. Max 256 KB, "
+            "title at most 200 characters, summary at most 300, at most 20 tags of at "
+            "most 40 characters each, and message at most 500."
         ),
         input_schema={
             "type": "object",
@@ -165,29 +172,38 @@ TOOLS = [
                     "description": "the first line to replace, from 1",
                 },
                 "end_line": {"type": "integer", "description": "the last line to replace"},
+                "title": {"type": "string"},
+                "status": {"type": "string", "enum": list(store.STATUSES)},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "summary": {"type": "string"},
+                "scripts": {
+                    "type": "boolean",
+                    "description": "run the inline script of an HTML artifact",
+                },
                 "message": {"type": "string", "description": "a note for the version"},
             },
-            "required": ["path", "new_string"],
+            "required": ["path"],
         },
     ),
     types.Tool(
         name="write_document",
         description=(
             "Create a document, rewrite one whole, or change the frontmatter of one, "
-            "at documents/<owner>/<slug>.md (or .html for an HTML artifact). Change "
-            "part of the body of a document that exists with edit_document instead. "
-            "Use a short slug of lower case words and hyphens. body is the text "
-            "without frontmatter: it is required for a new document, and optional for "
-            "a change to the frontmatter of one that exists, where the body stays as "
-            "it is, so a change of the title alone sends no body. A new document needs "
-            "a title. On a rewrite, the fields you give change and the others stay. kind "
-            "is plan, report, spec, artifact, or note (default note); status is draft, "
-            "active, final, or archived (default draft). scripts: true lets the inline "
-            "script of an HTML artifact run, for an artifact that answers a click; "
-            "leave it out for a static page. The server sets author, created, and "
-            "updated. Each write is one version. Max 256 KB, title at most 200 "
-            "characters, summary at most 300, at most 20 tags of at most 40 characters "
-            "each, and message at most 500. A path under wiki/ is refused."
+            "at documents/<owner>/<slug>.md (or .html for an HTML artifact). Change a "
+            "document that exists with edit_document instead: the body, the "
+            "frontmatter, or both. Use a short slug of lower case words and hyphens. "
+            "body is the text without frontmatter: it is required for a new document, "
+            "and optional for a change to the frontmatter of one that exists, where "
+            "the body stays as it is, so a change of the title alone sends no body. A "
+            "new document needs a title. On a rewrite, the fields you give change and "
+            "the others stay. kind is plan, report, spec, artifact, or note (default "
+            "note); status is draft, active, final, or archived (default draft). "
+            "scripts: true lets the inline script of an HTML artifact run, for an "
+            "artifact that answers a click; leave it out for a static page. The "
+            "server sets author, created, and updated. Each write is one version. Max "
+            "256 KB, title at most 200 characters, summary at most 300, at most 20 "
+            "tags of at most 40 characters each, and message at most 500. A path under "
+            "wiki/ is refused."
         ),
         input_schema={
             "type": "object",
@@ -566,29 +582,79 @@ def _read_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _scripts_of(doc: Doc, args: dict[str, Any]) -> bool | None:
+    """The ``scripts`` of a call. The field is for an HTML artifact only."""
+    scripts = store.flag(args.get("scripts"), "scripts")
+    if scripts and doc.fmt != "html":
+        raise DocumentError("scripts is for an HTML artifact: give a path that ends in .html")
+    return scripts
+
+
+def _apply_fields(meta: dict[str, Any], updates: dict[str, Any], scripts: bool | None) -> list[str]:
+    """Put each field the call gives into ``meta``, and name the ones it changed.
+
+    A field the call leaves out is None and stays as it is.
+    """
+    changed = [key for key, value in updates.items() if value is not None]
+    meta.update({key: value for key, value in updates.items() if value is not None})
+    # Only ``true`` is in the frontmatter: a document with no key runs no
+    # script, so ``scripts: false`` removes the key instead of writing it.
+    if scripts is True:
+        meta["scripts"] = True
+        changed.append("scripts")
+    elif scripts is False:
+        meta.pop("scripts", None)
+        changed.append("scripts")
+    return changed
+
+
 def _edit_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
-    """Replace a part of the body, and leave the frontmatter as it is."""
+    """Change the body of a document, its frontmatter, or both, in one version."""
     doc, found = _existing(req, args.get("path"))
     old_string = args.get("old_string")
+    new_string = args.get("new_string")
     start_line, end_line = args.get("start_line"), args.get("end_line")
     by_range = start_line is not None or end_line is not None
     if old_string is not None and by_range:
         raise DocumentError(
             "give old_string, or start_line and end_line, not both: one edit, one form"
         )
+    notes: list[str] = []
+    body, count = found.body, 0
     if by_range:
-        body = store.replace_lines(found.body, start_line, end_line, args.get("new_string"))
+        body = store.replace_lines(found.body, start_line, end_line, new_string)
         count = 1
-        note = f"lines {start_line}-{end_line}"
-    else:
+        notes.append(f"lines {start_line}-{end_line}")
+    elif old_string is not None or new_string is not None:
         body, count = store.edit_body(
-            found.body, old_string, args.get("new_string"), bool(args.get("replace_all"))
+            found.body, old_string, new_string, bool(args.get("replace_all"))
         )
-        note = f"{count} replacement" if count == 1 else f"{count} replacements"
+        notes.append(f"{count} replacement" if count == 1 else f"{count} replacements")
     if store.has_frontmatter(body):
-        raise DocumentError("an edit never writes frontmatter: change a field with write_document")
+        raise DocumentError(
+            "an edit never writes frontmatter: give title, status, tags, summary, or "
+            "scripts as fields"
+        )
 
     meta = _meta(found)
+    changed = _apply_fields(
+        meta,
+        {
+            "title": store.one_line(args.get("title"), "title", store.MAX_TITLE),
+            "status": store.choice(args.get("status"), "status", store.STATUSES),
+            "tags": store.tags_of(args.get("tags")),
+            "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
+        },
+        _scripts_of(doc, args),
+    )
+    if changed:
+        notes.append(f"set {', '.join(changed)}")
+    if not notes:
+        raise DocumentError(
+            "give what to change: old_string with new_string, start_line with end_line, "
+            "or a field, such as title, status, tags, summary, or scripts"
+        )
+    note = ", ".join(notes)
     meta["updated"] = _stamp(_now())
     size = _save(req, doc, meta, body)
     _commit(req.root_dir, [doc.abs_path], f"edit_document: {doc.rel} ({note})", args.get("message"))
@@ -619,9 +685,7 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     fmt = store.choice(args.get("format"), "format", store.FORMATS)
     if fmt is not None and fmt != doc.fmt:
         raise DocumentError(f"format {fmt} does not match the file name {doc.abs_path.name}")
-    scripts = store.flag(args.get("scripts"), "scripts")
-    if scripts and doc.fmt != "html":
-        raise DocumentError("scripts is for an HTML artifact: give a path that ends in .html")
+    scripts = _scripts_of(doc, args)
     for other in docstore.FORMATS:
         sibling = doc.abs_path.with_name(f"{doc.slug}.{other}")
         if other != doc.ext and sibling.exists():
@@ -642,23 +706,17 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
         if frontmatter_only:
             body = found.body
 
-    updates = {
-        "title": title,
-        "kind": store.choice(args.get("kind"), "kind", store.KINDS),
-        "status": store.choice(args.get("status"), "status", store.STATUSES),
-        "tags": store.tags_of(args.get("tags")),
-        "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
-    }
-    changed = [key for key, value in updates.items() if value is not None]
-    meta.update({key: value for key, value in updates.items() if value is not None})
-    # Only ``true`` is in the frontmatter: a document with no key runs no
-    # script, so ``scripts: false`` removes the key instead of writing it.
-    if scripts is True:
-        meta["scripts"] = True
-        changed.append("scripts")
-    elif scripts is False:
-        meta.pop("scripts", None)
-        changed.append("scripts")
+    changed = _apply_fields(
+        meta,
+        {
+            "title": title,
+            "kind": store.choice(args.get("kind"), "kind", store.KINDS),
+            "status": store.choice(args.get("status"), "status", store.STATUSES),
+            "tags": store.tags_of(args.get("tags")),
+            "summary": store.one_line(args.get("summary"), "summary", store.MAX_SUMMARY),
+        },
+        scripts,
+    )
     if frontmatter_only and not changed:
         raise DocumentError(
             "give a field to change, such as title, or body to rewrite the document"
