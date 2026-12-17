@@ -258,7 +258,7 @@ of `wiki/skills/`: a member writes it, a guest reads it. The slug is
 name: Product manager
 description: Runs a release workspace, and writes in Simplified Technical English.
 kind: workspace
-tools: [developer-addon, github, tasks, documents, files, history, internet]
+tools: [developer, github, tasks, documents, files, history, internet]
 ---
 
 The body goes in the prompt.

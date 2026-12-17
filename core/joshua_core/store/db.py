@@ -2,13 +2,20 @@
 
 One SQL constant, applied at startup with ``CREATE TABLE IF NOT EXISTS`` and
 ``ADD COLUMN IF NOT EXISTS`` — additive only, no migration tool. Single writer,
-so this stays simple.
+so this stays simple. A step that needs a value from the code, such as the
+rename of a stored server name, is a statement of its own beside it, and it is
+safe to run again.
 """
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
+from joshua_shared.gateway_mcp import SERVER_RENAMES
 from joshua_shared.log import get_logger
+from psycopg import AsyncConnection
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 
 logger = get_logger("store.db")
@@ -523,6 +530,100 @@ SELECT count(*) FILTER (WHERE ch.channel_type = 'voice') AS room_voice,
 """
 
 
+# The schema step of a renamed MCP server (``SERVER_RENAMES``). A workspace
+# stores the names of the servers it picked, so a rename of the ``mcp`` section
+# leaves a name that the configuration does not have and the thread loses that
+# tool. Every row is rewritten, the archived ones with the live ones, and the
+# names keep the order they had; a name that the rename maps onto a name the
+# row already holds is kept once. The statement is safe to run again: it
+# matches only a row that still holds an old name, and after the rewrite no
+# row holds one.
+WORKSPACE_SERVER_RENAME_SQL = """
+UPDATE workspaces AS w
+   SET servers = (
+           SELECT COALESCE(jsonb_agg(kept.name ORDER BY kept.first_at), '[]'::jsonb)
+             FROM (
+                   SELECT COALESCE(%(renames)s::jsonb ->> s.name, s.name) AS name,
+                          min(s.at) AS first_at
+                     FROM jsonb_array_elements_text(w.servers)
+                          WITH ORDINALITY AS s(name, at)
+                    GROUP BY 1
+                  ) AS kept
+       )
+ WHERE w.servers ?| %(old)s::text[]
+"""
+
+# The same rename in ``added_by`` of a workspace item, which says which tool
+# call added the item, as ``tool:<server>``, so the item names the server that
+# is gone.
+ITEM_ADDED_BY_RENAME_SQL = """
+UPDATE workspace_items
+   SET added_by = %(renames)s::jsonb ->> added_by
+ WHERE added_by = ANY(%(old)s::text[])
+"""
+
+# The same rename in the setting that names the servers a new workspace starts
+# with (``workspaces.default_servers`` of ``workspaces_api``, one line of names
+# separated by a comma). The options route drops a name the configuration does
+# not have, so until this is rewritten every new workspace starts without that
+# tool. The names keep their order, each one once, and the line is written
+# with one comma and one space between them.
+DEFAULT_SERVERS_SETTING_KEY = "workspaces.default_servers"
+DEFAULT_SERVERS_RENAME_SQL = """
+UPDATE settings AS t
+   SET value = (
+           SELECT COALESCE(string_agg(kept.name, ', ' ORDER BY kept.first_at), '')
+             FROM (
+                   SELECT COALESCE(%(renames)s::jsonb ->> trim(s.name), trim(s.name)) AS name,
+                          min(s.at) AS first_at
+                     FROM unnest(string_to_array(t.value, ','))
+                          WITH ORDINALITY AS s(name, at)
+                    WHERE trim(s.name) <> ''
+                    GROUP BY 1
+                  ) AS kept
+       )
+ WHERE t.key = %(setting)s
+   AND ARRAY(
+           SELECT trim(name) FROM unnest(string_to_array(t.value, ',')) AS u(name)
+       ) && %(old)s::text[]
+"""
+
+# Every server name a workspace holds that the configuration does not name.
+# The rename above leaves no old name behind, so a name here is one that no
+# release renamed: the server was removed from the ``mcp`` section, or it was
+# renamed and no entry says so. ``init_schema`` logs one line for each.
+UNKNOWN_SERVER_SQL = """
+SELECT w.slug AS slug, s.name AS server
+  FROM workspaces AS w, LATERAL jsonb_array_elements_text(w.servers) AS s(name)
+ WHERE NOT (s.name = ANY(%(known)s::text[]))
+ ORDER BY w.slug, s.name
+"""
+
+
+async def rename_servers(conn: AsyncConnection) -> dict[str, int]:
+    """Rewrite each renamed server name, and return the rows changed by table.
+
+    One pass over each place of this schema that stores a server name: the
+    servers of a workspace, the ``added_by`` of a workspace item, and the
+    setting of the servers a new workspace starts with. It changes nothing when
+    no row holds an old name, so a second start is a no-op.
+    """
+    names = {"renames": Jsonb(SERVER_RENAMES), "old": list(SERVER_RENAMES)}
+    items = {f"tool:{old}": f"tool:{new}" for old, new in SERVER_RENAMES.items()}
+    workspaces = await conn.execute(WORKSPACE_SERVER_RENAME_SQL, names)
+    added_by = await conn.execute(
+        ITEM_ADDED_BY_RENAME_SQL, {"renames": Jsonb(items), "old": list(items)}
+    )
+    default = await conn.execute(
+        DEFAULT_SERVERS_RENAME_SQL, {**names, "setting": DEFAULT_SERVERS_SETTING_KEY}
+    )
+    return {
+        "workspaces": workspaces.rowcount,
+        "workspace_items": added_by.rowcount,
+        "settings": default.rowcount,
+    }
+
+
 class Database:
     """Owns the async connection pool and exposes it to the repo."""
 
@@ -545,13 +646,35 @@ class Database:
         await self.pool.open(wait=True, timeout=30)
         logger.info({"message": "Postgres pool open"})
 
-    async def init_schema(self) -> None:
+    async def init_schema(self, known_servers: Collection[str] | None = None) -> None:
+        """Apply the schema, rewrite a renamed server name, and report.
+
+        ``known_servers`` is the server names of the ``mcp`` section. With it,
+        the start logs one warning for each server name a workspace holds that
+        the configuration does not name. Without it the check does not run, so
+        a caller that has no configuration applies the schema alone.
+        """
         assert self.pool is not None, "connect() first"
+        unknown: list[dict[str, str]] = []
         async with self.pool.connection() as conn:
             await conn.execute(SCHEMA_SQL)
+            renamed = await rename_servers(conn)
             cur = await conn.execute(TASK_OWNER_REPORT_SQL)
             report = await cur.fetchone()
+            if known_servers is not None:
+                cur = await conn.execute(UNKNOWN_SERVER_SQL, {"known": list(known_servers)})
+                unknown = await cur.fetchall()
         logger.info({"message": "Schema verified"})
+        if any(renamed.values()):
+            logger.info({"message": "renamed a stored server name", **renamed})
+        for row in unknown:
+            logger.warning(
+                {
+                    "message": "a workspace names a server the configuration does not have",
+                    "workspace": row["slug"],
+                    "server": row["server"],
+                }
+            )
         room_voice = int((report or {}).get("room_voice") or 0)
         no_owner = int((report or {}).get("no_owner") or 0)
         if room_voice or no_owner:

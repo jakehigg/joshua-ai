@@ -13,7 +13,8 @@ from datetime import UTC, datetime
 import anyio
 import psycopg
 import pytest
-from joshua_assignments.store import Parent, PgStore
+from joshua_assignments.store import Parent, PgStore, rename_spec_tools
+from joshua_shared.gateway_mcp import SERVER_RENAMES
 
 pytestmark = pytest.mark.integration
 
@@ -575,3 +576,30 @@ async def test_a_resolution_stores_applied(store) -> None:
     assert made["applied"] is None
     resolved = await store.resolve_comment("alex", made["id"], "Done.", ["task 78"])
     assert resolved["applied"] == ["task 78"]
+
+
+async def test_a_renamed_server_is_rewritten_in_every_stored_spec(store) -> None:
+    """The ``tools`` of a spec names servers, so the schema step rewrites a
+    server that a release renamed: the run of yesterday and the saved
+    assignment that starts tomorrow both name the server the config has. The
+    step is idempotent, so the restart below rewrites nothing."""
+    assert SERVER_RENAMES == {"developer-addon": "developer"}
+    run = await store.create(
+        person_id="alex",
+        conversation_id=None,
+        spec={"goal": "Ship", "tools": ["developer-addon", "github"]},
+        model="m",
+    )
+    kept = await create(store)
+    saved = await store.put_saved("alex", "ship", {"goal": "Ship", "tools": ["developer-addon"]})
+
+    await store.close()
+    await store.open()
+
+    assert (await store.get(run["id"]))["spec"]["tools"] == ["developer", "github"]
+    assert (await store.get_saved(saved["id"]))["spec"]["tools"] == ["developer"]
+    # A spec with no tools is untouched.
+    assert "tools" not in (await store.get(kept["id"]))["spec"]
+    async with store.pool.connection() as conn:
+        assert await rename_spec_tools(conn) == {"assignment": 0, "saved": 0}
+    assert (await store.get(run["id"]))["spec"]["tools"] == ["developer", "github"]

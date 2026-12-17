@@ -181,7 +181,9 @@ async def lifespan(app: FastAPI):
 
     db = Database(_database_url(), max_size=settings.core.pool_max)
     await db.connect()
-    await db.init_schema()
+    # The server names of the config: the schema step rewrites a name that a
+    # release renamed, and the start logs a stored name that no server has.
+    await db.init_schema(known_servers=list(settings.mcp))
     repo = Repo(db)
     await _backfill_usage(repo)
     await seed_people(repo, settings)

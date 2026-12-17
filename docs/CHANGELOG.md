@@ -6,6 +6,24 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace gets the developer tool back.** The configuration entry
+  `mcp.developer-addon` became `mcp.developer` in 0.5.0, and a workspace
+  stores the names of the servers it picked, so every workspace that had
+  ticked the developer addon named a server the configuration no longer has
+  and its session held no developer tool. The start of core rewrites a
+  renamed server name wherever one is stored: the servers of a workspace,
+  the archived ones with the active ones, the `added_by` of a workspace item
+  that says which tool added it, the setting
+  `workspaces.default_servers`, which is the pre-pick of the create dialog and
+  dropped the name, and the `tools` of an assignment and of a saved
+  assignment, which `start_assignment` refused with `tool_not_held`. The
+  rewrite runs at each start and changes nothing the second time. The start also logs one warning for each server name a
+  workspace holds that your configuration does not name, with the slug of
+  the workspace, so the next rename of a server shows itself in the first
+  minute. The agent `product-manager` that the repo ships now names
+  `developer`; your copy of it in `wiki/agents/` is yours and is never
+  written over, so change the name there yourself if it still says
+  `developer-addon`.
 - **Joshua changes a part of a wiki page.** `edit_file` replaces one match of
   a string, every match with `replace_all`, or a range of lines, so a one word
   change to a long page costs one short call instead of the whole page. It is

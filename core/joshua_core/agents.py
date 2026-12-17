@@ -10,7 +10,7 @@ change reaches the next session.
 name: Product manager
 description: Runs a release workspace, and writes in Simplified Technical English.
 kind: workspace
-tools: [developer-addon, github, tasks]
+tools: [developer, github, tasks]
 ---
 
 The body goes in the prompt.

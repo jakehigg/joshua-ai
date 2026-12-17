@@ -15,6 +15,16 @@ from typing import Any
 
 from joshua_shared.config import JoshuaConfig, McpServer
 
+# The servers a release renamed in the ``mcp`` section of the configuration.
+# The key is the name a database can still hold, and the value the name the
+# configuration has now. A stored name is not a reference: the servers of a
+# workspace, the ``added_by`` of a workspace item, and the ``tools`` of an
+# assignment hold the text, so a rename leaves them naming a server that is
+# gone and the session loses that tool. Each store rewrites the old name at
+# start (``joshua_core.store.db`` and ``joshua_assignments.store``), so an
+# entry stays here for as long as a database can carry the old name.
+SERVER_RENAMES: dict[str, str] = {"developer-addon": "developer"}
+
 
 def _permits(server: McpServer, person_id: str | None, group_id: str | None) -> bool:
     """Mirror the gateway's gate: ``allow: all`` admits everyone; a scoped

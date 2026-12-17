@@ -118,6 +118,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from joshua_core import workspace_jobs
 from joshua_core.agents import AGENT_SLUG_RE, KIND_WORKSPACE, list_agents, workspace_agent
 from joshua_core.engine.workspace import WorkspaceBlock
+from joshua_core.store.db import DEFAULT_SERVERS_SETTING_KEY
 from joshua_core.store.models import (
     WORKSPACE_ITEM_KINDS,
     WORKSPACE_NOTIFY,
@@ -169,6 +170,9 @@ assert NotifyMode.__args__ == NOTIFY_MODES  # type: ignore[attr-defined]
 assert Status.__args__ == WORKSPACE_STATUSES  # type: ignore[attr-defined]
 assert Kind.__args__ == WORKSPACE_ITEM_KINDS  # type: ignore[attr-defined]
 assert RepoState.__args__ == WORKSPACE_REPO_STATES  # type: ignore[attr-defined]
+# The schema step that rewrites a renamed server name rewrites this setting
+# too, so the two keys must stay the same.
+assert DEFAULT_SERVERS_SETTING == DEFAULT_SERVERS_SETTING_KEY
 
 
 class _Body(BaseModel):

@@ -4,7 +4,9 @@ One SQL constant, applied at start with ``CREATE SCHEMA IF NOT EXISTS``,
 ``CREATE TABLE IF NOT EXISTS``, and ``ADD COLUMN IF NOT EXISTS``. It is
 additive only: a release never removes a table or a column. The schema keeps
 the tables of this container apart from the tables of core in the same
-database.
+database. A step that needs a value from the code, such as the rename of a
+stored server name, is a statement of its own beside it, and it is safe to run
+again.
 
 ``Store`` is the protocol the manager and the git proxy use. ``PgStore`` is
 the Postgres store. It takes a connection from a pool for each operation, as core does,
@@ -22,7 +24,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Concatenate, Literal, Protocol
 
+from joshua_shared.gateway_mcp import SERVER_RENAMES
 from joshua_shared.log import get_logger
+from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -258,6 +262,44 @@ CREATE TABLE IF NOT EXISTS assignments.slice (
     UNIQUE (assignment_id, n)
 );
 """
+
+
+# The schema step of a renamed MCP server (``SERVER_RENAMES``). The ``tools``
+# of a spec names the servers of the session, so a rename of the ``mcp``
+# section leaves a saved assignment that ``check_tools`` refuses with
+# ``tool_not_held``. The step rewrites the name in the spec of a run and of a
+# saved assignment, keeps the order of the names, and keeps a name once. It is
+# safe to run again: it matches only a spec that still holds an old name.
+SPEC_TOOLS_RENAME_SQL = """
+UPDATE assignments.{table} AS t
+   SET spec = jsonb_set(t.spec, '{{tools}}', (
+           SELECT COALESCE(jsonb_agg(kept.name ORDER BY kept.first_at), '[]'::jsonb)
+             FROM (
+                   SELECT COALESCE(%(renames)s::jsonb ->> s.name, s.name) AS name,
+                          min(s.at) AS first_at
+                     FROM jsonb_array_elements_text(t.spec -> 'tools')
+                          WITH ORDINALITY AS s(name, at)
+                    GROUP BY 1
+                  ) AS kept
+       ))
+ WHERE jsonb_typeof(t.spec -> 'tools') = 'array' AND t.spec -> 'tools' ?| %(old)s::text[]
+"""
+
+# The tables of this schema whose spec holds ``tools``: a run and a saved
+# assignment.
+SPEC_TABLES = ("assignment", "saved")
+
+
+async def rename_spec_tools(conn: AsyncConnection) -> dict[str, int]:
+    """Rewrite each renamed server name in the stored specs, and return the
+    rows changed by table. It changes nothing when no spec holds an old name,
+    so a second start is a no-op."""
+    params = {"renames": Jsonb(SERVER_RENAMES), "old": list(SERVER_RENAMES)}
+    changed: dict[str, int] = {}
+    for table in SPEC_TABLES:
+        cur = await conn.execute(SPEC_TOOLS_RENAME_SQL.format(table=table), params)
+        changed[table] = cur.rowcount
+    return changed
 
 
 # A saved assignment with the count of its runs and its newest run. A run
@@ -553,7 +595,10 @@ class PgStore:
             return
         async with self.pool.connection() as conn:
             await conn.execute(SCHEMA_SQL)
+            renamed = await rename_spec_tools(conn)
         logger.info({"message": "assignments schema verified"})
+        if any(renamed.values()):
+            logger.info({"message": "renamed a stored server name", **renamed})
 
     async def close(self) -> None:
         """Wait for the running operations, then close the pool."""
