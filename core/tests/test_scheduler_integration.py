@@ -11,7 +11,7 @@ from datetime import timedelta
 import pytest
 from joshua_core.engine.cron import now_in
 from joshua_core.scheduler import Scheduler
-from scheduler_fakes import FakeDeliverer, FakeManager
+from scheduler_fakes import FakeDeliverer, FakeManager, wake
 
 pytestmark = pytest.mark.integration
 
@@ -30,7 +30,7 @@ async def test_one_shot_fires_delivers_and_completes(repo) -> None:
     task = await repo.create_task(conv_id, "remind me", now_in(TZ) - timedelta(seconds=1))
     manager, deliverer = FakeManager(reply="stand up"), FakeDeliverer()
 
-    await Scheduler(repo=repo, manager=manager, deliverer=deliverer, tz=TZ)._sweep()
+    await wake(Scheduler(repo=repo, manager=manager, deliverer=deliverer, tz=TZ))
 
     assert deliverer.delivered == [("telegram:1", "stand up")]
     assert (await repo.get_task(task.id)).status == "completed"
@@ -43,7 +43,7 @@ async def test_cron_rearms_then_self_cancel_sticks(repo) -> None:
     )
 
     # First firing re-arms the recurring task.
-    await Scheduler(repo=repo, manager=FakeManager(), deliverer=FakeDeliverer(), tz=TZ)._sweep()
+    await wake(Scheduler(repo=repo, manager=FakeManager(), deliverer=FakeDeliverer(), tz=TZ))
     reloaded = await repo.get_task(task.id)
     assert reloaded.status == "active"
     assert reloaded.next_run_at > now_in(TZ)
@@ -56,7 +56,7 @@ async def test_cron_rearms_then_self_cancel_sticks(repo) -> None:
         await repo.set_task_status(task.id, "completed", conv_id)
 
     manager = FakeManager(on_turn=cancel_during_turn)
-    await Scheduler(repo=repo, manager=manager, deliverer=FakeDeliverer(), tz=TZ)._sweep()
+    await wake(Scheduler(repo=repo, manager=manager, deliverer=FakeDeliverer(), tz=TZ))
     assert (await repo.get_task(task.id)).status == "completed"
 
 

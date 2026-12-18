@@ -3,17 +3,26 @@
 ``FakeTaskRepo`` mirrors the task, conversation, and channel methods the
 scheduler and tools call, with the same status semantics as the real repo (claim
 marks rows ``processing``; re-arm only touches a ``processing`` row). ``FakeManager``
-and ``FakeDeliverer`` record what the scheduler does with a fired task.
+and ``FakeDeliverer`` record what the scheduler does with a fired task. ``wake``
+runs one wake of the loop to its end, firings included.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
 
 from joshua_core.engine.types import TurnResult
 from joshua_core.store.models import Channel, Conversation, Person, Task
+
+
+async def wake(scheduler: Any) -> None:
+    """One wake of the scheduler: claim the due tasks, then wait for the
+    firings it started. The loop itself never waits for them."""
+    await scheduler._sweep()
+    await asyncio.gather(*scheduler._firing)
 
 
 def _in_scope(task: Task, conversation_id: str | None, owner_id: str | None) -> bool:

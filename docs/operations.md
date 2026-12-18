@@ -687,6 +687,25 @@ delivery channel of the task: the channel that made it, until the person moves
 it with `update_task`. So a task made on Telegram still arrives on Telegram
 after the person lists it from the viewer.
 
+Each wake claims every task whose next run has passed and fires each one in its
+own task, so a long turn never holds the loop and a task whose time has passed
+runs on the next wake. A one-time task runs once: the claim marks the row
+`processing`, and a wake claims active rows alone. A task of a workspace thread
+takes the same path as a task of a chat channel, and no one has to have the
+workspace open; its reply stays in the thread, because `channels` has no
+`workspace:` channel to post to.
+
+Every wake writes one log line:
+
+```
+{"message": "scheduler wake", "due": 1, "task_ids": ["525c5303-…"], "logger": "scheduler"}
+```
+
+`due` is how many tasks the wake found, and `task_ids` names each one it fires.
+When a task did not fire, read these lines first: no line for a stretch of time
+means the loop stopped, and a line with `due: 0` while a task is due means the
+row did not match the claim.
+
 A task belongs to a person, not to the channel that made it. A person manages
 their own tasks from any channel with `list_tasks`, `update_task`,
 `pause_task`, `resume_task` and `cancel_task`, and a person with the `owner`

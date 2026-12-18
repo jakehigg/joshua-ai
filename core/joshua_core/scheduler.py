@@ -6,6 +6,17 @@ firing, delivers any reply to the task's delivery channel, then re-arms a cron
 task or completes a one-time task. Orphaned ``processing`` rows from a crash are
 re-queued on boot.
 
+Each firing runs in its own asyncio task, so the loop keeps waking while a turn
+runs: a scheduled turn waits for the lock of its conversation and may run to
+``inference.timeout_seconds``, and a loop that waited for it would claim nothing
+in the meantime, so every other task would stay ``active`` with its
+``next_run_at`` in the past and no run. The claim is what keeps a task to one
+run: a claimed row is ``processing``, and a tick claims ``active`` rows alone.
+
+Every wake logs ``scheduler wake`` with the number of tasks it found due and the
+id of each one it fires. No line for a stretch of time means the loop itself
+stopped.
+
 A task belongs to a person and carries its own delivery channel, so the person
 manages it from any channel and the firing still arrives where they asked:
 ``Task.delivery_channel_id``, and the channel of the task's conversation for a
@@ -74,6 +85,7 @@ class Scheduler:
         base = Path(prompts_dir) if prompts_dir else Path(__file__).parent / "prompts"
         self._scheduled_file = base / "builtin" / "scheduled.md"
         self._task: asyncio.Task[None] | None = None
+        self._firing: set[asyncio.Task[None]] = set()
         self._stopped = asyncio.Event()
 
     # --- lifecycle ---------------------------------------------------------
@@ -88,6 +100,12 @@ class Scheduler:
 
     async def stop(self) -> None:
         self._stopped.set()
+        # A firing in flight stops with the loop, as it did when the loop
+        # awaited it. Its row stays 'processing' and the next boot re-queues it.
+        firings = list(self._firing)
+        self._firing.clear()
+        for firing in firings:
+            firing.cancel()
         if self._task is not None:
             self._task.cancel()
             try:
@@ -95,6 +113,8 @@ class Scheduler:
             except asyncio.CancelledError:
                 pass
             self._task = None
+        if firings:
+            await asyncio.gather(*firings, return_exceptions=True)
 
     async def _loop(self) -> None:
         while not self._stopped.is_set():
@@ -114,8 +134,34 @@ class Scheduler:
     async def _sweep(self) -> None:
         now = now_in(self._tz)
         due = await self._repo.claim_due_tasks(now, limit=self._batch_limit)
+        logger.info(
+            {
+                "message": "scheduler wake",
+                "due": len(due),
+                "task_ids": [task.id for task in due],
+            }
+        )
         for task in due:
+            self._start_firing(task)
+
+    def _start_firing(self, task: Task) -> None:
+        """Fire one task in its own asyncio task, so a slow turn never stops the
+        loop. The row is already ``processing``, so no later tick claims it."""
+        firing = asyncio.create_task(self._fire_guarded(task), name=f"scheduler-fire-{task.id}")
+        self._firing.add(firing)
+        firing.add_done_callback(self._firing.discard)
+
+    async def _fire_guarded(self, task: Task) -> None:
+        """Run one firing. Nothing awaits it, so every error is logged here. The
+        row stays ``processing`` and the next boot re-queues it."""
+        try:
             await self._fire(task)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a bad firing must not be silent
+            logger.error(
+                {"message": "scheduled firing error", "task_id": task.id, "error": str(exc)}
+            )
 
     def _framing_for(self, task: Task) -> str:
         base = self._scheduled_prompt()
