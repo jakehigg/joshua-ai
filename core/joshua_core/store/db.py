@@ -376,10 +376,12 @@ ALTER TABLE workspace_items ADD CONSTRAINT workspace_items_state_check
 
 -- The long jobs of a workspace: the running charm of its chat
 -- (joshua_core.workspace_jobs). A row is written when a job starts and ended
--- when it ends, so the charm survives a restart of core and has no timeout.
--- `kind` is the kind of job, for the match of an end and for the log, and it
--- never reaches a screen. `ref` is the id the job has in its own service, or
--- '' for a job with none. `label` is the line the charm says.
+-- when it ends, so the charm survives a restart of core; the sweep ends a row
+-- that stays open, so a lost end does not hold a charm for days.
+-- `ref` is the id the job has in its own service, or '' for a job with none,
+-- and it is the key of the pair: an end that names it ends that row. `kind` is
+-- the kind of job, for an end that names no ref and for the log, and it never
+-- reaches a screen. `label` is the line the charm says.
 -- `outcome`: 'done' or 'failed'; `detail` says why a job failed.
 CREATE TABLE IF NOT EXISTS workspace_jobs (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),

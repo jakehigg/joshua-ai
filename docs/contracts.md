@@ -610,7 +610,8 @@ messages.
 while a long job of that workspace has not ended, and null otherwise. Every
 other thread has null. The charm is a row of the store, so a restart of core
 and a reload of the page both keep it, and the end of the job is what takes it
-away ([workspaces.md](workspaces.md)).
+away: the end call, the event of the job, the `job_ended` tool, or the sweep
+of a job that stayed open ([workspaces.md](workspaces.md)).
 
 `pending` is null when no work of the conversation is in flight. Otherwise it
 is `{"turn_id", "state", "since", "text"}`: `state` is `queued` while the turn

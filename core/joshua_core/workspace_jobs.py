@@ -5,20 +5,28 @@ kind registers — is a row of ``workspace_jobs``, written when it starts and
 ended when it ends. While a workspace holds a row that has not ended, its chat
 carries one charm: at the bottom of the thread, as the line the person waits
 on, and beside the name of the workspace in the rail and the header. The charm
-is persistent, so a restart of core and a reload of the page both keep it, and
-it has no timeout: the end of the job is what removes it.
+is persistent, so a restart of core and a reload of the page both keep it: the
+end of the job is what removes it.
 
 The charm says only that Joshua is still thinking. It carries no kind of job
 and no elapsed time, and several jobs at once are one charm, never several.
 ``kind`` and ``ref`` are on the row for the match of an end and for the log,
-and they reach no screen.
+and they reach no screen. The ``ref`` is the key of the pair: an end that names
+it ends that row whatever kind it carries, so a start and an end that disagree
+on the kind still act on one row.
 
-Three things end a job:
+Four things end a job:
 
 - the end call of the job kind, ``POST /v1/workspaces/by-id/{id}/jobs/end``;
 - the event a worker posts into the thread, when it names the ref of a running
-  job (:func:`ended_by_event`);
-- Joshua, with the ``job_ended`` tool, for a job that reports no ref.
+  job (:func:`ended_by_event`). Every event that reaches a workspace thread is
+  read for a ref: the end of a project run, of a single developer task, of an
+  assignment, and of a subagent all arrive this way (``joshua_core.events``),
+  so the server closes the row and the agent is not the only one who can;
+- Joshua, with the ``job_ended`` tool, for a job that reports no ref;
+- the sweep (:class:`JobSweeper`), which ends a row that has been open for
+  :data:`STALE_AFTER_H` hours, so one lost event holds a charm for hours and
+  not for days.
 
 An end with ``failed`` writes one line into the thread that says the job failed
 and why, so a failure always gives the person feedback, whatever the turn of
@@ -37,7 +45,9 @@ screen.
 
 from __future__ import annotations
 
+import asyncio
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from joshua_shared.log import get_logger
@@ -67,6 +77,13 @@ FAILED = "failed"
 # The line the thread gets when a job fails. It says what failed and why.
 FAILED_LINE = "A job of this workspace failed: {detail}"
 FAILED_NO_DETAIL = "A job of this workspace failed. It gave no reason."
+
+# How long a job may stay open before the sweep ends it. The end of a job is
+# what takes the charm off; this is the backstop for an end that never
+# arrived, long enough that a job of a working day still holds its charm.
+STALE_AFTER_H = 12
+# How long the sweep waits between two passes.
+SWEEP_EVERY_S = 900.0
 
 
 def _clean(value: str | None, limit: int) -> str:
@@ -109,8 +126,8 @@ async def start(
 ) -> WorkspaceJob:
     """Register one long job of ``workspace`` and light the charm.
 
-    A job of the same kind and ref that already runs is that job, so a start
-    that arrives twice leaves one row and one charm.
+    A job of the same ref that already runs is that job, whatever kind either
+    call gives, so a start that arrives twice leaves one row and one charm.
     """
     job = await repo.start_workspace_job(
         workspace.id,
@@ -175,15 +192,16 @@ async def ended_by_event(repo: Repo, workspace: Workspace, text: str) -> list[Wo
     A worker posts an event into the thread when its job finishes, fails, or
     asks the person something, and that event carries the id of the job. The
     job of that ref ends here, so the end event of a job removes the charm with
-    no action of the agent. An event that names no running ref ends nothing:
-    another job of the workspace may still run, and one charm must not go
-    because another job reported.
+    no action of the agent. A ref is matched with no regard to case, because a
+    service spells an id as it likes. An event that names no running ref ends
+    nothing: another job of the workspace may still run, and one charm must not
+    go because another job reported.
     """
-    body = text or ""
+    body = (text or "").casefold()
     ended: list[WorkspaceJob] = []
     for job in await repo.running_workspace_jobs(workspace.id):
-        if job.ref and job.ref in body:
-            ended += await repo.end_workspace_jobs(workspace.id, kind=job.kind, ref=job.ref)
+        if job.ref and job.ref.casefold() in body:
+            ended += await repo.end_workspace_jobs(workspace.id, ref=job.ref)
     if ended:
         logger.info(
             {
@@ -193,6 +211,82 @@ async def ended_by_event(repo: Repo, workspace: Workspace, text: str) -> list[Wo
             }
         )
     return ended
+
+
+async def sweep(repo: Repo, *, stale_after_h: int = STALE_AFTER_H) -> list[WorkspaceJob]:
+    """End every job that has been open for ``stale_after_h`` hours, and return
+    them.
+
+    A job of another service ends with an end call or an event, and either one
+    can be lost: the service died, its event named no ref, or nobody told core
+    at all. The row then holds a charm for as long as it stays open, so the
+    sweep closes it on its age, which is all core can tell about a job it does
+    not run. The outcome is ``done``: the sweep knows nothing about the work,
+    and a failure the person must read comes from the job itself. A job that
+    still runs after that long lights its charm again with the next
+    ``job_started`` of the same ref.
+    """
+    cutoff = datetime.now(UTC) - timedelta(hours=stale_after_h)
+    ended = await repo.end_stale_workspace_jobs(cutoff)
+    if ended:
+        logger.info(
+            {
+                "message": "workspace jobs ended by the sweep",
+                "jobs": len(ended),
+                "stale_after_h": stale_after_h,
+            }
+        )
+    return ended
+
+
+class JobSweeper:
+    """The loop that runs :func:`sweep`, one per core process.
+
+    It sweeps as soon as it starts, so a deployment that holds rows from jobs
+    that are long over loses those charms on the next start of core, and then
+    every :data:`SWEEP_EVERY_S` seconds. A pass that fails is one log line and
+    never stops the loop.
+    """
+
+    def __init__(
+        self,
+        repo: Repo,
+        *,
+        stale_after_h: int = STALE_AFTER_H,
+        every_s: float = SWEEP_EVERY_S,
+    ) -> None:
+        self._repo = repo
+        self._stale_after_h = stale_after_h
+        self._every_s = every_s
+        self._task: asyncio.Task[None] | None = None
+        self._stopped = asyncio.Event()
+
+    async def start(self) -> None:
+        self._stopped.clear()
+        self._task = asyncio.create_task(self._loop(), name="workspace-job-sweeper")
+
+    async def stop(self) -> None:
+        self._stopped.set()
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+
+    async def _loop(self) -> None:
+        while not self._stopped.is_set():
+            try:
+                await sweep(self._repo, stale_after_h=self._stale_after_h)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:  # noqa: BLE001 — a bad pass must not kill the loop
+                logger.error({"message": "workspace job sweep error", "error": str(exc)})
+            try:
+                await asyncio.wait_for(self._stopped.wait(), timeout=self._every_s)
+            except TimeoutError:
+                pass
 
 
 async def _failed_line(repo: Repo, workspace: Workspace, detail: str) -> None:

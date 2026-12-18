@@ -2190,18 +2190,19 @@ class Repo:
     ) -> WorkspaceJob:
         """Write one long job of a workspace as running, and return it.
 
-        A job of the same kind and ref that is already running is that job: a
-        start that arrives twice leaves one row, so the chat keeps one charm.
+        The ``ref`` names the job: a job of the same ref that is already
+        running is that job, whatever kind either call gives, so a start that
+        arrives twice leaves one row and the end of that ref finds it.
         """
         async with self._pool.connection() as conn:
             if ref:
                 cur = await conn.execute(
                     """
                     SELECT * FROM workspace_jobs
-                    WHERE workspace_id = %s AND kind = %s AND ref = %s AND ended_at IS NULL
+                    WHERE workspace_id = %s AND ref = %s AND ended_at IS NULL
                     ORDER BY started_at LIMIT 1
                     """,
-                    (workspace_id, kind, ref),
+                    (workspace_id, ref),
                 )
                 found = await cur.fetchone()
                 if found:
@@ -2228,7 +2229,9 @@ class Repo:
     ) -> list[WorkspaceJob]:
         """End every running job of a workspace that matches, oldest first.
 
-        An empty ``kind`` matches every kind and an empty ``ref`` every ref, so
+        A ``ref`` names one job: the row of that ref ends whatever kind it
+        carries, so the kind a start wrote and the kind an end names never
+        split the pair. With no ref, ``kind`` narrows the end to that kind, and
         a call with neither ends every job of the workspace. A job that has
         ended already is left as it is.
         """
@@ -2238,10 +2241,34 @@ class Repo:
                 UPDATE workspace_jobs
                 SET ended_at = now(), outcome = %s, detail = %s
                 WHERE workspace_id = %s AND ended_at IS NULL
-                  AND (%s = '' OR kind = %s) AND (%s = '' OR ref = %s)
+                  AND (%s = '' OR ref = %s)
+                  AND (%s <> '' OR %s = '' OR kind = %s)
                 RETURNING *
                 """,
-                (outcome, detail, workspace_id, kind, kind, ref, ref),
+                (outcome, detail, workspace_id, ref, ref, ref, kind, kind),
+            )
+            rows = await cur.fetchall()
+        jobs = [_workspace_job(row) for row in rows]
+        jobs.sort(key=lambda job: (job.started_at or _OLDEST, job.id))
+        return jobs
+
+    async def end_stale_workspace_jobs(self, started_before: datetime) -> list[WorkspaceJob]:
+        """End every running job of every workspace that started before
+        ``started_before``, and return them, oldest first.
+
+        This is the sweep of :mod:`joshua_core.workspace_jobs`: a job whose end
+        never arrived holds a charm for as long as its row stays open, and the
+        age of the row is what core can tell about a job it does not run.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                UPDATE workspace_jobs
+                SET ended_at = now(), outcome = 'done'
+                WHERE ended_at IS NULL AND started_at < %s
+                RETURNING *
+                """,
+                (started_before,),
             )
             rows = await cur.fetchall()
         jobs = [_workspace_job(row) for row in rows]

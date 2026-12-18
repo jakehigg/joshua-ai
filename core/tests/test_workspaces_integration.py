@@ -1521,6 +1521,31 @@ async def test_a_job_lights_the_charm_until_it_ends_and_two_jobs_are_one(client,
     ).json()["running"] is None
 
 
+async def test_the_ref_names_the_row_and_the_sweep_ends_a_job_whose_end_was_lost(seeded) -> None:
+    """In the store, the ref is the key of the pair: one ref is one row, and an
+    end that names it finds it whatever kind the start wrote. A row whose end
+    never arrived is closed on its age by the sweep, and a job that started a
+    moment ago keeps its charm."""
+    ws = await seeded.create_workspace("alex", "Solar", goal="Install")
+    first = await seeded.start_workspace_job(ws.id, "agent", ref="task-7", label="The run")
+    again = await seeded.start_workspace_job(ws.id, "developer", ref="task-7")
+    assert again.id == first.id
+    ended = await seeded.end_workspace_jobs(ws.id, kind="developer", ref="task-7")
+    assert [job.id for job in ended] == [first.id]
+    assert await seeded.running_workspace_jobs(ws.id) == []
+
+    stale = await seeded.start_workspace_job(ws.id, "developer", ref="task-8")
+    fresh = await seeded.start_workspace_job(ws.id, "developer", ref="task-9")
+    async with seeded._db.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE workspace_jobs SET started_at = now() - interval '2 days' WHERE id = %s",
+            (stale.id,),
+        )
+    swept = await workspace_jobs.sweep(seeded)
+    assert [(job.id, job.outcome) for job in swept] == [(stale.id, workspace_jobs.DONE)]
+    assert [job.id for job in await seeded.running_workspace_jobs(ws.id)] == [fresh.id]
+
+
 async def test_the_job_routes_check_the_caller_the_workspace_and_the_body(client) -> None:
     made = await _create(client)
     jobs = f"/v1/workspaces/by-id/{made['id']}/jobs"
