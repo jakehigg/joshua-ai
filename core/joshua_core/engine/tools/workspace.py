@@ -1067,7 +1067,9 @@ _JOB_ENDED_SCHEMA = {
         },
         "kind": {
             "type": "string",
-            "description": "The kind of the job to end. Every kind by default.",
+            "description": (
+                "The kind of the job to end, when you give no ref. Every kind by default."
+            ),
         },
         "ref": {
             "type": "string",
@@ -1084,7 +1086,9 @@ async def do_job_started(
     """Light the running charm of this workspace for one long job.
 
     The charm stays on the thread and beside the name of the workspace until
-    the job ends, and several jobs at once are one charm.
+    the job ends, and several jobs at once are one charm. A job that gives a
+    ref is the row of that ref: the answer names it, and the end of that ref
+    finds it whatever kind either call gives.
     """
     workspace = await _current(deps)
     if workspace is None:
@@ -1092,9 +1096,16 @@ async def do_job_started(
     said = (kind or "").strip().lower() or AGENT_JOB_KIND
     if not workspace_jobs.KIND_RE.match(said):
         said = AGENT_JOB_KIND
-    await workspace_jobs.start(
+    job = await workspace_jobs.start(
         deps.repo, workspace, said, ref=(ref or "").strip(), label=(label or "").strip()
     )
+    if job.ref:
+        # The ref is the key of the pair, so the answer names the one it wrote:
+        # the agent ends this job with it, whatever kind it gives.
+        return _reply(
+            "The chat shows that you are still working. Say when the job ends: "
+            f'job_ended with ref "{job.ref}".'
+        )
     return _reply("The chat shows that you are still working. Say when the job ends.")
 
 
@@ -1108,8 +1119,10 @@ async def do_job_ended(
 ) -> dict[str, Any]:
     """End the long jobs of this workspace that match, and take the charm off.
 
-    With no kind and no ref it ends every job of the workspace. A failed job
-    also leaves one line in the thread that says what failed.
+    A ``ref`` names one job and the kind is then not read, so the end finds the
+    row its start wrote. With no kind and no ref it ends every job of the
+    workspace. A failed job also leaves one line in the thread that says what
+    failed.
     """
     workspace = await _current(deps)
     if workspace is None:

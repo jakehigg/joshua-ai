@@ -260,6 +260,10 @@ class WsRepo(FakeRepo):
         return len(self.chat_rows)
 
     async def start_workspace_job(self, workspace_id, kind, *, ref="", label=""):
+        if ref:
+            for job in self.jobs:
+                if job.running and job.ref == ref:
+                    return job
         job = WorkspaceJob(
             id=f"j-{len(self.jobs) + 1}",
             workspace_id=workspace_id,
@@ -274,7 +278,12 @@ class WsRepo(FakeRepo):
     async def end_workspace_jobs(self, workspace_id, *, kind="", ref="", outcome="done", detail=""):
         ended = []
         for place, job in enumerate(self.jobs):
-            if not job.running or (kind and job.kind != kind) or (ref and job.ref != ref):
+            if not job.running:
+                continue
+            if ref:
+                if job.ref != ref:
+                    continue
+            elif kind and job.kind != kind:
                 continue
             self.jobs[place] = replace(
                 job,
@@ -1418,6 +1427,21 @@ async def test_job_started_lights_one_charm_and_job_ended_takes_it_off() -> None
     assert await workspace_jobs.running_charm(repo, _ws()) is None
     # Nothing runs any more, so a second end says so and writes nothing.
     assert "No job" in _text(await ws_tools.do_job_ended(_deps(repo)))
+
+
+async def test_the_pair_of_tools_acts_on_one_row_whatever_the_kind() -> None:
+    """The ref is the key of the pair: a start that gives a kind the row cannot
+    carry still writes the row the end of that ref finds, and the start names
+    the ref to end it with."""
+    repo = WsRepo(_ws())
+    started = await ws_tools.do_job_started(
+        _deps(repo), label="The developer run", kind="Not A Kind!", ref="task-7"
+    )
+    assert "task-7" in _text(started)
+    assert [(job.kind, job.ref) for job in repo.jobs] == [(ws_tools.AGENT_JOB_KIND, "task-7")]
+    ended = await ws_tools.do_job_ended(_deps(repo), kind="developer", ref="task-7")
+    assert "off" in _text(ended)
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
 
 
 async def test_two_jobs_of_a_workspace_are_one_charm() -> None:

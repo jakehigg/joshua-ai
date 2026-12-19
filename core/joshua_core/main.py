@@ -22,6 +22,7 @@ from joshua_shared.config import JoshuaConfig, is_member
 from joshua_shared.log import get_logger, install_healthcheck_filter
 
 from joshua_core import limits as limits_module
+from joshua_core import workspace_jobs
 from joshua_core.admin import build_admin_router
 from joshua_core.auth_api import build_auth_router
 from joshua_core.auth_import import import_once
@@ -252,7 +253,12 @@ async def lifespan(app: FastAPI):
         limits=limits_tracker,
         internet_searcher=internet_searcher,
     )
+    # The backstop of the running charm: a long job whose end never arrived
+    # would hold the charm of its workspace chat for ever.
+    job_sweeper = workspace_jobs.JobSweeper(repo)
+
     await scheduler.start()
+    await job_sweeper.start()
     manager.start_reaper()
     indexer_loop.start()
     _start_snapshots(app.state.ctx.snapshots)
@@ -274,6 +280,7 @@ async def lifespan(app: FastAPI):
         if app.state.ctx.snapshots is not None:
             await app.state.ctx.snapshots.stop()
         await indexer_loop.stop()
+        await job_sweeper.stop()
         await scheduler.stop()
         # The subagents first: one that finishes sends an event turn, and
         # draining the turns then waits for that turn too.
