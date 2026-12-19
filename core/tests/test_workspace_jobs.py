@@ -1,13 +1,15 @@
 """The running charm of a workspace chat, offline: the start, the end, the
 failure, and two jobs at once.
 
-A fake repo stands in for Postgres, with the rules of the SQL: a start of the
-same kind and ref twice is one job, and the running jobs of a workspace come
+A fake repo stands in for Postgres, with the rules of the SQL: the ref names
+the job, so a start of the same ref twice is one job and an end of that ref
+ends it whatever kind it names, and the running jobs of a workspace come
 oldest first.
 """
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -38,7 +40,7 @@ class JobRepo:
     ) -> WorkspaceJob:
         if ref:
             for job in self.jobs:
-                if job.running and job.kind == kind and job.ref == ref:
+                if job.running and job.ref == ref:
                     return job
         job = WorkspaceJob(
             id=f"j-{len(self.jobs) + 1}",
@@ -64,9 +66,22 @@ class JobRepo:
         for place, job in enumerate(self.jobs):
             if job.workspace_id != workspace_id or not job.running:
                 continue
-            if (kind and job.kind != kind) or (ref and job.ref != ref):
+            if ref:
+                if job.ref != ref:
+                    continue
+            elif kind and job.kind != kind:
                 continue
             done = replace(job, ended_at=START + timedelta(hours=1), outcome=outcome, detail=detail)
+            self.jobs[place] = done
+            ended.append(done)
+        return ended
+
+    async def end_stale_workspace_jobs(self, started_before: datetime) -> list[WorkspaceJob]:
+        ended: list[WorkspaceJob] = []
+        for place, job in enumerate(self.jobs):
+            if not job.running or (job.started_at or START) >= started_before:
+                continue
+            done = replace(job, ended_at=datetime.now(UTC), outcome="done")
             self.jobs[place] = done
             ended.append(done)
         return ended
@@ -149,6 +164,30 @@ async def test_the_end_of_the_job_takes_the_charm_away(repo: JobRepo) -> None:
     assert repo.rows == []
 
 
+async def test_the_end_of_a_ref_ends_its_row_whatever_kind_it_names(repo: JobRepo) -> None:
+    # The pair of tools acts on one row: the ref is the key, so a start and an
+    # end that disagree on the kind still end the job the ref names.
+    await workspace_jobs.start(repo, _ws(), "agent", ref="task-7")
+    ended = await workspace_jobs.end(repo, _ws(), kind="developer", ref="task-7")
+    assert [job.ref for job in ended] == ["task-7"]
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
+
+
+async def test_a_second_start_of_a_ref_is_the_same_row(repo: JobRepo) -> None:
+    first = await workspace_jobs.start(repo, _ws(), "developer", ref="task-7")
+    again = await workspace_jobs.start(repo, _ws(), "agent", ref="task-7")
+    assert again.id == first.id
+    assert len(await repo.running_workspace_jobs(WS_ID)) == 1
+
+
+async def test_an_end_of_a_kind_with_no_ref_ends_that_kind_only(repo: JobRepo) -> None:
+    await workspace_jobs.start(repo, _ws(), "developer", ref="task-7")
+    await workspace_jobs.start(repo, _ws(), "assignment", ref="a-3")
+    ended = await workspace_jobs.end(repo, _ws(), kind="assignment")
+    assert [job.ref for job in ended] == ["a-3"]
+    assert [job.ref for job in await repo.running_workspace_jobs(WS_ID)] == ["task-7"]
+
+
 async def test_an_end_with_no_kind_and_no_ref_ends_every_job(repo: JobRepo) -> None:
     await workspace_jobs.start(repo, _ws(), "developer", ref="task-7")
     await workspace_jobs.start(repo, _ws(), "agent")
@@ -206,6 +245,56 @@ async def test_an_event_that_names_no_job_ends_nothing(repo: JobRepo) -> None:
     assert await workspace_jobs.ended_by_event(repo, _ws(), "the build of task-9 failed") == []
     assert await workspace_jobs.ended_by_event(repo, _ws(), "") == []
     assert len(await repo.running_workspace_jobs(WS_ID)) == 2
+
+
+async def test_the_sweep_ends_a_job_whose_end_never_arrived(repo: JobRepo) -> None:
+    # The end of this job was lost, so its row would hold the charm for ever.
+    await workspace_jobs.start(repo, _ws(), "developer", ref="task-7")
+    # A job that started a moment ago still runs: the sweep leaves it alone.
+    fresh = await workspace_jobs.start(repo, _ws(), "assignment", ref="a-3")
+    repo.jobs[-1] = replace(fresh, started_at=datetime.now(UTC))
+    ended = await workspace_jobs.sweep(repo)
+    assert [(job.ref, job.outcome) for job in ended] == [("task-7", workspace_jobs.DONE)]
+    assert [job.ref for job in await repo.running_workspace_jobs(WS_ID)] == ["a-3"]
+    # The sweep says nothing in the thread: it knows nothing about the work.
+    assert repo.rows == []
+
+
+async def test_the_sweeper_sweeps_at_its_start(repo: JobRepo) -> None:
+    await workspace_jobs.start(repo, _ws(), "developer", ref="task-7")
+    sweeper = workspace_jobs.JobSweeper(repo, every_s=0.01)
+    await sweeper.start()
+    try:
+        for _ in range(200):
+            if not await repo.running_workspace_jobs(WS_ID):
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await sweeper.stop()
+    assert await workspace_jobs.running_charm(repo, _ws()) is None
+
+
+async def test_a_pass_that_fails_does_not_stop_the_sweeper(repo: JobRepo) -> None:
+    passes = 0
+
+    async def sometimes(started_before: datetime) -> list[WorkspaceJob]:
+        nonlocal passes
+        passes += 1
+        if passes == 1:
+            raise RuntimeError("the store said no")
+        return []
+
+    repo.end_stale_workspace_jobs = sometimes  # type: ignore[method-assign]
+    sweeper = workspace_jobs.JobSweeper(repo, every_s=0.01)
+    await sweeper.start()
+    try:
+        for _ in range(200):
+            if passes > 1:
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await sweeper.stop()
+    assert passes > 1
 
 
 async def test_the_charm_of_a_workspace_in_a_list_says_the_one_line() -> None:

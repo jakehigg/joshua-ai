@@ -27,6 +27,12 @@ skills; ``docs/events.md`` shows how to add one.
 One event comes from inside core: a subagent that ran in the background
 (``engine/subagent.py``) reports its result through :meth:`EventService.
 subagent_event`, which runs one turn in the thread that sent it.
+
+An event that reaches the thread of a workspace ends the long job whose ref it
+names, however it was addressed (:meth:`EventService._end_jobs_named`), so the
+end of a project run, of a developer task, of an assignment, and of a subagent
+each take the running charm off that chat
+(``joshua_core.workspace_jobs``).
 """
 
 from __future__ import annotations
@@ -57,6 +63,7 @@ from joshua_core.delivery import (
     workspace_delivery_target,
 )
 from joshua_core.engine.types import Attachment as EngineAttachment
+from joshua_core.engine.workspace import workspace_id_of
 from joshua_core.store.models import Channel
 from joshua_core.store.repo import WORKSPACE_CHANNEL_TYPE, Repo
 
@@ -390,6 +397,7 @@ class EventService:
 
         person_id = None if channel.session_mode == "shared" else channel.default_person_id
         conversation = await self._repo.get_or_create_conversation(channel.id, person_id)
+        await self._end_jobs_named(channel, event.text)
 
         if event.options and event.options.verbatim:
             await self._repo.add_transcript(
@@ -420,7 +428,12 @@ class EventService:
         other event, so the person hears the end of what Joshua started. The
         caller is the background task of the subagent, so this is awaited and
         not spawned again.
+
+        The report names the handle of the subagent, so a long job that Joshua
+        registered with that handle as its ref ends here
+        (``joshua_core.workspace_jobs``).
         """
+        await self._end_jobs_named(channel, text)
         await self._run_and_deliver(
             channel=channel,
             conversation=conversation,
@@ -428,6 +441,27 @@ class EventService:
             framing=self._inject_framing(),
             target=channel.id,
         )
+
+    # --- the long jobs of a workspace --------------------------------------
+
+    async def _end_jobs_named(self, channel: Channel, text: str) -> None:
+        """End the long jobs of a workspace thread whose ref ``text`` names.
+
+        Every event that reaches a workspace thread goes through here, whatever
+        way it was addressed: a worker reaches the thread by the id of the
+        workspace or by its channel (``workspace:<id>``), and a subagent
+        reports from inside core. So the end of a project run, of a single
+        developer task, of an assignment, and of a subagent all take the
+        running charm off the chat, and the agent is not the only one who can
+        (``joshua_core.workspace_jobs``). An event of any other channel ends
+        nothing.
+        """
+        if channel.channel_type != WORKSPACE_CHANNEL_TYPE:
+            return
+        workspace_id = workspace_id_of(channel.id)
+        workspace = await self._repo.get_workspace(workspace_id) if workspace_id else None
+        if workspace is not None:
+            await workspace_jobs.ended_by_event(self._repo, workspace, text)
 
     # --- shared run path ---------------------------------------------------
 

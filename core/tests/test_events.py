@@ -85,9 +85,17 @@ class EventsFakeRepo:
             workspace.channel_id, None if workspace.shared else workspace.owner
         )
 
+    async def get_workspace(self, workspace_id: str) -> Any:
+        # A repo with no workspace of its own; ``workspace_repo`` gives one.
+        return None
+
     async def start_workspace_job(
         self, workspace_id: str, kind: str, *, ref: str = "", label: str = ""
     ) -> WorkspaceJob:
+        if ref:
+            for job in self.jobs:
+                if job.running and job.ref == ref:
+                    return job
         job = WorkspaceJob(
             id=f"j-{len(self.jobs) + 1}",
             workspace_id=workspace_id,
@@ -110,7 +118,12 @@ class EventsFakeRepo:
     ) -> list[WorkspaceJob]:
         ended = []
         for place, job in enumerate(self.jobs):
-            if not job.running or (kind and job.kind != kind) or (ref and job.ref != ref):
+            if not job.running:
+                continue
+            if ref:
+                if job.ref != ref:
+                    continue
+            elif kind and job.kind != kind:
                 continue
             self.jobs[place] = replace(
                 job,
@@ -698,6 +711,46 @@ async def test_the_event_of_a_job_takes_the_running_charm_off(tmp_path):
     assert [job.ref for job in await repo.running_workspace_jobs(WS_ID)] == ["a-3"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The run task-7 finished: the branch is pushed.",
+        "The run task-7 failed: the tests did not pass.",
+        "The run task-7 was stopped by the owner.",
+    ],
+)
+async def test_the_end_of_a_run_leaves_no_open_job_however_it_ended(tmp_path, text):
+    """Success, failure, and a stop all name the run, so each one takes the
+    charm off: the outcome of the work is not the outcome of the row."""
+    service, repo, manager, received = build_service(tmp_path, repo=workspace_repo())
+    await repo.start_workspace_job(WS_ID, "developer", ref="task-7", label="The developer run")
+
+    await service.handle(workspace_event(text=text))
+    await service.drain()
+
+    assert await repo.running_workspace_jobs(WS_ID) == []
+
+
+async def test_an_event_addressed_to_the_workspace_channel_ends_its_job(tmp_path):
+    """A worker that reaches the thread by its channel, and not by the id of
+    the workspace, ends its job too: the charm goes either way."""
+    service, repo, manager, received = build_service(tmp_path, repo=workspace_repo())
+    await repo.start_workspace_job(WS_ID, "developer", ref="task-7", label="The developer run")
+
+    resp = await service.handle(
+        TurnEvent(
+            channel=f"workspace:{WS_ID}",
+            chat=Chat(kind="dm", id=WS_ID),
+            kind="event",
+            text="The run task-7 finished.",
+        )
+    )
+    await service.drain()
+
+    assert resp.status_code == 202
+    assert await repo.running_workspace_jobs(WS_ID) == []
+
+
 async def test_a_workspace_event_for_an_unknown_workspace_is_refused_with_a_reason(tmp_path):
     other = "22222222-2222-4222-8222-222222222222"
     service, repo, manager, received = build_service(tmp_path, repo=workspace_repo())
@@ -854,3 +907,17 @@ async def test_a_subagent_report_of_a_workspace_stays_in_the_thread(tmp_path):
     assert len(manager.calls) == 1
     # A workspace reply is transcript-only, so nothing is delivered.
     assert received == []
+
+
+async def test_the_report_of_a_subagent_ends_the_job_of_its_handle(tmp_path):
+    """The report names the handle of the subagent, which is the ref of the job
+    Joshua registered for it, so the charm goes with the report."""
+    repo = workspace_repo()
+    service, repo, manager, received = build_service(tmp_path, repo=repo)
+    channel = repo.channels[f"workspace:{WS_ID}"]
+    conversation = await repo.get_or_create_conversation(channel.id, "alex")
+    await repo.start_workspace_job(WS_ID, "subagent", ref="sub-1a2b3c4d", label="The subagent")
+
+    await service.subagent_event(channel, conversation, "The subagent sub-1a2b3c4d has finished.")
+
+    assert await repo.running_workspace_jobs(WS_ID) == []

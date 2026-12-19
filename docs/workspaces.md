@@ -489,13 +489,22 @@ in the rail and the header. While it is there the name carries the charm and
 no unread count.
 
 The charm is a row of `workspace_jobs`, so a restart of core and a reload of
-the page both keep it. There is no timeout: the end of the job is what takes
-it away, and three things end a job:
+the page both keep it. The `ref` of the job is the key of that row: a start and
+an end that name the same `ref` act on one row, whatever kind either of them
+gives. The end of the job is what takes the charm away, and four things end a
+job:
 
 - the end call of the job kind, `POST /v1/workspaces/by-id/{id}/jobs/end`;
 - the event a worker posts into the thread, when it names the `ref` of a job
-  that runs;
-- Joshua, with the `job_ended` tool, for a job that reports no ref.
+  that runs. Core reads every event of a workspace thread for a `ref`, however
+  the event was addressed, so the end of a project run, of a single developer
+  task, of an assignment, and of a subagent each take the charm off;
+- Joshua, with the `job_ended` tool, for a job that reports no ref;
+- the sweep, which ends a job that has been open for twelve hours. It is the
+  backstop of an end that never arrived: core runs it at its start and every
+  fifteen minutes after that, so one lost event holds a charm for hours and not
+  for days. A job that still runs lights its charm again with its next
+  `job_started`.
 
 An end with `failed` writes one line into the thread that says that the job
 failed and why, so a failure always gives the person feedback. Once the charm
@@ -526,7 +535,7 @@ The `workspace` builtin server has these tools.
 | `update_workspace_notes_section(heading, text)` | workspace | Replace one `## <heading>` section of the notes document and keep the rest. A section that is not there is added at the end, and an empty text removes it. With the heading `Rules` the call may only add lines; anything else is refused. |
 | `send_to_normal_chat(text)` | workspace | Send `text` and a link to the workspace to the main chat of the person who wrote the turn. A turn with no person, a job event or a scheduled task, sends to the owner. One recipient, never the whole workspace. |
 | `job_started(label, kind?, ref?)` | workspace | Say that a long job of this workspace has started: the chat shows `label` until the job ends (see [The running charm](#the-running-charm)). `ref` is the id the job has in its own service, which lets its own event end it. |
-| `job_ended(outcome, detail?, kind?, ref?)` | workspace | Say that a long job is over, which takes the charm off. `outcome` is `done` or `failed`, and a failed job leaves one line in the thread that says what failed. No `kind` and no `ref` ends every job of the workspace. |
+| `job_ended(outcome, detail?, kind?, ref?)` | workspace | Say that a long job is over, which takes the charm off. `outcome` is `done` or `failed`, and a failed job leaves one line in the thread that says what failed. A `ref` names one job and ends it whatever kind it carries. No `kind` and no `ref` ends every job of the workspace. |
 | `notify_user(person, text, url?)` | shared workspace | Reach one person of this workspace: a notification on their devices, or a line and a link in their normal chat when they have none. `url` is the path the tap opens, this thread by default. A person who is not in the workspace is refused. See [Notifying one person](#notifying-one-person). |
 
 A normal chat (a direct chat that is not a workspace) has four more tools.
@@ -658,7 +667,7 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | `POST /v1/workspaces/by-id/{id}/items` | Add an item for a tool call. The gateway calls it (see Items from tools). It takes no `person`. |
 | `GET /v1/workspaces/by-id/{id}/repos` | The repository map of the workspace: `address`, `role`, and `state` for each `repo` item. The gateway calls it before a developer tool runs (see The repository check). It takes no `person`. |
 | `POST /v1/workspaces/by-id/{id}/jobs` | Register one long job of the workspace, which lights the running charm: `kind`, and the optional `ref` and `label` (see The running charm). It takes no `person`. |
-| `POST /v1/workspaces/by-id/{id}/jobs/end` | End the jobs of the workspace that match: `kind`, `ref`, `outcome` (`done` or `failed`) and `detail`. Neither a `kind` nor a `ref` ends every job of it. It takes no `person`. |
+| `POST /v1/workspaces/by-id/{id}/jobs/end` | End the jobs of the workspace that match: `kind`, `ref`, `outcome` (`done` or `failed`) and `detail`. A `ref` names one job, and the `kind` then does not narrow it. Neither a `kind` nor a `ref` ends every job of it. It takes no `person`. |
 
 `GET /v1/workspaces` gives each workspace an `unread` count: the rows of its
 thread after the `last_read_turn_id` of that person that somebody else wrote,

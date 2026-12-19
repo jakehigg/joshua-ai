@@ -6,6 +6,21 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace chat stops showing a job that is over.** The working charm and
+  the line that named a long job could stay on a workspace for days after the
+  job ended. The `ref` of the job is now the key of its row: a start and an end
+  that name the same `ref` act on one row, whatever kind either of them gives,
+  so the end of a job always finds the row its start wrote. Core also closes
+  the row itself when the job it names reports into the thread, however the
+  event was addressed, so the end of a project run, of a single developer task,
+  of an assignment, and of a subagent each take the charm off, and Joshua is no
+  longer the only one who can. Behind all of that, a sweep ends a job that has
+  been open for twelve hours: core runs it at its start and every fifteen
+  minutes after that, so one lost end holds a charm for hours and not for days,
+  and a deployment that holds rows from jobs that are long over loses those
+  charms on its next start. An open chat screen sees the charm go over the
+  socket it already has. See
+  [workspaces.md](workspaces.md#the-running-charm).
 - **A scheduled task fires while another one runs.** The scheduler runs each
   firing in its own task, so one slow turn no longer stops the loop. Before
   this, a turn that waited for the lock of its conversation, or ran to the
@@ -76,6 +91,17 @@ with the images and the packaged chart, are at
   reads changes. A row keeps the retention of the transcript, and the text of
   a tool result is dropped after seven days with the row and the name of the
   tool kept. See [subagent.md](subagent.md#the-record-of-a-session).
+- **Joshua reads a long attachment or a long PDF part by part.** `read_file`
+  gives the stored text of an attachment and the extracted text of a PDF one
+  window of lines at a time, as it already did for a page of the wiki: the
+  header names the lines, the length of the text, and the `offset` of the next
+  window, and `limit: 0` still gives the whole text. Such a read skipped the
+  window before, so a PDF of a hundred thousand characters came back whole,
+  which is more than one tool result holds: the read was lost and the question
+  went unanswered. The
+  description of the file, the note that the text is the first part only, and
+  the page count of a PDF stay at the top of the result.
+  See [config.md](config.md#the-files-mcp).
 
 ## 0.5.0 - 2026-12-04
 
