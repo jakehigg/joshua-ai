@@ -47,7 +47,8 @@ from joshua_gateway.upstream import Upstream
 logger = get_logger("gateway")
 
 # The MCP routes admit the identities of ``gateway.person_header_callers``
-# only: core, and the assignments container, which acts for one person. A
+# only: core, the assignments container, and the manager of the developer
+# addon, each of which acts for one person. A
 # person's tools and files are never reached directly. Per-person access is
 # the person gate on the server spec.
 MCP_ROUTE_CALLERS = person_policy.trusted_identities

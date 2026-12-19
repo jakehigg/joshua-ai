@@ -31,7 +31,7 @@ def test_the_defaults_name_the_assignments_container() -> None:
     assert cfg.usage.writers == ["assignments", "developer"]
     assert cfg.usage.allowed_callers == ["viewer"]
     assert cfg.memory.exclude_folders == ["assignments"]
-    assert cfg.gateway.person_header_callers == ["core", "assignments"]
+    assert cfg.gateway.person_header_callers == ["core", "assignments", "developer"]
 
 
 def test_an_empty_value_turns_the_forwarder_and_the_write_off() -> None:
@@ -48,7 +48,7 @@ def test_an_empty_value_turns_the_forwarder_and_the_write_off() -> None:
 def test_an_empty_section_keeps_the_defaults() -> None:
     cfg = load("inference:\n  forwarder:\ngateway:\n")
     assert cfg.inference.forwarder.allowed_callers == ["assignments"]
-    assert cfg.gateway.person_header_callers == ["core", "assignments"]
+    assert cfg.gateway.person_header_callers == ["core", "assignments", "developer"]
 
 
 def test_caller_names_are_lower_case() -> None:

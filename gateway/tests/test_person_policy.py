@@ -137,14 +137,14 @@ def test_laptop_person_header_is_ignored(gateway):
 
 
 def test_no_identity_but_the_trusted_ones_is_trusted():
-    """Only core and the assignments container may say which person a request
-    belongs to, by default.
+    """Only core, the assignments container, and the manager of the developer
+    addon may say which person a request belongs to, by default.
 
     resolve() ignores the person header from every other fleet identity, so the
     request has no person and gets what an unknown person gets. The header
     decides who reads and writes a person's files.
     """
-    assert person.DEFAULT_TRUSTED == frozenset({"core", "assignments"})
+    assert person.DEFAULT_TRUSTED == frozenset({"core", "assignments", "developer"})
     for identity in sorted(set(TOKENS) - person.DEFAULT_TRUSTED):
         assert resolve(identity, "alex", "c1", {"alex"}) == Attribution(
             person=None, conversation=None
@@ -163,7 +163,7 @@ def test_resolve_ignores_the_viewer_and_reads_the_trusted_list():
 
 def test_trusted_identities_come_from_the_config(gateway):
     gateway(two_servers())
-    assert person.trusted_identities() == frozenset({"core", "assignments"})
+    assert person.trusted_identities() == frozenset({"core", "assignments", "developer"})
 
 
 async def test_assignments_asserts_the_person_on_an_mcp_route(gateway):
@@ -174,6 +174,18 @@ async def test_assignments_asserts_the_person_on_an_mcp_route(gateway):
         async with gateway_session(app, "/b", "assignments", person_header("alex")) as session:
             assert [t.name for t in (await session.list_tools()).tools] == ["echo"]
         resp = await _get(app, "/b", "assignments", person_header("mia"))
+    assert resp.status_code == 403
+
+
+async def test_the_developer_manager_asserts_the_person_on_an_mcp_route(gateway):
+    """The manager of the developer addon reads a reference for the person who
+    owns a task: its person header reaches a server scoped to that person, and
+    the policy of another person still refuses it."""
+    app = gateway(two_servers())
+    async with lifespan(app):
+        async with gateway_session(app, "/b", "developer", person_header("alex")) as session:
+            assert [t.name for t in (await session.list_tools()).tools] == ["echo"]
+        resp = await _get(app, "/b", "developer", person_header("mia"))
     assert resp.status_code == 403
 
 

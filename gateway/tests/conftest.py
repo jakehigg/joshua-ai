@@ -26,13 +26,14 @@ from mcp.client.streamable_http import streamable_http_client
 
 FIXTURE = Path(__file__).parent / "fixtures" / "echo_server.py"
 
-# identity -> token, the fleet. `core` and `assignments` are the MCP route
-# callers (`gateway.person_header_callers`); `laptop`/`ci` are admins;
-# `channels`, `gateway`, and `viewer` reach neither the MCP routes nor the
-# admin routes on the gateway.
+# identity -> token, the fleet. `core`, `assignments`, and `developer` are the
+# MCP route callers (`gateway.person_header_callers`); `laptop`/`ci` are
+# admins; `channels`, `gateway`, and `viewer` reach neither the MCP routes nor
+# the admin routes on the gateway.
 TOKENS = {
     "core": "core-token",
     "assignments": "assignments-token",
+    "developer": "developer-token",
     "channels": "channels-token",
     "gateway": "gateway-token",
     "laptop": "laptop-token",

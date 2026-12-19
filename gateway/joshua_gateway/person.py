@@ -4,9 +4,10 @@ Core asserts the person, the conversation, and the role of every MCP request
 with the ``X-Joshua-Person``, ``X-Joshua-Conversation``, and ``X-Joshua-Role``
 headers. A group chat also sends ``X-Joshua-Group``. The gateway trusts those
 headers only from the fleet identities in ``gateway.person_header_callers``
-(default ``core`` and ``assignments``). The assignments container acts for
-the person who started an assignment, so it sends the same headers. From any
-other caller the headers are ignored and the request has no person, no role,
+(default ``core``, ``assignments``, and ``developer``). The assignments
+container acts for the person who started an assignment, and the manager of
+the developer addon for the person who owns a task, so they send the same
+headers. From any other caller the headers are ignored and the request has no person, no role,
 and no group. The config refuses a list without ``core``, and the MCP routes
 admit the identities of this list only.
 

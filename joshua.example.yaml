@@ -423,6 +423,7 @@ usage:
 #   person_header_callers:
 #     - core
 #     - assignments            # acts for the person who started the assignment
+#     - developer              # acts for the person who owns a developer task
 
 # limits:
 #   # How much of the Claude subscription limits is used: core's

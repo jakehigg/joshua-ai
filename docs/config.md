@@ -1488,17 +1488,19 @@ workspaces:
 
 | Knob | Default | Effect |
 |---|---|---|
-| `person_header_callers` | `core`, `assignments` | The fleet identities that may call the MCP routes and say which person, role, group, and conversation a call is for, with the `X-Joshua-Person`, `X-Joshua-Role`, `X-Joshua-Group`, `X-Joshua-Workspace`, and `X-Joshua-Conversation` headers. Every other identity gets 403 on an MCP route. The list must hold `core`, or the load fails. |
+| `person_header_callers` | `core`, `assignments`, `developer` | The fleet identities that may call the MCP routes and say which person, role, group, and conversation a call is for, with the `X-Joshua-Person`, `X-Joshua-Role`, `X-Joshua-Group`, `X-Joshua-Workspace`, and `X-Joshua-Conversation` headers. Every other identity gets 403 on an MCP route. The list must hold `core`, or the load fails. |
 
 ```yaml
 gateway:
   person_header_callers:
     - core
     - assignments
+    - developer
 ```
 
-The assignments container acts for the person who started an assignment, so
-it sends the same headers as core. The person tool policy applies to it in
+The assignments container acts for the person who started an assignment, and
+the manager of the developer addon for the person who owns a task, so they
+send the same headers as core. The person tool policy applies to them in
 the same way. The snapshot route and the search route admit `core` only, and
 do not read this list. The gateway reads the list on each request.
 
