@@ -1643,7 +1643,7 @@ class GatewayConfig(_Model):
     and the search route admit ``core`` only and do not read this list.
     """
 
-    person_header_callers: list[str] = ["core", "assignments"]
+    person_header_callers: list[str] = ["core", "assignments", "developer"]
 
     @field_validator("person_header_callers")
     @classmethod

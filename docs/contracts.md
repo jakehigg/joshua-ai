@@ -22,8 +22,9 @@ The identities are `channels`, `core`, `gateway`, `laptop`, and `ci`. `laptop`
 and `ci` are for operators. `viewer` and `mcp` call core's search by meaning:
 the web viewer and the joshua-mcp addon. `assignments` is the assignments
 container: it calls core's model forwarder and usage write, the gateway MCP
-routes, and channels events. `make init-env` writes all of them except `ci`
-into `.env`.
+routes, and channels events. `developer` is the manager of the developer
+addon, which runs outside this repository: it calls core's usage write and the
+gateway MCP routes. `make init-env` writes all of them except `ci` into `.env`.
 
 ## Models
 
@@ -849,7 +850,7 @@ reach it.
 |---|---|---|---|
 | `GET /healthz` | open | | `{"ok": true}` |
 | `GET /readyz` | open | | `{"ok": bool, "connected", "errored", "installing", "disabled", "total"}`, counts only. Always `200`; `ok` reports the upstreams, not readiness. `installing` is a package install still running; `disabled` is an entry whose credential is empty. Neither is an error. |
-| `ANY /<server>` and `/<server>/…` | `gateway.person_header_callers` (default `core`, `assignments`) | MCP over streamable HTTP | the upstream's answer. `403` when the person may not use this server. `409` when a live session changes person. `503` when the upstream is down and not reconnecting. See below for a lost upstream session. |
+| `ANY /<server>` and `/<server>/…` | `gateway.person_header_callers` (default `core`, `assignments`, `developer`) | MCP over streamable HTTP | the upstream's answer. `403` when the person may not use this server. `409` when a live session changes person. `503` when the upstream is down and not reconnecting. See below for a lost upstream session. |
 | `POST /admin/reload` | `ADMIN_CALLERS` | `{"server": name}` or empty | `{"reloaded": {…}, "failed": {…}}`, `502` when one failed |
 | `GET /admin/calls?identity=&tool=&limit=` | `ADMIN_CALLERS` | | `{"calls": […]}`, newest first |
 | `GET /admin/inventory` | `ADMIN_CALLERS` | | `{"servers": {…}, "identities": {…}}`. Each connection has `reconnects`, `last_reconnect_at`, and `last_reconnect_reason`. A `package` entry adds `package`, `resolved`, `installed_at`; a disabled entry adds `disabled_reason`. |
@@ -927,7 +928,8 @@ The call log holds the length of the query and the count of the results,
 never the query and never the key.
 
 `core` sends these headers with every MCP request. The assignments container
-sends them for the person who started the assignment:
+sends them for the person who started the assignment, and the manager of the
+developer addon for the person who owns a task:
 
 | Header | Meaning |
 |---|---|
@@ -939,9 +941,9 @@ sends them for the person who started the assignment:
 | `X-Joshua-Workspace-People` | the people of a shared workspace, the owner first, comma separated; only with `X-Joshua-Workspace`. Each must be in `people`, else 400. The gateway sends them upstream as `_meta["joshua/workspace_people"]`. |
 
 The gateway trusts these headers only from the identities in
-`gateway.person_header_callers` (default `core` and `assignments`). Every other
-identity gets `403` on an MCP route. A group id that is not in `groups` is
-400.
+`gateway.person_header_callers` (default `core`, `assignments`, and
+`developer`). Every other identity gets `403` on an MCP route. A group id that
+is not in `groups` is 400.
 
 ## viewer
 
@@ -1159,6 +1161,40 @@ again, 3 attempts in all. Core keeps one row for each `ref`, so a row that
 arrives two times counts one time. A history read is one attempt: a read that
 fails tells the worker that the history cannot be read, and the slice goes on.
 
+## developer
+
+The developer addon runs outside this repository
+([developer.md](developer.md)). Its manager dispatches one worker for each
+task, and the gateway knows the manager as the fleet identity `developer`. A
+task carries a list of references, and the worker reads one of them through the
+manager.
+
+| Route | Callers | Request | Reply |
+|---|---|---|---|
+| `GET /worker/reference?uri=<uri>` | the one-time bearer of the task, as every other worker route | none | `{"content": str, "truncated": bool}`. `404` for a `uri` the reference list of the task does not hold. |
+
+A `uri` is one entry of the reference list of the task. The schemes are
+`wiki:<path>`, `document:<path>`, and `repo:<host>/<owner>/<name>:<path>`.
+There is no scheme for a page of the open web, so the route serves none. The
+list is the allowlist, so the route opens no page the task does not name, and
+no new secret reaches the worker.
+
+The manager reads a `wiki:` reference with `read_file` on the gateway's `files`
+server, and a `document:` reference with `read_document` on its `documents`
+server. It sends its own token, `JOSHUA_TOKEN_DEVELOPER`, and `X-Joshua-Person`
+with the person who owns the task, so the policy of that person decides what
+the worker reads. A `repo:` reference needs no gateway call: the content tells
+the model to read the file from the clone the worker already made.
+
+Content over the character cap is cut, and `truncated` is then true. Two cases
+answer `200` with the reason as the content, so the task goes on and the worker
+can ask the person for a reference it can read:
+
+| `content` | Cause |
+|---|---|
+| `uri not found: <uri>` | the reference is in the list, and the page or the document does not exist |
+| `uri refused: <uri>` | the gateway refuses the read, because the person of the task may not read it |
+
 ## Where `laptop` may go
 
 The `laptop` identity is for the operator on the host. It may call
@@ -1166,8 +1202,8 @@ The `laptop` identity is for the operator on the host. It may call
 default), and `POST /v1/turns/stream` with a `cli` handle.
 
 It may not call the gateway MCP routes. Only the identities in
-`gateway.person_header_callers` (default `core` and `assignments`) reach a
-person's tools and files, and only they say which person a request belongs
-to. It may not call
+`gateway.person_header_callers` (default `core`, `assignments`, and
+`developer`) reach a person's tools and files, and only they say which person a
+request belongs to. It may not call
 `/v1/turns`, `/v1/deliver`, or `/v1/channels/resolve` either. Those belong to
 the containers.
