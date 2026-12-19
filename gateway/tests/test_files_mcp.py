@@ -40,7 +40,8 @@ PNG_1PX = base64.b64decode(
 
 
 def make_pdf(texts: list[str]) -> bytes:
-    """Build a minimal multi-page PDF; each page shows one line of ``texts``."""
+    """Build a minimal multi-page PDF; each entry of ``texts`` is one page, and a
+    newline in an entry is one more line on that page."""
     count = len(texts)
     page_ids = [4 + 2 * i for i in range(count)]
 
@@ -57,7 +58,8 @@ def make_pdf(texts: list[str]) -> bytes:
     }
     for i, text in enumerate(texts):
         pid, cid = 4 + 2 * i, 5 + 2 * i
-        stream = f"BT /F1 24 Tf 72 700 Td ({text}) Tj ET"
+        shown = " T* ".join(f"({line}) Tj" for line in text.split("\n"))
+        stream = f"BT /F1 10 Tf 12 TL 72 780 Td {shown} ET"
         bodies[pid] = obj(
             pid,
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
@@ -1487,6 +1489,92 @@ async def test_the_text_of_an_attachment_is_wrapped_inside_the_window(gateway, d
     assert text.startswith("people/alex/attachments/2026/08/notes.txt: lines 1-500 of 700.")
     assert "<file_text>" in text
     assert "line 501" not in text
+
+
+STORED_PATH = "people/alex/attachments/2026/09/long.png"
+
+
+async def _read_stored(gateway, data_root, args: dict) -> str:
+    """Read an attachment whose 700 lines of text were read when it arrived."""
+    _with_text(data_root / Path(STORED_PATH), LONG_FILE)
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            res = await session.call_tool("read_file", {"path": STORED_PATH, **args})
+    assert res.is_error is False
+    return res.content[0].text
+
+
+async def test_the_stored_text_of_an_attachment_comes_back_a_window_at_a_time(gateway, data_root):
+    text = await _read_stored(gateway, data_root, {})
+
+    # The description of the file stays first, then the header of the window.
+    assert text.startswith("receipt: a grocery receipt\n")
+    assert f"{STORED_PATH}: lines 1-500 of 700." in text
+    assert "Ask for the rest with offset 501" in text
+    # The window is inside the wrapper, and the header is outside it.
+    assert text.endswith("line 500\n</file_text>")
+
+
+async def test_an_offset_reads_on_through_the_stored_text(gateway, data_root):
+    text = await _read_stored(gateway, data_root, {"offset": 501})
+
+    assert f"{STORED_PATH}: lines 501-700 of 700." in text
+    assert "Ask for the rest" not in text
+    assert "line 500" not in text
+    assert text.endswith("line 700\n</file_text>")
+
+
+async def test_a_limit_of_zero_gives_the_whole_stored_text(gateway, data_root):
+    text = await _read_stored(gateway, data_root, {"limit": 0})
+
+    assert "lines 1-700" not in text
+    assert LONG_FILE in text
+
+
+# 700 lines of text, in 20 pages, so a PDF read needs the window too.
+PDF_PAGES = ["\n".join(f"line {page * 35 + n + 1}" for n in range(35)) for page in range(20)]
+
+PDF_PATH = "people/alex/attachments/2026/08/long.pdf"
+
+
+async def _read_pdf(gateway, data_root, args: dict) -> str:
+    """Read a PDF that holds 700 lines of text and carries no stored text."""
+    (data_root / Path(PDF_PATH)).write_bytes(make_pdf(PDF_PAGES))
+    app = gateway(files_yaml())
+    async with lifespan(app):
+        headers = {"X-Joshua-Person": "alex"}
+        async with gateway_session(app, "/files", "core", headers) as session:
+            res = await session.call_tool("read_file", {"path": PDF_PATH, **args})
+    assert res.is_error is False
+    return res.content[0].text
+
+
+async def test_a_long_pdf_comes_back_a_window_at_a_time(gateway, data_root):
+    text = await _read_pdf(gateway, data_root, {})
+
+    # The page count stays first, then the header of the window.
+    assert text.startswith(f"PDF {PDF_PATH}: 20 page(s)")
+    assert f"{PDF_PATH}: lines 1-500 of 700." in text
+    assert "Ask for the rest with offset 501" in text
+    assert text.endswith("line 500")
+
+
+async def test_an_offset_reads_on_through_a_pdf(gateway, data_root):
+    text = await _read_pdf(gateway, data_root, {"offset": 501})
+
+    assert f"{PDF_PATH}: lines 501-700 of 700." in text
+    assert "Ask for the rest" not in text
+    assert "line 500" not in text
+    assert text.endswith("line 700")
+
+
+async def test_a_limit_of_zero_gives_the_whole_pdf(gateway, data_root):
+    text = await _read_pdf(gateway, data_root, {"limit": 0})
+
+    assert "lines 1-700" not in text
+    assert "line 1\n" in text and text.endswith("line 700\n")
 
 
 # ── edit_file changes one page in place ──────────────────────────────────────

@@ -940,7 +940,8 @@ or `.webp`; a `.pdf` returns its extracted text (the first 20 pages, capped at
 256 KB); another type returns text when it is UTF-8 and 256 KB or less, else
 metadata only.
 
-`read_file` gives a long file one window of lines at a time. `offset` is the
+`read_file` gives a long file one window of lines at a time, the stored text of
+an attachment and the extracted text of a PDF included. `offset` is the
 first line, counted from 1; `limit` is how many lines. A call with no `limit`
 takes `files.read_default_lines` lines, and a cut read starts with a header
 that names the lines it has, how many lines the file has, and how to ask for

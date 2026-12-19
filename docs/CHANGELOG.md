@@ -81,6 +81,17 @@ with the images and the packaged chart, are at
   reads changes. A row keeps the retention of the transcript, and the text of
   a tool result is dropped after seven days with the row and the name of the
   tool kept. See [subagent.md](subagent.md#the-record-of-a-session).
+- **Joshua reads a long attachment or a long PDF part by part.** `read_file`
+  gives the stored text of an attachment and the extracted text of a PDF one
+  window of lines at a time, as it already did for a page of the wiki: the
+  header names the lines, the length of the text, and the `offset` of the next
+  window, and `limit: 0` still gives the whole text. Such a read skipped the
+  window before, so a PDF of a hundred thousand characters came back whole,
+  which is more than one tool result holds: the read was lost and the question
+  went unanswered. The
+  description of the file, the note that the text is the first part only, and
+  the page count of a PDF stay at the top of the result.
+  See [config.md](config.md#the-files-mcp).
 
 ## 0.5.0 - 2026-12-04
 
