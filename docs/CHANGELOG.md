@@ -6,6 +6,18 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A developer task reads a wiki page or a document of its person.** The
+  default of `gateway.person_header_callers` now holds `developer` beside
+  `core` and `assignments`, so the manager of the developer addon reaches the
+  gateway MCP routes with its own token and `X-Joshua-Person` set to the person
+  who owns the task. The manager serves one reference of the task to its worker
+  with `GET /worker/reference?uri=<uri>`: a `wiki:` page it reads with
+  `read_file`, a `document:` it reads with `read_document`, and no page of the
+  open web, because the route has no scheme for one. The policy of that person
+  still decides what the read returns, and a reference the task does not name
+  is a `404`. An instance that trusts only `core` and `assignments` writes the
+  list in `joshua.yaml`. See
+  [contracts.md](contracts.md#developer).
 - **A workspace chat stops showing a job that is over.** The working charm and
   the line that named a long job could stay on a workspace for days after the
   job ended. The `ref` of the job is now the key of its row: a start and an end

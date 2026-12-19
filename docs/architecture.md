@@ -190,7 +190,7 @@ gets 403.
 | channels `POST /v1/events` | `channels.webhooks.allowed_callers` (default `laptop`, `ci`, `viewer`) |
 | channels `POST /v1/cli/turns/stream`, `GET /v1/cli/outbox`, `GET /v1/cli/transcript` | `channels.webhooks.allowed_callers` |
 | channels `POST /webhook/imessage/{secret}` | no bearer; the path secret is the credential |
-| gateway MCP routes | `gateway.person_header_callers` (default `core`, `assignments`) |
+| gateway MCP routes | `gateway.person_header_callers` (default `core`, `assignments`, `developer`) |
 | gateway `POST /v1/snapshots/{name}` | `core` only |
 | `/admin/*` on every container | `ADMIN_CALLERS` (default `laptop`, `ci`) |
 | core `/admin/people` and below (the roster) | `ADMIN_CALLERS`, and `AUTH_CALLERS` (default `viewer`) |
