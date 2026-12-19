@@ -21,6 +21,16 @@ with the images and the packaged chart, are at
   charms on its next start. An open chat screen sees the charm go over the
   socket it already has. See
   [workspaces.md](workspaces.md#the-running-charm).
+- **A scheduled task fires while another one runs.** The scheduler runs each
+  firing in its own task, so one slow turn no longer stops the loop. Before
+  this, a turn that waited for the lock of its conversation, or ran to the
+  inference time limit, held the whole loop: no tick claimed a due task, and
+  every other task stayed active with its next run in the past and no run. A
+  one-time task whose time has passed now fires on the next wake, once, on a
+  workspace thread and on a chat channel alike. Every wake logs
+  `scheduler wake` with the number of tasks it found due and the id of each one
+  it fires, so a missing line says the loop itself stopped. See
+  [operations.md](operations.md#the-scheduler-and-the-nightly-reflection).
 - **Joshua changes a part of a wiki page.** `edit_file` replaces one match of
   a string, every match with `replace_all`, or a range of lines, so a one word
   change to a long page costs one short call instead of the whole page. It is

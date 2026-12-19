@@ -35,6 +35,7 @@ from joshua_core.turns import RepoMessageClaims, TurnService, message_key
 from joshua_shared import config as config_module
 from joshua_shared.contracts import TurnEvent
 from joshua_shared.http import FleetClient
+from scheduler_fakes import wake
 
 pytestmark = pytest.mark.integration
 
@@ -269,7 +270,7 @@ async def test_scheduled_task_fires(wired) -> None:
     conv = await wired.repo.get_or_create_conversation(DM_CHANNEL, "alex")
     task = await wired.repo.create_task(conv.id, "remind me", now_in(TZ) - timedelta(seconds=1))
 
-    await wired.scheduler._sweep()
+    await wake(wired.scheduler)
 
     assert wired.received and wired.received[0]["channel"] == DM_CHANNEL
     assert (await wired.repo.get_task(task.id)).status == "completed"
