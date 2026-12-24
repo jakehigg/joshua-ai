@@ -579,6 +579,8 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
             artifact={panel.shown}
             reloads={panel.reloads}
             title={panel.title}
+            error={panel.error}
+            onRetry={panel.retry}
             onClose={panel.close}
           />
         )}

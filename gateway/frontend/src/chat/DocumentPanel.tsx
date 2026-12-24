@@ -1,6 +1,14 @@
 // The viewer's own pages, inside the chat.
 //
-// Open on a document card (ArtifactCard.tsx) shows this panel: a same-origin
+// A click on a document shows this panel, from each of the three paths that
+// name one: the `artifact` fence of a reply (ArtifactCard.tsx), a document
+// link in the text of a reply (Markdown.tsx), and an item of a workspace
+// (itemTarget.ts). Each one gives the panel the path of the document and
+// nothing else (document.ts), so the kind of the document, the fence and the
+// wording of the reply change nothing: the panel reads the document from the
+// documents route of the viewer and shows its body.
+//
+// The panel is a same-origin
 // <iframe> of the page the viewer serves at /documents/<owner>/<slug>, in its
 // embed mode (`?embed=1`, pages/Document.tsx). There is no second renderer
 // and no srcdoc. The embed page has no app shell, no breadcrumb and no head
@@ -13,11 +21,16 @@
 // here. The frame carries no `sandbox`: a sandbox would drop the cookie and
 // the token the comment form needs.
 //
-// The panel header shows the title of the document (its path is the hover
-// text), a link that opens the full page in a new tab, and the close button.
-// The one hint about the `+` is the hover text of the header.
+// The panel header shows the stored title of the document, its path as a link
+// to the document page of the viewer, and the close button. The one hint
+// about the `+` is the hover text of the header.
 //
-// A workspace item opens here too (itemTarget.ts), so the chat tab never
+// The read of the document also says whether it is there: a read that fails
+// puts the reason and a Retry in the panel, in place of the frame, so the
+// panel never stands with a header and nothing under it. Retry reads the
+// document again and loads the frame again.
+//
+// An item of a workspace opens here too, so the chat tab never
 // navigates. Another page of the viewer (/wiki/..., /assignments/...) is
 // framed the same way, in PagePanel, with no reload and no watch. An address
 // that cannot be framed, such as a GitHub pull request, shows a small card
@@ -40,7 +53,7 @@
 //
 // A change made outside this chat — by an assignment, or from another
 // device — has no turn to tell of it, so the open panel also polls the
-// viewer's JSON route for the document (useDocumentWatch below).
+// viewer's JSON route for the document (useDocumentRead below).
 
 import {
   createContext,
@@ -53,16 +66,23 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { getDocumentMeta } from "../api/client";
-import type { Artifact } from "./ArtifactCard";
+import { ApiError, errorText, fetchDocumentMeta, type DocumentMeta } from "../api/client";
+import { documentAt, type Artifact } from "./document";
 import { Divider } from "./Divider";
 import type { CardTarget, ImageTarget, ItemTarget, PageTarget } from "./itemTarget";
+import ErrorLine from "../ui/ErrorLine";
 
 // How often an open panel asks the viewer whether its document changed.
 export const POLL_MS = 15_000;
 
 // The one line of affordance in the panel: what the `+` gutter is for.
 export const COMMENT_HINT = "Comment on a block with +; Joshua reads the comments on the next turn.";
+
+// What the panel says when the document cannot be read: this line, then what
+// the viewer said. A call that got no answer at all has no reason of its own,
+// so it says UNREACHABLE.
+export const FAILED = "The document did not load";
+export const UNREACHABLE = "the viewer could not be reached";
 
 /** What the panel opens: an item of the workspace, or a card for it. */
 export type OpenTarget = ItemTarget;
@@ -75,11 +95,13 @@ export type PanelView =
 export interface DocumentPanelState {
   /** The document the panel shows, or null when no panel is open. */
   shown: Artifact | null;
-  /** The title of the open document, once the watch has read it. */
+  /** The stored title of the open document, once the read has it. */
   title: string | null;
+  /** Why the read of the open document failed, or null while it stands. */
+  error: string | null;
   /**
    * How often the frame was loaded again since the panel opened: by a turn
-   * that wrote the document, or by the watch that saw it change.
+   * that wrote the document, by the watch that saw it change, or by Retry.
    */
   reloads: number;
   /** A page or a card of a workspace item, or null. Never set with `shown`. */
@@ -92,11 +114,14 @@ export interface DocumentPanelState {
   close: () => void;
   /** Reload the frame, when `path` is the document the panel has open. */
   reload: (path: string) => void;
+  /** Read the open document again, after a read that failed. */
+  retry: () => void;
 }
 
 const CLOSED: DocumentPanelState = {
   shown: null,
   title: null,
+  error: null,
   reloads: 0,
   view: null,
   live: false,
@@ -104,34 +129,38 @@ const CLOSED: DocumentPanelState = {
   open: () => undefined,
   close: () => undefined,
   reload: () => undefined,
+  retry: () => undefined,
 };
 
 const Context = createContext<DocumentPanelState>(CLOSED);
 
-// While the panel is open and the tab is visible, ask the viewer every
-// POLL_MS whether the open document's `updated` stamp changed, and reload
-// the frame once when it did. This catches the change a turn of this chat
-// does not make.
+// The read of the open document: it gives the panel the stored title of the
+// document, and the reason when the document cannot be read, and it is the
+// watch of the panel. While the panel is open and the tab is visible, it asks
+// the viewer every POLL_MS whether the open document's `updated` stamp
+// changed, and reloads the frame once when it did. This catches the change a
+// turn of this chat does not make.
 //
 // The timer runs for an open panel in a visible tab only: it stops when the
 // panel closes and when the tab goes away, and starts again when the tab
 // comes back, the way useHistory.ts refreshes on visibility. A start asks at
 // once, so a change made while the tab was away shows as it comes back.
 //
-// `reloads` is a dependency: each reload of the frame, by a turn or by this
-// timer, starts the watch again, and its first answer is the new baseline.
-// So a document the turn just wrote is not loaded a second time. A failed
-// call changes no baseline and reloads nothing.
-function useDocumentWatch(
+// `reloads` is a dependency: each reload of the frame, by a turn, by this
+// timer or by Retry, starts the read again, and its first answer is the new
+// baseline. So a document the turn just wrote is not loaded a second time. A
+// read that fails changes no baseline and reloads nothing; it reports its
+// reason, and the next answer that comes takes the reason away again.
+function useDocumentRead(
   url: string | undefined,
   reloads: number,
   reload: () => void,
-  onTitle: (title: string) => void,
+  onRead: (meta: DocumentMeta | null, error: string | null) => void,
 ): void {
   const reloadRef = useRef(reload);
   reloadRef.current = reload;
-  const titleRef = useRef(onTitle);
-  titleRef.current = onTitle;
+  const readRef = useRef(onRead);
+  readRef.current = onRead;
   useEffect(() => {
     if (!url) return undefined;
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -142,11 +171,18 @@ function useDocumentWatch(
     const ask = async () => {
       const controller = new AbortController();
       pending = controller;
-      const meta = await getDocumentMeta(url, controller.signal);
+      let meta: DocumentMeta | null = null;
+      let error: string | null = null;
+      try {
+        meta = await fetchDocumentMeta(url, controller.signal);
+      } catch (exc: unknown) {
+        // What the viewer said, when it answered at all.
+        error = exc instanceof ApiError ? errorText(exc, UNREACHABLE) : UNREACHABLE;
+      }
       if (pending === controller) pending = null;
-      if (gone || controller.signal.aborted || !meta) return;
-      if (meta.title.trim()) titleRef.current(meta.title.trim());
-      if (!meta.updated) return;
+      if (gone || controller.signal.aborted) return;
+      readRef.current(meta, error);
+      if (!meta?.updated) return;
       if (seen !== null && meta.updated !== seen) reloadRef.current();
       seen = meta.updated;
     };
@@ -207,18 +243,52 @@ export function useDocumentPanelState(): DocumentPanelState {
     setView(null);
   }, []);
   const bump = useCallback(() => setReloads((n) => n + 1), []);
+  // A turn names the document it wrote by its path, which carries the
+  // extension the fence had. The page of the document is the one key both
+  // forms of a path agree on, so the match is made there.
   const reload = useCallback(
     (path: string) => {
-      if (shownRef.current?.path === path) bump();
+      const url = documentAt(path)?.url;
+      if (url !== undefined && shownRef.current?.url === url) bump();
     },
     [bump],
   );
-  const [title, setTitle] = useState<string | null>(null);
-  useEffect(() => setTitle(null), [shown?.url]);
-  useDocumentWatch(shown?.url, reloads, bump, setTitle);
+  const [read, setRead] = useState<{ title: string | null; error: string | null }>({
+    title: null,
+    error: null,
+  });
+  // A new document is a new read: no title and no error of the one before.
+  useEffect(() => setRead({ title: null, error: null }), [shown?.url]);
+  // An answer that says what the one before it said changes nothing, so a
+  // poll of an open panel renders the screen again only on a real change.
+  const onRead = useCallback((meta: DocumentMeta | null, error: string | null) => {
+    setRead((was) => {
+      const title = meta?.title.trim() || null;
+      return was.title === title && was.error === error ? was : { title, error };
+    });
+  }, []);
+  // Retry takes the reason away and loads the frame again, which starts the
+  // read again (`reloads`).
+  const retry = useCallback(() => {
+    setRead((was) => ({ ...was, error: null }));
+    bump();
+  }, [bump]);
+  useDocumentRead(shown?.url, reloads, bump, onRead);
   return useMemo(
-    () => ({ shown, title, reloads, view, live: true, show, open, close, reload }),
-    [shown, title, reloads, view, show, open, close, reload],
+    () => ({
+      shown,
+      title: read.title,
+      error: read.error,
+      reloads,
+      view,
+      live: true,
+      show,
+      open,
+      close,
+      reload,
+      retry,
+    }),
+    [shown, read, reloads, view, show, open, close, reload, retry],
   );
 }
 
@@ -270,14 +340,20 @@ export function DocumentPanel({
   artifact,
   reloads = 0,
   title = null,
+  error = null,
+  onRetry,
   onClose,
   full = false,
   onFull,
 }: {
   artifact: Artifact;
   reloads?: number;
-  /** The title the watch read from the viewer, or null until it is known. */
+  /** The stored title of the document, or null until the read has it. */
   title?: string | null;
+  /** Why the read of the document failed, or null while it stands. */
+  error?: string | null;
+  /** Read the document again; none where nothing reads it. */
+  onRetry?: () => void;
   onClose: () => void;
   /** True while the sheet takes the whole window. */
   full?: boolean;
@@ -294,16 +370,19 @@ export function DocumentPanel({
   }, [artifact.url]);
   return (
     <aside className="doc-panel" aria-label={`${artifact.slug}, the document`}>
-      <header className="doc-panel-header" title={`${artifact.path}. ${COMMENT_HINT}`}>
-        <span className="doc-panel-title">{shownTitle}</span>
-        <a
-          className="doc-panel-full"
-          href={artifact.url}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Open full page
-        </a>
+      <header className="doc-panel-header" title={COMMENT_HINT}>
+        <span className="doc-panel-head">
+          <span className="doc-panel-title">{shownTitle}</span>
+          {/* The path is the link to the document page of the viewer. */}
+          <a
+            className="doc-panel-path"
+            href={artifact.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {artifact.path}
+          </a>
+        </span>
         {onFull && <FullToggle full={full} onFull={onFull} />}
         <button
           type="button"
@@ -315,15 +394,26 @@ export function DocumentPanel({
           ✕
         </button>
       </header>
-      {/* A new document, and a reload of this one, is a new frame, not a
-          navigation of this one, which would put the document in the
-          browser's own history. */}
-      <iframe
-        key={src}
-        className="doc-panel-frame"
-        src={src}
-        title={`${artifact.slug}, the document page`}
-      />
+      {error === null ? (
+        /* A new document, and a reload of this one, is a new frame, not a
+           navigation of this one, which would put the document in the
+           browser's own history. */
+        <iframe
+          key={src}
+          className="doc-panel-frame"
+          src={src}
+          title={`${artifact.slug}, the document page`}
+        />
+      ) : (
+        /* The document could not be read: the reason, and Retry, in place of
+           the frame. */
+        <div className="doc-panel-failed">
+          <ErrorLine text={`${FAILED}: ${error}`} />
+          <button type="button" className="doc-panel-retry" onClick={onRetry}>
+            Retry
+          </button>
+        </div>
+      )}
     </aside>
   );
 }
@@ -473,6 +563,8 @@ export function ItemSheet({ panel }: { panel: DocumentPanelState }) {
             artifact={panel.shown}
             reloads={panel.reloads}
             title={panel.title}
+            error={panel.error}
+            onRetry={panel.retry}
             onClose={panel.close}
             full={full}
             onFull={onFull}

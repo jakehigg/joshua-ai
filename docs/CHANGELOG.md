@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A click on a document in a chat shows its body.** The panel opened some
+  documents as a card: the kind, a title, and the path as plain text, with no
+  body. The kind of the item decided that, so an item of kind `plan` showed as
+  a card, and only a `document` or an `artifact` opened. The chat now opens a
+  document by its path alone, from each of the three ways a chat names one: an
+  item of the workspace, a document link in the text of a reply, and the
+  `artifact` block of a reply. The kind of the document, the block, and the
+  words of the reply change nothing. The panel reads the document from the
+  viewer, and shows the body and the stored title. A read that fails gives the
+  reason and a Retry button in place of the document, so the panel never
+  stands with a header and nothing under it. The path in the bar of the panel
+  is the link to the page of the document. See
+  [workspaces.md](workspaces.md#the-viewer).
 - **A developer task reads a wiki page or a document of its person.** The
   default of `gateway.person_header_callers` now holds `developer` beside
   `core` and `assignments`, so the manager of the developer addon reaches the

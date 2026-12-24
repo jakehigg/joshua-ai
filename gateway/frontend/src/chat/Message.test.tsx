@@ -203,7 +203,7 @@ describe("a photo in a message", () => {
 
   it("opens in the panel of the chat on a tap, and not as a page", () => {
     const open = vi.fn();
-    const panel = { shown: null, title: null, reloads: 0, view: null, live: true, show: vi.fn(), open, close: vi.fn(), reload: vi.fn() };
+    const panel = { shown: null, title: null, error: null, reloads: 0, view: null, live: true, show: vi.fn(), open, close: vi.fn(), reload: vi.fn(), retry: vi.fn() };
     render(
       <DocumentPanelProvider panel={panel}>
         <Message message={{ ...base, attachments: [photo] }} canRetry onRetry={() => undefined} />

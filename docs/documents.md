@@ -288,8 +288,9 @@ link.
   the history.
 - `/documents/<owner>/<slug>.json` gives the title, the kind, the status, and
   the time of the last change, as JSON, and no part of the body. The chat
-  shows the title of an artifact card from it, and reads it again while the
-  panel is open to see a change that no turn made. It needs the same sign-in
+  shows the title of a document card from it, and the open panel reads it
+  again to see a change that no turn made, and to say why a document does not
+  load. It needs the same sign-in
   as the page, a document of another member is 404, and the answer is never
   cached. A slug never ends in `.json`, so this address always names the
   frontmatter of `<slug>`.

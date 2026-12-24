@@ -1,6 +1,6 @@
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ArtifactCard, MISSING_LINE, parseArtifact } from "./ArtifactCard";
+import { ArtifactCard, MISSING_LINE } from "./ArtifactCard";
 
 function card(content: string) {
   return render(<ArtifactCard content={content} />).container;
@@ -20,23 +20,8 @@ function json(body: unknown, status = 200) {
 
 const META = { title: "Pumpkin soup", kind: "artifact", status: "draft", updated: "2026-02-01T10:00:00Z" };
 
-describe("parseArtifact", () => {
-  it("takes the slug and the viewer page of a document path", () => {
-    expect(parseArtifact("documents/sam/pumpkin-soup.md")).toEqual({
-      path: "documents/sam/pumpkin-soup.md",
-      slug: "pumpkin-soup",
-      url: "/documents/sam/pumpkin-soup",
-    });
-    expect(parseArtifact("\ndocuments/sam/notes.md\n")?.slug).toBe("notes");
-  });
-
-  it("takes an .html artifact and keeps its extension", () => {
-    expect(parseArtifact("documents/alex/garden-plan-mockup.html")).toEqual({
-      path: "documents/alex/garden-plan-mockup.html",
-      slug: "garden-plan-mockup",
-      url: "/documents/alex/garden-plan-mockup",
-    });
-  });
+describe("ArtifactCard", () => {
+  afterEach(() => vi.unstubAllGlobals());
 
   it("shows a card, not the missing line, for an .html artifact fence", () => {
     viewer(() => json(META));
@@ -45,30 +30,6 @@ describe("parseArtifact", () => {
     expect(c.querySelector(".artifact-path")?.textContent).toBe("documents/alex/garden-plan-mockup.html");
     expect(c.textContent).not.toContain(MISSING_LINE);
   });
-
-  it("gives null for anything that is not one such path", () => {
-    for (const bad of [
-      "",
-      "   ",
-      "notes.md",
-      "documents/notes.md",
-      "documents/sam/notes.txt",
-      "documents/sam/sub/notes.md",
-      "wiki/sam/notes.md",
-      "documents//notes.md",
-      "documents/sam/.md",
-      "documents/../sam/notes.md",
-      "documents/sam/my notes.md",
-      "documents/sam/a.md\ndocuments/sam/b.md",
-      '{"path": "documents/sam/notes.md"}',
-    ]) {
-      expect(parseArtifact(bad), bad).toBeNull();
-    }
-  });
-});
-
-describe("ArtifactCard", () => {
-  afterEach(() => vi.unstubAllGlobals());
 
   it("shows the document's title, the path, and Open", async () => {
     const fetch = viewer(() => json(META));

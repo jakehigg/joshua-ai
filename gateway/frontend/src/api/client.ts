@@ -741,6 +741,24 @@ export interface DocumentMeta {
   updated: string;
 }
 
+// Reads the title and the stamp of one document, or throws what went wrong:
+// an `ApiError` with what the viewer said, a `TypeError` for a viewer that
+// cannot be reached, and the `AbortError` of an abort. The document panel
+// reads the document here and says the reason when the read fails
+// (DocumentPanel.tsx).
+export async function fetchDocumentMeta(url: string, signal?: AbortSignal): Promise<DocumentMeta> {
+  const response = await fetch(`${url}.json`, { headers: { Accept: "application/json" }, signal });
+  if (!response.ok) {
+    throw await readError(response);
+  }
+  const body = (await response.json()) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") {
+    throw new ApiError(response.status, "the viewer sent no document");
+  }
+  const str = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : "");
+  return { title: str("title"), kind: str("kind"), status: str("status"), updated: str("updated") };
+}
+
 // Reads the title and the stamp of one document. `url` is the viewer's page
 // for it (`Artifact.url`); the JSON is that path with `.json`. Any failure
 // is null: a 404 for a document that is not this person's, an answer that is
@@ -748,12 +766,7 @@ export interface DocumentMeta {
 // shows nothing then, so a card never carries an error of its own.
 export async function getDocumentMeta(url: string, signal?: AbortSignal): Promise<DocumentMeta | null> {
   try {
-    const response = await fetch(`${url}.json`, { headers: { Accept: "application/json" }, signal });
-    if (!response.ok) return null;
-    const body = (await response.json()) as Record<string, unknown> | null;
-    if (!body || typeof body !== "object") return null;
-    const str = (key: string) => (typeof body[key] === "string" ? (body[key] as string) : "");
-    return { title: str("title"), kind: str("kind"), status: str("status"), updated: str("updated") };
+    return await fetchDocumentMeta(url, signal);
   } catch {
     return null;
   }

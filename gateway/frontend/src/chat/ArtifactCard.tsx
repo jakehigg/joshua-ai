@@ -12,7 +12,9 @@
 // the card shows the slug, exactly as it did before the title was read.
 //
 // Open shows the document in the panel of the chat screen
-// (DocumentPanel.tsx), which frames the viewer's own page at `url`. The
+// (DocumentPanel.tsx), which reads the document at the path of the card and
+// shows its body. The kind of the document changes nothing here: the path is
+// all the card gives the panel (document.ts). The
 // button is pressed while the panel shows this document, and closes it
 // again. Outside a chat screen there is no panel, and Open opens nothing.
 //
@@ -21,44 +23,13 @@
 
 import { useMemo } from "react";
 import { useDocumentPanel } from "./DocumentPanel";
+import { documentAt } from "./document";
 import { useTitle } from "./useTitle";
-
-export interface Artifact {
-  path: string;
-  slug: string;
-  /**
-   * The viewer's page for the document: a host-absolute path. It is a page
-   * of the viewer, which the frame of the panel loads, so it never goes
-   * through the router.
-   */
-  url: string;
-}
-
-// One path segment: a plain name, with no dot at its start and no `/`.
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export const MISSING_LINE = "Joshua pointed at a document that is not there";
 
-// The document of an `artifact` block's content, or null when the content is
-// not one `documents/<owner>/<slug>.md` or `.html` path.
-export function parseArtifact(content: string): Artifact | null {
-  const path = content.trim();
-  if (!path || /\s/.test(path)) return null;
-  const parts = path.split("/");
-  if (parts.length !== 3 || parts[0] !== "documents") return null;
-  const owner = parts[1] as string;
-  const file = parts[2] as string;
-  const ext = /\.(md|html)$/.exec(file)?.[0];
-  if (!NAME.test(owner) || !ext) return null;
-  const slug = file.slice(0, -ext.length);
-  if (!NAME.test(slug)) return null;
-  // The viewer serves the document at /documents/<owner>/<slug>, the path
-  // without its extension.
-  return { path, slug, url: `/documents/${owner}/${slug}` };
-}
-
 export function ArtifactCard({ content }: { content: string }) {
-  const artifact = useMemo(() => parseArtifact(content), [content]);
+  const artifact = useMemo(() => documentAt(content), [content]);
   const title = useTitle(artifact?.url);
   const panel = useDocumentPanel();
   if (!artifact) return <p className="artifact-missing">{MISSING_LINE}</p>;

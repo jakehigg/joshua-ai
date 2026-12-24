@@ -30,7 +30,7 @@ describe("itemTarget", () => {
     }
   });
 
-  it("keeps .html for an artifact, from its ref or its kind", () => {
+  it("keeps the .html of an artifact ref", () => {
     expect(itemTarget(item({ kind: "artifact", ref: "documents/alex/garden-plan-mockup.html", url: "/documents/alex/garden-plan-mockup" }))).toEqual({
       type: "document",
       artifact: {
@@ -39,8 +39,28 @@ describe("itemTarget", () => {
         url: "/documents/alex/garden-plan-mockup",
       },
     });
-    const byUrl = itemTarget(item({ kind: "artifact", ref: "odd", url: "/documents/alex/x" }));
-    expect(byUrl).toMatchObject({ type: "document", artifact: { path: "documents/alex/x.html" } });
+  });
+
+  it("opens a document of any kind, because the path decides", () => {
+    for (const kind of ["document", "artifact", "plan", "task", "link", "note"]) {
+      expect(itemTarget(item({ kind, ref: "documents/jake/port-plan.md", url: null })), kind).toEqual({
+        type: "document",
+        artifact: {
+          path: "documents/jake/port-plan.md",
+          slug: "port-plan",
+          url: "/documents/jake/port-plan",
+        },
+      });
+    }
+  });
+
+  it("opens a document of any kind by its url alone", () => {
+    for (const kind of ["plan", "task", "link"]) {
+      expect(itemTarget(item({ kind, ref: "odd", url: "/documents/jake/port-plan" })), kind).toMatchObject({
+        type: "document",
+        artifact: { url: "/documents/jake/port-plan" },
+      });
+    }
   });
 
   it("opens a document by its url when the ref says nothing", () => {

@@ -1,6 +1,15 @@
 // Joshua's messages as Markdown: GFM (tables, task lists, strikethrough,
 // autolinks), sanitized, then highlighted.
 //
+// A link of an answer that names a document of the viewer opens the document
+// panel of the chat screen, by the path of the link alone (document.ts,
+// DocumentPanel.tsx), so a reference in the text of a reply opens the body of
+// the document the way the card of the `artifact` fence and an item of the
+// workspace do. The link keeps the address of the document page, so a
+// middle click, a modified click and the context menu still open the page
+// itself, and outside a chat screen, where there is no panel, the link is a
+// plain link. Every other link opens in a new tab.
+//
 // rehype-sanitize runs first, with the default (GitHub) schema. It keeps a
 // `language-*` class on `code` and removes every script, event handler, and
 // unsafe URL. rehype-highlight runs on the clean tree; its `hljs` spans come
@@ -10,12 +19,21 @@
 // of a document the turn wrote) renders as nothing; Message.tsx shows each
 // of them in its own way.
 
-import { memo, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import {
+  memo,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import { ARTIFACT_INFO, SPEECH_INFO } from "./blocks";
+import { documentAt } from "./document";
+import { useDocumentPanel } from "./DocumentPanel";
 
 const remarkPlugins = [remarkGfm];
 const rehypePlugins: Options["rehypePlugins"] = [rehypeSanitize, [rehypeHighlight, { detect: false }]];
@@ -59,8 +77,29 @@ function isHiddenBlock(node: ExtraProps["node"]): boolean {
   return names.some((n) => HIDDEN_CLASSES.includes(n.toLowerCase()));
 }
 
+/**
+ * One link of an answer. A link to a document of the viewer opens the panel
+ * of the chat screen instead of a tab; a click with a modifier key, and a
+ * click of any button but the first, stay with the browser.
+ */
+function AnswerLink({ href, ...props }: ComponentPropsWithoutRef<"a">) {
+  const panel = useDocumentPanel();
+  const artifact = useMemo(() => documentAt(href ?? ""), [href]);
+  if (!artifact || !panel.live) {
+    return <a href={href} {...props} target="_blank" rel="noopener noreferrer" />;
+  }
+  const onClick = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    event.preventDefault();
+    panel.show(artifact);
+  };
+  return <a href={artifact.url} {...props} className="doc-link" onClick={onClick} />;
+}
+
 const components: Components = {
-  a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+  a: ({ node: _node, ...props }) => <AnswerLink {...props} />,
   pre: ({ node, ...props }) => (isHiddenBlock(node) ? null : <CodeBlock {...props} />),
   table: ({ node: _node, ...props }) => (
     <div className="table-wrap">
