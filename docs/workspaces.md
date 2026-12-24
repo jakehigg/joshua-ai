@@ -978,12 +978,16 @@ compose and on Kubernetes, and it adds no container.
   and a form adds a link. The panel loads again after each finished turn and
   when the tab gets focus.
 - An item opens over the workspace, in a panel that never navigates the chat
-  tab: a document or an artifact in the frame of its document page, where the
-  sandbox of an artifact lives; a wiki page, a PDF, and any other page of the
+  tab: an item that points at a document, whatever kind the item carries, in
+  the frame of its document page, where the sandbox of an artifact lives; a
+  wiki page, a PDF, and any other page of the
   viewer in a frame of its own; a photo full size; and an item of another site,
   or one with no address at all, as a card with its address. The bar of the
   panel holds the title, a control that opens the item on its own page, the
-  full-screen toggle, and the X; it stays on screen in full screen. The
+  full-screen toggle, and the X; it stays on screen in full screen. The bar of
+  a document holds its path, which is the link to the document page, and a
+  document the viewer cannot read shows the reason and a Retry in place of the
+  frame. The
   conversation stays behind the panel, so the close gives back the thread where
   it stood and the text in the composer. An address that is neither http(s) nor
   a path that starts with `/` opens nothing, and the row shows it as text.

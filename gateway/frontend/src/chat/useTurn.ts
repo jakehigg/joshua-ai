@@ -85,7 +85,7 @@ import {
   type Held,
 } from "../api/client";
 import { clearDraft, saveDraft } from "./draft";
-import { parseArtifact } from "./ArtifactCard";
+import { documentAt } from "./document";
 import { ARTIFACT_INFO, splitFence } from "./blocks";
 import { isSilentReply, maybeSilentReply } from "./silent";
 import { appendMessage, newId, updateMessage, type ChatMessage, type HeldMessage } from "./store";
@@ -97,7 +97,7 @@ type SetMessages = Dispatch<SetStateAction<ChatMessage[]>>;
 function writtenPath(text: string): string | null {
   const { content } = splitFence(text, ARTIFACT_INFO);
   if (!content) return null;
-  return parseArtifact(content)?.path ?? null;
+  return documentAt(content)?.path ?? null;
 }
 
 // No byte for this long on a stream that should send a keepalive every 20 s.

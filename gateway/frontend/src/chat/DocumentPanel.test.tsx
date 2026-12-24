@@ -1,11 +1,13 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactCard } from "./ArtifactCard";
 import {
   COMMENT_HINT,
   DocumentPanel,
   DocumentPanelProvider,
+  FAILED,
   POLL_MS,
+  UNREACHABLE,
   useDocumentPanelState,
 } from "./DocumentPanel";
 
@@ -30,7 +32,16 @@ function ChatScreen() {
             wrote the notes
           </button>
         </div>
-        {panel.shown && <DocumentPanel artifact={panel.shown} reloads={panel.reloads} title={panel.title} onClose={panel.close} />}
+        {panel.shown && (
+          <DocumentPanel
+            artifact={panel.shown}
+            reloads={panel.reloads}
+            title={panel.title}
+            error={panel.error}
+            onRetry={panel.retry}
+            onClose={panel.close}
+          />
+        )}
       </div>
     </DocumentPanelProvider>
   );
@@ -53,19 +64,26 @@ const FIRST_STAMP = "2026-02-01T10:00:00Z";
 // The `updated` the viewer answers with. A change of it is a change made
 // outside this chat, by an assignment or from another device.
 let stamp = FIRST_STAMP;
+// The kind the viewer answers with. It decides nothing in the panel.
+let kind = "plan";
 
 // The viewer's JSON route for the two documents: a card reads its title
-// from it, and the open panel polls it. Anything else is 404, as the
-// document page itself is not asked for here.
+// from it, and the open panel reads and polls it. Anything else is 404, as
+// the document page itself is not asked for here.
 function viewer() {
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
     if (!path.endsWith(".json")) return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
-    const body = { title: "Pumpkin soup", kind: "artifact", status: "draft", updated: stamp };
+    const body = { title: "Pumpkin soup", kind, status: "draft", updated: stamp };
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
+}
+
+/** The reason the panel gives for a document it could not read. */
+function failure() {
+  return document.querySelector(".doc-panel-failed") as HTMLElement | null;
 }
 
 // How often the viewer was asked about one document.
@@ -76,6 +94,7 @@ function asks(fetch: ReturnType<typeof viewer>, slug: string) {
 describe("the document panel", () => {
   beforeEach(() => {
     stamp = FIRST_STAMP;
+    kind = "plan";
     viewer();
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -92,20 +111,20 @@ describe("the document panel", () => {
     expect(iframe.getAttribute("title")).toBe("pumpkin-soup, the document page");
   });
 
-  it("shows the title, a full-page link and the commenting hint as hover text in its header", async () => {
+  it("shows the title, the path as a link, and the commenting hint as hover text", async () => {
     render(<ChatScreen />);
     fireEvent.click(open("notes"));
     const panel = document.querySelector(".doc-panel") as HTMLElement;
-    // Until the viewer answers, the slug; then the title it sent.
+    // Until the viewer answers, the slug; then the stored title it sent.
     expect(await within(panel).findByText("Pumpkin soup")).toBeTruthy();
     const header = panel.querySelector(".doc-panel-header") as HTMLElement;
-    expect(header.getAttribute("title")).toContain("documents/sam/notes.md");
-    expect(header.getAttribute("title")).toContain(COMMENT_HINT);
+    expect(header.getAttribute("title")).toBe(COMMENT_HINT);
     expect(panel.querySelector(".doc-panel-hint")).toBeNull();
-    const full = within(panel).getByRole("link", { name: "Open full page" });
-    expect(full.getAttribute("href")).toBe("/documents/sam/notes");
-    expect(full.getAttribute("target")).toBe("_blank");
-    expect(full.getAttribute("rel")).toBe("noopener noreferrer");
+    // The path of the header is the link to the document page of the viewer.
+    const path = within(panel).getByRole("link", { name: "documents/sam/notes.md" });
+    expect(path.getAttribute("href")).toBe("/documents/sam/notes");
+    expect(path.getAttribute("target")).toBe("_blank");
+    expect(path.getAttribute("rel")).toBe("noopener noreferrer");
     expect(screen.getByRole("button", { name: "Close the document" })).toBeTruthy();
   });
 
@@ -171,6 +190,66 @@ describe("the document panel", () => {
     render(<ChatScreen />);
     fireEvent.click(open("notes"));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close the document" }));
+  });
+
+  it("shows the body of a document of any kind", async () => {
+    for (const each of ["plan", "document", "artifact", "report", ""]) {
+      kind = each;
+      render(<ChatScreen />);
+      fireEvent.click(open("notes"));
+      // The read of the document ends, and the body stands: the frame of the
+      // document page, and no failure.
+      await act(async () => undefined);
+      expect(frame()?.getAttribute("src"), each).toBe("/documents/sam/notes?embed=1");
+      expect(failure(), each).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("says why the document did not load, and reads it again on Retry", async () => {
+    // The viewer refuses the read of the document, and answers it once the
+    // document is there again.
+    let there = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const body = { title: "Pumpkin soup", kind: "plan", status: "draft", updated: stamp };
+        return there
+          ? new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+          : new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+      }),
+    );
+    render(<ChatScreen />);
+    fireEvent.click(open("notes"));
+    // The reason the viewer gave, and Retry, in place of the frame: never a
+    // header with no body and no error.
+    const failed = await screen.findByText(`${FAILED}: not found`);
+    expect(failed.className).toBe("j-error");
+    expect(frame()).toBeNull();
+    const retry = screen.getByRole("button", { name: "Retry" });
+    // The header keeps the path, as the link to the document page.
+    expect(screen.getByRole("link", { name: "documents/sam/notes.md" })).toBeTruthy();
+
+    there = true;
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(failure()).toBeNull();
+    expect(frame()?.getAttribute("src")).toBe("/documents/sam/notes?embed=1&r=1");
+    expect(await screen.findByText("Pumpkin soup")).toBeTruthy();
+  });
+
+  it("says that the viewer could not be reached at all", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+    );
+    render(<ChatScreen />);
+    fireEvent.click(open("notes"));
+    expect(await screen.findByText(`${FAILED}: ${UNREACHABLE}`)).toBeTruthy();
+    expect(frame()).toBeNull();
   });
 });
 
@@ -281,7 +360,7 @@ describe("the open panel watching for a change", () => {
     expect(frame()?.getAttribute("src")).toBe("/documents/sam/pumpkin-soup?embed=1&r=1");
   });
 
-  it("reloads nothing when the viewer cannot be asked", async () => {
+  it("reloads nothing when the viewer cannot be asked, and says so", async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ error: "not found" }), { status: 404 }));
     vi.stubGlobal("fetch", fetch);
     render(<ChatScreen />);
@@ -289,8 +368,10 @@ describe("the open panel watching for a change", () => {
     fireEvent.click(open("pumpkin-soup"));
     await settle();
     await tick(3);
-    // The frame is the one it opened with, and the card shows its slug.
-    expect(frame()?.getAttribute("src")).toBe("/documents/sam/pumpkin-soup?embed=1");
+    // No reload, and the reason in place of the frame. The card beside it
+    // carries no error of its own: it shows its slug.
+    expect(frame()).toBeNull();
+    expect(failure()?.textContent).toContain(`${FAILED}: not found`);
     expect(open("pumpkin-soup").closest(".artifact-card")?.querySelector(".artifact-slug")?.textContent).toBe(
       "pumpkin-soup",
     );

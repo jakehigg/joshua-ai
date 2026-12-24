@@ -46,6 +46,11 @@ function backend() {
       // the ref of the address it was opened at.
       if (path === "/api/v1/workspaces/w1/items") return json({ items: ITEMS });
       if (path.endsWith("/history")) return json({ messages: [], nextBefore: null });
+      // The document the panel opens: its own route of the viewer, which the
+      // panel reads to show the body and the title (DocumentPanel.tsx).
+      if (path.startsWith("/documents/") && path.endsWith(".json")) {
+        return json({ title: "Garden plan", kind: "plan", status: "draft", updated: "2026-02-01T10:00:00Z" });
+      }
       return json({ error: "not found" }, 404);
     }),
   );

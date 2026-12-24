@@ -449,8 +449,21 @@ li.a-line:hover > .v-plus, .v-plus:focus-visible { opacity: 1; }
   border-bottom: 1px solid var(--j-line);
   background: var(--j-surface-2);
 }
-.chat-screen .doc-panel-path {
+/* The title of the document, and under it its path as the link to the
+   document page. Both lines are cut with an ellipsis, so a long path never
+   pushes the controls of the header out. */
+.chat-screen .doc-panel-head {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The head is a column, so the title takes the height of its line. In the
+   header of a page panel the title is a row child, and grows there. */
+.chat-screen .doc-panel-head .doc-panel-title {
+  flex: none;
+}
+.chat-screen .doc-panel-path {
   min-width: 0;
   overflow: hidden;
   color: var(--j-muted);
@@ -461,6 +474,20 @@ li.a-line:hover > .v-plus, .v-plus:focus-visible { opacity: 1; }
 }
 .chat-screen .doc-panel-close,
 .chat-screen .doc-panel-expand {
+  min-height: 32px;
+  padding: 2px 12px;
+}
+/* The document could not be read: the reason and Retry, in place of the
+   frame. */
+.chat-screen .doc-panel-failed {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 16px max(12px, env(safe-area-inset-right)) 16px max(12px, env(safe-area-inset-left));
+}
+.chat-screen .doc-panel-retry {
   min-height: 32px;
   padding: 2px 12px;
 }
