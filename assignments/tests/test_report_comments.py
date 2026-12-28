@@ -103,6 +103,42 @@ async def test_stale_is_counted_against_the_report(app, store, quick) -> None:
     await settle(quick)
 
 
+async def _post(app, base: str, line_no: int, line_text: str) -> int:
+    created = await request(app, "POST", f"{base}/comments", comment("plan", line_no, line_text))
+    assert created.status_code == 201, created.text
+    return int(created.json()["id"])
+
+
+async def _placed(app, base: str) -> dict[int, tuple[int, bool]]:
+    items = (await request(app, "GET", f"{base}/comments")).json()["items"]
+    return {item["id"]: (item["line_no"], item["stale"]) for item in items}
+
+
+async def test_a_write_of_the_plan_moves_every_open_comment(app, store, quick) -> None:
+    """Joshua wrote five lines at the top of the plan: each open comment goes
+    down five lines, and none of them is stale."""
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    lines = PLAN.rstrip("\n").split("\n")
+    ids = [await _post(app, base, n, text) for n, text in enumerate(lines, 1)]
+    await store.write_plan(row["id"], "a\nb\nc\nd\ne\n" + PLAN)
+    assert await _placed(app, base) == {ids[0]: (6, False), ids[1]: (7, False), ids[2]: (8, False)}
+    await settle(quick)
+
+
+async def test_a_write_moves_a_comment_to_the_nearest_line_of_its_text(app, store, quick) -> None:
+    """Two lines of the plan hold the text of a comment: the line diff of the
+    write says which one is the line of the person."""
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    await store.write_plan(row["id"], "# Plan\nmilk\neggs\nmilk\n")
+    first = await _post(app, base, 2, "milk")
+    second = await _post(app, base, 4, "milk")
+    await store.write_plan(row["id"], "# Plan\nmilk\neggs\nbread\noats\nmilk\n")
+    assert await _placed(app, base) == {first: (2, False), second: (6, False)}
+    await settle(quick)
+
+
 @pytest.mark.parametrize(
     "raw",
     [
