@@ -1264,8 +1264,8 @@ the destination, never the text or a token.
 
 The container keeps its rows in the shared Postgres, in the schema
 `assignments`, apart from the tables of core. It makes the schema at start:
-the tables `assignment`, `git_grant`, `checkpoint`, `slice`, `saved`, and
-`comment`. A row of `git_grant` is the secret of one running session, as a
+the tables `assignment`, `git_grant`, `checkpoint`, `slice`, `saved`,
+`comment`, and `comment_live`. A row of `git_grant` is the secret of one running session, as a
 SHA-256 digest, which the git proxy reads to find the assignment of a clone. A row of
 `saved` holds the person, the name, and the spec of a saved assignment. The
 column `saved_id` of `assignment` names the saved assignment of a run, and
@@ -1284,7 +1284,10 @@ the two, never both), `target` (`definition`, `plan`, or `report`),
 `line_no`, `line_text`, `body`, `created_at`, `edited_at` (when the author
 wrote the body again, or null), `resolved_at`, `resolution`,
 `applied` (the references of what the resolution changed, or null), and
-`sent_at` (when an event sent it to Joshua, or null). The comments of a
+`sent_at` (when an event sent it to Joshua, or null). A row of
+`comment_live` holds the checkbox `Joshua edits live` of one person on one
+run: `assignment_id`, `person_id`, and `live`. A run that no person set has
+no row, and on is the default. The rows go with the run. The comments of a
 saved assignment go when it is deleted. The comments of a deleted draft
 stay with it. The schema is additive only. `make backup` dumps the whole database, so a backup holds it.
 
@@ -1522,6 +1525,15 @@ does not take the event, the comments go with the next event of that
 assignment, or at the next start of the container. A comment on a draft, on
 a definition, or on a run that is in progress sends no event: Joshua reads
 it with `assignment_comments` when the person says so.
+
+The page of the run has the checkbox `Joshua edits live` and the button of
+the comments, as the page of a document has
+([documents](documents.md#joshua-edits-live)). The checkbox is on, and the
+timer above is what it does. With the box off, the timer sends no comment of
+that person on that run, the comments stay open and unsent, and
+`Send my comments to Joshua` sends them all as one event. The box is a row
+of `assignments.comment_live`, one for each person on each run, because the
+timer is in the container.
 
 To set it up with compose, do nothing more: compose gives the container the
 `JOSHUA_TOKEN_VIEWER` of `.env`, the same value that the viewer holds. On

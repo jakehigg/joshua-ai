@@ -392,6 +392,26 @@ async def test_the_unsent_comments_on_a_plan_or_a_report(store) -> None:
     assert (await store.get_comment("alex", report["id"]))["sent_at"] is not None
 
 
+async def test_joshua_edits_live_is_on_until_a_person_sets_it_off(store) -> None:
+    """The checkbox of one person on one run. On is the default, each person
+    keeps their own value, and a run that is gone takes its rows with it."""
+    run = await create(store)
+    other = await create(store, person="mia")
+    assert await store.comments_live(run["id"], "alex") is True
+    await store.set_comments_live(run["id"], "alex", False)
+    await store.set_comments_live(other["id"], "mia", True)
+    assert await store.comments_live(run["id"], "alex") is False
+    assert await store.comments_live(run["id"], "mia") is True
+    assert await store.comments_live(other["id"], "mia") is True
+    await store.set_comments_live(run["id"], "alex", True)
+    assert await store.comments_live(run["id"], "alex") is True
+    async with store.pool.connection() as conn:
+        await conn.execute("DELETE FROM assignments.assignment WHERE id = %s", (run["id"],))
+        cur = await conn.execute("SELECT assignment_id FROM assignments.comment_live")
+        left = [r["assignment_id"] for r in await cur.fetchall()]
+    assert left == [other["id"]]
+
+
 async def test_a_write_moves_the_open_comments_of_the_text_it_writes(store) -> None:
     """A write of the plan, the report or the spec puts each open comment on
     the line that holds its text, in the transaction of the write."""
