@@ -45,7 +45,9 @@ page, so a reload or a closed tab never loses a message. ``POST`` adds one,
 ``POST /v1/holds/take`` empties the hold and returns its messages joined in
 order, one per line, for a client that empties the hold by hand. The hold is a
 table of the database (``held_message``), so a restart of core keeps every
-waiting message.
+waiting message. A workspace thread is one hold whichever way a call names the
+workspace: ``_thread_channel`` resolves the ref after ``workspace:``, a slug
+or an id, to the channel of that workspace.
 
 **Core drains the hold, not the client.** The end of each turn of a thread
 takes the oldest message of that thread's hold and runs it as the next turn,
@@ -567,13 +569,16 @@ class Resolution:
     pull_only: bool = False
 
 
-def thread_of(resolution: Resolution, event: TurnEvent) -> tuple[str, str]:
+def thread_of(resolution: Resolution) -> tuple[str, str]:
     """The thread of one turn: its channel and the person who wrote it.
 
     It names the hold that waits for the turn, as the ``/v1/holds`` routes
-    name it.
+    name it. The channel is the one of the resolution, because a turn may
+    address a workspace by its slug and the thread of that workspace is its
+    channel id: the hold of the thread has one name whichever way the turn
+    named it.
     """
-    return event.channel, (resolution.person.id if resolution.person else "")
+    return resolution.channel.id, (resolution.person.id if resolution.person else "")
 
 
 @dataclass
@@ -755,6 +760,21 @@ class TurnService:
 
     # --- the hold ----------------------------------------------------------
 
+    async def _thread_channel(self, channel: str, person: str) -> str:
+        """The one channel that names a chat thread.
+
+        A client addresses a workspace by its slug or by its id, so the same
+        thread arrives under several names. The hold of a thread is one hold,
+        and the drain finds it whichever way the turn that ends named the
+        workspace, so every call resolves the ref to the channel of the
+        workspace. A ref that names no workspace of that person, and every
+        other channel, is the thread itself.
+        """
+        if not channel.startswith(WORKSPACE_PREFIX):
+            return channel
+        workspace = await self._repo.find_workspace_for(person, channel[len(WORKSPACE_PREFIX) :])
+        return workspace.channel_id if workspace is not None else channel
+
     def _thread_running(self, channel: str, person: str) -> bool:
         """True while a turn of that thread runs: the hold waits for it, and
         no age limit applies to what waits."""
@@ -770,7 +790,7 @@ class TurnService:
 
     async def held(self, channel: str, person: str) -> dict[str, Any]:
         """The messages a thread holds, oldest first, and the dropped ones."""
-        return await self._hold_answer(channel, person)
+        return await self._hold_answer(await self._thread_channel(channel, person), person)
 
     async def hold(
         self,
@@ -781,6 +801,7 @@ class TurnService:
     ) -> dict[str, Any] | None:
         """Hold one message of a thread, with the files channels landed for
         it, or None when the hold is full."""
+        channel = await self._thread_channel(channel, person)
         message = await self._holds.add(
             channel, person, text, attachments, running=self._thread_running(channel, person)
         )
@@ -790,6 +811,7 @@ class TurnService:
 
     async def drop_held(self, channel: str, person: str, hold_id: str) -> dict[str, Any] | None:
         """Take one held message back before it goes, or None when it is gone."""
+        channel = await self._thread_channel(channel, person)
         if not await self._holds.remove(channel, person, hold_id):
             return None
         return await self._hold_answer(channel, person)
@@ -805,6 +827,7 @@ class TurnService:
         ``take_ticket`` of the files. The next turn sends it as ``held_take``,
         and ``stream`` redeems it once.
         """
+        channel = await self._thread_channel(channel, person)
         held = await self._holds.take(
             channel, person, running=self._thread_running(channel, person)
         )
@@ -904,7 +927,7 @@ class TurnService:
 
     def _begin_held(self, resolution: Resolution, event: TurnEvent) -> None:
         """Run one message of the hold as a turn, counted against its thread."""
-        self._enter(resolution.conversation.id, thread_of(resolution, event))
+        self._enter(resolution.conversation.id, thread_of(resolution))
         self._watch(asyncio.create_task(self._run_held(resolution, event)))
 
     async def _run_held(self, resolution: Resolution, event: TurnEvent) -> None:
@@ -918,7 +941,7 @@ class TurnService:
         the message back to the hold as a dropped message, so a queued message
         is never lost with the turn that ran it.
         """
-        thread = thread_of(resolution, event)
+        thread = thread_of(resolution)
         try:
             result = await self._run(resolution, event)
             if getattr(result, "error", None) == TIMEOUT_ERROR:
@@ -1048,7 +1071,7 @@ class TurnService:
 
     def _begin(self, resolution: Resolution, event: TurnEvent) -> None:
         """Run one turn in the background, counted against its conversation."""
-        self._enter(resolution.conversation.id, thread_of(resolution, event))
+        self._enter(resolution.conversation.id, thread_of(resolution))
         self._watch(asyncio.create_task(self._run_and_deliver(resolution, event)))
 
     def _watch(self, task: asyncio.Task[Any]) -> None:
@@ -1078,7 +1101,7 @@ class TurnService:
         waits as long as the turn it waits for runs.
         """
         conversation_id = resolution.conversation.id
-        thread = thread_of(resolution, event)
+        thread = thread_of(resolution)
         left = self._active.get(conversation_id, 0) - 1
         if left > 0:
             self._active[conversation_id] = left
@@ -1098,8 +1121,9 @@ class TurnService:
         The clock goes first, so a message that waited through a long turn
         keeps its place and the drain that follows finds it.
         """
-        await self._wake_hold(thread_of(resolution, event))
-        await self._drain_hold(event.channel)
+        thread = thread_of(resolution)
+        await self._wake_hold(thread)
+        await self._drain_hold(thread[0])
 
     async def _wake_hold(self, thread: tuple[str, str]) -> None:
         """Start the age limit of the hold of a thread, now that no turn of it
@@ -1193,8 +1217,8 @@ class TurnService:
         if resolution is None:
             return JSONResponse({"reason": "unknown_sender"}, status_code=403)
         if event.held_take is not None:
-            person = resolution.person.id if resolution.person else ""
-            released = self._takes.redeem(event.held_take, event.channel, person)
+            channel, person = thread_of(resolution)
+            released = self._takes.redeem(event.held_take, channel, person)
             if released is None:
                 return JSONResponse({"reason": "unknown_hold_take"}, status_code=400)
             event.attachments = [*event.attachments, *released]
@@ -1220,7 +1244,7 @@ class TurnService:
         # A message that arrives on a channel while this turn runs folds into
         # the turn that follows it.
         conversation_id = resolution.conversation.id
-        thread = thread_of(resolution, event)
+        thread = thread_of(resolution)
         self._enter(conversation_id, thread)
 
         def put(name: str, data: dict[str, Any]) -> None:

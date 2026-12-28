@@ -711,7 +711,10 @@ keeps it, and a second screen sees it.
 
 A hold is named by its channel and the person who writes it, so the normal
 chat (`cli:<person>`) and each workspace thread (`workspace:<slug>`) hold
-their own. `POST` adds one message (up to 20 per thread), `GET` lists them
+their own. A workspace is one thread whichever way a call names it: core
+resolves the ref after `workspace:`, a slug or an id, to the channel of that
+workspace, so one hold answers every name of it. `POST` adds one message (up
+to 20 per thread), `GET` lists them
 oldest first, `DELETE` takes one back before it goes, and `POST
 /v1/holds/take` empties the hold in one step and answers with `text`: every
 held message in order, one per line, for a client that empties the hold by

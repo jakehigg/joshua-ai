@@ -210,6 +210,12 @@ class TurnsFakeRepo:
         the fallback of a turn on the main thread."""
         return None
 
+    async def find_workspace_for(self, person_id: str, ref: str) -> None:
+        """This fake holds no workspace, so a ``workspace:`` thread is named
+        by the ref of the turn itself. ``test_workspaces_turns`` has the
+        workspaces."""
+        return None
+
     async def upsert_channel(
         self,
         channel_id: str,
