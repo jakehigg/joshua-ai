@@ -1471,20 +1471,29 @@ bullet.
 - `POST .../comments` takes `{"line_no", "line_text", "body"}`, and
   `target` for a comment on a plan or a report, and gives the new `comment`
   with `201`. `line_no` is a line of the definition now (from
-  1). `line_text` is the line as the person saw it. `body` is 1 to 2000
-  characters. A bad value is `400`. An assignment or a saved assignment
-  holds at most 200 open comments; one more is `409`.
+  1). `line_text` is the line as the person saw it, and it says where the
+  comment belongs: the comment goes on the line nearest to `line_no` that
+  holds that text. `body` is 1 to 2000 characters. A bad value is `400`. A
+  `line_text` that is on no line any more is `409`, and nothing is stored:
+  the person reads the text again and comments on the line they see. An
+  assignment or a saved assignment holds at most 200 open comments; one more
+  is `409`.
 - `PATCH .../comments/{comment_id}` takes `{"body"}` and writes the body of
-  an open comment again. The comment keeps its id, its target, its line, and
-  its `line_text`, and gets `edited_at`. The answer is the `comment` with
-  `200`. A resolved comment takes no edit (`409`).
+  an open comment again. The comment keeps its id, its target, and its
+  `line_text`, goes on the line that holds that text, and gets `edited_at`.
+  The answer is the `comment` with `200`. A resolved comment takes no edit
+  (`409`), and so does a `line_text` that is on no line any more.
 - `DELETE .../comments/{comment_id}` deletes a comment and gives `204`. A
   resolved comment goes with its resolution.
 - The comment is written as the person that `person` names, on a row of that
   person only. A row or a comment of another person is `404`, the same as
   one that does not exist. So only the author edits and deletes a comment.
+- Each write of the definition, the plan, or the report moves every open
+  comment of that text onto the line that holds its `line_text`, in the
+  transaction of the write. A resolved comment does not move.
 - `stale` is true when the line at `line_no` of the definition now is not
-  `line_text`: the definition changed after the comment.
+  `line_text`: no line of the definition holds the text of the comment any
+  more.
 - A body is text from a person. The container stores it as it is, and the
   viewer escapes it.
 

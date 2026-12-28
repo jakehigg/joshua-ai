@@ -392,6 +392,54 @@ async def test_the_unsent_comments_on_a_plan_or_a_report(store) -> None:
     assert (await store.get_comment("alex", report["id"]))["sent_at"] is not None
 
 
+async def test_a_write_moves_the_open_comments_of_the_text_it_writes(store) -> None:
+    """A write of the plan, the report or the spec puts each open comment on
+    the line that holds its text, in the transaction of the write."""
+    run = await create(store)
+    parent = Parent("assignment", run["id"])
+    await store.write_plan(run["id"], "# Plan\nmilk\neggs\n")
+    plan = await store.add_comment(
+        "alex", parent, target="plan", line_no=3, line_text="eggs", body="More."
+    )
+    done = await store.add_comment(
+        "alex", parent, target="plan", line_no=2, line_text="milk", body="Less."
+    )
+    await store.resolve_comment("alex", done["id"], "Done.")
+    spec = await store.add_comment(
+        "alex", parent, target="definition", line_no=1, line_text="goal: Audit", body="Shorter."
+    )
+    await store.write_plan(run["id"], "# Plan\na\nb\nmilk\neggs\n")
+    assert (await store.get_comment("alex", plan["id"]))["line_no"] == 5
+    # A resolved comment does not move, and neither does a comment on another text.
+    assert (await store.get_comment("alex", done["id"]))["line_no"] == 2
+    assert (await store.get_comment("alex", spec["id"]))["line_no"] == 1
+
+    await store.write_report(run["id"], "# Docs\nIt is clean.\n")
+    report = await store.add_comment(
+        "alex", parent, target="report", line_no=2, line_text="It is clean.", body="Good."
+    )
+    await store.write_report(run["id"], "# Docs\n\nIt is clean.\n")
+    assert (await store.get_comment("alex", report["id"]))["line_no"] == 3
+
+    await store.update(run["id"], spec={"goal": "Audit", "title": "Docs"})
+    assert (await store.get_comment("alex", spec["id"]))["line_no"] == 2
+
+
+async def test_a_write_of_a_saved_spec_and_an_edit_place_a_comment(store) -> None:
+    saved = await store.put_saved("alex", "docs", {"goal": "Audit"})
+    parent = Parent("saved", saved["id"])
+    made = await store.add_comment(
+        "alex", parent, target="definition", line_no=1, line_text="goal: Audit", body="Shorter."
+    )
+    await store.put_saved("alex", "docs", {"goal": "Audit", "title": "Docs"})
+    assert (await store.get_comment("alex", made["id"]))["line_no"] == 2
+    edited = await store.edit_comment("alex", parent, made["id"], "Much shorter.", 2)
+    assert (edited["line_no"], edited["body"]) == (2, "Much shorter.")
+    # With no line, the edit leaves the line of the comment as it is.
+    kept = await store.edit_comment("alex", parent, made["id"], "Shorter still.")
+    assert kept["line_no"] == 2
+
+
 async def test_a_comment_needs_exactly_one_parent(store) -> None:
     run = await create(store)
     saved = await store.put_saved("alex", "docs", {"goal": "g"})

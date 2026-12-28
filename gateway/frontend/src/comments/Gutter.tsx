@@ -31,9 +31,16 @@
  * in the Source fold are two forms, so a key names the one that is open.
  * `prefix` starts the id of each unit, so two texts on one page have no id
  * in common (`viewer_comments.Gutter`).
+ *
+ * The open form follows the text of its line, not its number. While a turn of
+ * Joshua runs, the page reads the text again, and a write of Joshua can move
+ * the line of the form: the form then moves with its line and keeps what the
+ * person wrote. A comment that the viewer refuses with 409, because no line
+ * holds its text any more, reads the page again and leaves the form open with
+ * its text, so the person comments again on the line they see.
  */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ApiError, postJson } from "../api/client";
 import ErrorLine from "../ui/ErrorLine";
@@ -74,7 +81,13 @@ export interface Gutter {
   open: number;
   /** The key of the "+" whose form is open, or null. */
   openForm: string | null;
-  setOpenForm: (key: string | null) => void;
+  /** Open the form of the "+" of one line, with the text of that line, or
+   * close the form that is open (null). */
+  setOpenForm: (key: string | null, line?: number, text?: string) => void;
+  /** What the person wrote in the open form. The form reads it when it opens
+   * again on the line its text moved to. */
+  draft: string;
+  setDraft: (body: string) => void;
   /** What the viewer said about the last write, or "". */
   error: string;
   busy: boolean;
@@ -89,9 +102,43 @@ function lineName(lineNo: number): string {
   return lineNo === 0 ? "the document" : `line ${lineNo}`;
 }
 
-/** The key of one "+": its line, and what it is on, which the place names. */
+/**
+ * The key of one "+": its line, and what it is on, which the place names. The
+ * line number goes out of the name, because the name of a block holds the
+ * line it starts on, and the key of a block that moved is its key still.
+ */
 function formKey(line: number, what: string): string {
-  return `${line}:${what}`;
+  return `${line}:${what.replace(/ at line \d+$/, "")}`;
+}
+
+/** The key of the same "+" on another line. */
+function keyOn(key: string, line: number): string {
+  return `${line}${key.slice(key.indexOf(":"))}`;
+}
+
+/**
+ * The line of `lines` nearest to `line` whose text is `text`, or null when no
+ * line holds that text. A tie goes to the lower number, as the anchor of a
+ * comment does on the server (`joshua_shared.lineanchor`).
+ */
+function nearestLine(lines: string[], line: number, text: string): number | null {
+  let found: number | null = null;
+  for (let no = 1; no <= lines.length; no += 1) {
+    if (
+      lines[no - 1] === text &&
+      (found === null || Math.abs(no - line) < Math.abs(found - line))
+    ) {
+      found = no;
+    }
+  }
+  return found;
+}
+
+/** The form that is open: its "+", the line it is on, and the text of it. */
+interface OpenForm {
+  key: string;
+  line: number;
+  text: string;
 }
 
 /**
@@ -125,9 +172,25 @@ export function useGutter({
   fields?: Record<string, unknown>;
   reload?: () => void;
 }): Gutter {
-  const [openForm, setOpenForm] = useState<string | null>(null);
+  const [form, setForm] = useState<OpenForm | null>(null);
   const [error, setError] = useState<string>("");
   const [busy, setBusy] = useState(false);
+  // What the person wrote, in a ref: a keystroke writes it and renders
+  // nothing, and the form reads it when it opens again after a move.
+  const draft = useRef("");
+
+  // The open form follows the text of its line: when a write of Joshua moved
+  // that line, the form moves with it. With no line of that text, the form
+  // stays where it is, and a comment on it gets the 409 of the viewer.
+  useEffect(() => {
+    setForm((open) => {
+      if (open === null || open.line === 0 || lines[open.line - 1] === open.text) {
+        return open;
+      }
+      const at = nearestLine(lines, open.line, open.text);
+      return at === null ? open : { ...open, key: keyOn(open.key, at), line: at };
+    });
+  }, [lines]);
 
   const placed = useMemo(() => {
     const open = comments.filter((item) => item.resolved_at === null);
@@ -161,6 +224,11 @@ export function useGutter({
       return await postJson<CommentsAnswer>(path, body);
     } catch (exc: unknown) {
       setError(exc instanceof ApiError ? exc.message : said);
+      // 409: no line of the text holds the comment any more. The page reads
+      // the text again, and the form keeps what the person wrote.
+      if (exc instanceof ApiError && exc.status === 409) {
+        reload?.();
+      }
       return null;
     } finally {
       setBusy(false);
@@ -182,8 +250,15 @@ export function useGutter({
     prefix,
     csrf,
     person,
-    openForm,
-    setOpenForm,
+    openForm: form?.key ?? null,
+    setOpenForm(key: string | null, line = 0, text = ""): void {
+      draft.current = "";
+      setForm(key === null ? null : { key, line, text });
+    },
+    draft: draft.current,
+    setDraft(body: string): void {
+      draft.current = body;
+    },
     error,
     busy,
     async add(lineNo: number, lineText: string, body: string): Promise<void> {
@@ -194,7 +269,8 @@ export function useGutter({
       );
       if (answer !== null) {
         took(answer);
-        setOpenForm(null);
+        draft.current = "";
+        setForm(null);
       }
     },
     async edit(id: string, body: string): Promise<boolean> {
@@ -240,13 +316,21 @@ export function Plus({
   text: string;
   what?: string;
 }) {
+  const key = formKey(line, what);
+  const open = gutter.openForm === key;
   const [body, setBody] = useState("");
+  // The form takes what the person wrote the moment it opens, so the form of
+  // a line that a write of Joshua moved opens again with its text. The draft
+  // is a ref of the gutter, which a keystroke writes and no render reads.
+  useEffect(() => {
+    if (open) {
+      setBody(gutter.draft);
+    }
+  }, [open]);
   if (gutter.csrf === null) {
     return null;
   }
   const label = `Comment on ${what === "" ? lineName(line) : what}`;
-  const key = formKey(line, what);
-  const open = gutter.openForm === key;
   if (!open) {
     return (
       <button
@@ -255,7 +339,7 @@ export function Plus({
         title={label}
         aria-label={label}
         onClick={() => {
-          gutter.setOpenForm(key);
+          gutter.setOpenForm(key, line, text);
         }}
       >
         +
@@ -267,9 +351,10 @@ export function Plus({
       className="a-comment-form"
       onSubmit={(event) => {
         event.preventDefault();
-        void gutter.add(line, text, body).then(() => {
-          setBody("");
-        });
+        // The body stays in the box while the viewer refuses the comment. A
+        // comment the viewer took empties the draft, and the form reads the
+        // draft the next time it opens.
+        void gutter.add(line, text, body);
       }}
     >
       <div className="j-field">
@@ -282,6 +367,7 @@ export function Plus({
           value={body}
           onChange={(event) => {
             setBody(event.target.value);
+            gutter.setDraft(event.target.value);
           }}
         />
       </div>

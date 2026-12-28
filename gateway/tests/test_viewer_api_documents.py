@@ -542,6 +542,39 @@ def test_a_comment_on_line_0_takes_the_title_line(docs) -> None:
     assert stored["line_no"] == 0 and stored["line_text"] == "title: Party plan"
 
 
+@NEEDS_GIT
+def test_a_comment_takes_the_line_that_holds_its_text(docs) -> None:
+    """Joshua wrote three lines above the line, so its number is old. The text
+    of the line, which the page sends, says where the comment belongs."""
+    _write(docs / "alex/party.md", PLAN.replace("# Party plan\n\n", "# Party plan\na\nb\nc\n\n"))
+    response = _add("alex", "party", line_no=5, line_text="- Order the food", body="Pizza")
+    assert response.status_code == 200
+    assert response.json()["anchor"] == "L8"
+    stored = json.loads((docs / "alex/party.comments.jsonl").read_text())
+    assert stored["line_no"] == 8 and stored["line_text"] == "- Order the food"
+    assert [c["stale"] for c in response.json()["comments"]] == [False]
+
+
+@NEEDS_GIT
+def test_a_comment_takes_the_occurrence_nearest_to_its_line(docs) -> None:
+    """Two lines hold the text: the comment goes to the nearer one."""
+    body = PLAN.replace("- Book the music", "- Book the music\n- Order the food")
+    _write(docs / "alex/party.md", body)
+    far = _add("alex", "party", line_no=9, line_text="- Order the food", body="Pizza")
+    assert far.status_code == 200 and far.json()["anchor"] == "L7"
+    near = _add("alex", "party", line_no=4, line_text="- Order the food", body="Cake")
+    assert near.status_code == 200 and near.json()["anchor"] == "L5"
+
+
+def test_a_comment_whose_line_text_is_gone_is_refused(docs) -> None:
+    """No line holds the text any more: the page reloads and asks again."""
+    _write(docs / "alex/party.md", PLAN.replace("- Order the food", "- Order the oysters"))
+    response = _add("alex", "party", line_no=5, line_text="- Order the food", body="Pizza")
+    assert response.status_code == 409
+    assert response.json() == {"error": api.CHANGED, "comments": []}
+    assert not (docs / "alex/party.comments.jsonl").exists()
+
+
 @pytest.mark.parametrize(
     ("fields", "error"),
     [
@@ -658,6 +691,36 @@ def test_the_author_writes_the_body_of_a_comment_again(docs) -> None:
     stored = json.loads((docs / "alex/party.comments.jsonl").read_text())
     assert stored["body"] == "Pizza and cake" and stored["edited_at"] == NOW.isoformat()
     assert _git_log(docs)[0] == "Joshua|viewer: edit comment documents/alex/party.md"
+
+
+@NEEDS_GIT
+def test_an_edit_puts_the_comment_on_the_line_of_its_text(docs) -> None:
+    """Joshua wrote three lines above the line between the add and the edit."""
+    added = _add("alex", "party", line_no=5, line_text="- Order the food", body="Pizza").json()
+    cid = added["comments"][0]["id"]
+    _write(docs / "alex/party.md", PLAN.replace("# Party plan\n\n", "# Party plan\na\nb\nc\n\n"))
+    response = _edit("alex", "party", cid, body="Pizza and cake")
+    assert response.status_code == 200
+    (comment,) = response.json()["comments"]
+    assert comment["line_no"] == 8 and comment["stale"] is False
+    assert json.loads((docs / "alex/party.comments.jsonl").read_text())["line_no"] == 8
+
+
+def test_an_edit_of_a_comment_whose_line_text_is_gone_is_refused(docs) -> None:
+    row = {
+        "id": 1,
+        "line_no": 5,
+        "line_text": "- Order the food",
+        "body": "Pizza",
+        "author": "alex",
+    }
+    text = json.dumps(row) + "\n"
+    _write(docs / "alex/party.comments.jsonl", text)
+    _write(docs / "alex/party.md", PLAN.replace("- Order the food", "- Order the oysters"))
+    response = _edit("alex", "party", "1", body="Pizza and cake")
+    assert response.status_code == 409
+    assert response.json()["error"] == api.CHANGED
+    assert (docs / "alex/party.comments.jsonl").read_text() == text
 
 
 def test_only_the_author_edits_an_open_comment(docs) -> None:

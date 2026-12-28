@@ -56,6 +56,8 @@ function gutter(fields: Partial<Gutter> = {}): Gutter {
     open: 0,
     openForm: null,
     setOpenForm: () => undefined,
+    draft: "",
+    setDraft: () => undefined,
     error: "",
     busy: false,
     add: () => Promise.resolve(),

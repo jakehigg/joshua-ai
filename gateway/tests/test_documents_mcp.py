@@ -1587,6 +1587,95 @@ async def test_a_comment_on_line_0_is_the_document_as_a_whole(gateway, data_root
     assert [c["stale"] for c in after["comments"]] == [False, True]
 
 
+LIST = "# Plan\nmilk\neggs\nbread\n"
+
+
+def _write_comments(data_root: Path, *rows: dict) -> Path:
+    file = docs(data_root) / "alex" / "p.comments.jsonl"
+    file.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    return file
+
+
+@needs_git
+async def test_a_write_moves_every_open_comment_onto_its_line(gateway, data_root):
+    """Five lines at the top move each open comment down five lines, and no
+    comment is stale. The resolved one keeps its line and goes stale."""
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app, "write_document", {"path": "documents/alex/p.md", "body": LIST, "title": "P"}
+        )
+        _write_comments(
+            data_root,
+            _comment(1, 2, "milk"),
+            _comment(2, 3, "eggs"),
+            _comment(3, 4, "bread"),
+            _comment(4, 2, "milk", resolved_at=STAMP, resolution="done"),
+        )
+        res = await call(
+            app,
+            "write_document",
+            {"path": "documents/alex/p.md", "body": "a\nb\nc\nd\ne\n" + LIST},
+        )
+        listed = as_json(
+            await call(
+                app, "document_comments", {"path": "documents/alex/p.md", "include_resolved": True}
+            )
+        )
+    assert res.is_error is False, res.content[0].text
+    found = {c["id"]: (c["line_no"], c["stale"]) for c in listed["comments"]}
+    assert found == {1: (7, False), 2: (8, False), 3: (9, False), 4: (2, True)}
+    # The document and its comments are one version.
+    assert git(docs(data_root), "show", "--name-only", "--format=").split() == [
+        "alex/p.comments.jsonl",
+        "alex/p.md",
+    ]
+
+
+async def test_a_write_that_changes_a_line_leaves_that_comment_alone_stale(gateway, data_root):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app, "write_document", {"path": "documents/alex/p.md", "body": LIST, "title": "P"}
+        )
+        _write_comments(
+            data_root, _comment(1, 2, "milk"), _comment(2, 3, "eggs"), _comment(3, 4, "bread")
+        )
+        await call(
+            app,
+            "write_document",
+            {"path": "documents/alex/p.md", "body": LIST.replace("eggs", "juice")},
+        )
+        listed = as_json(await call(app, "document_comments", {"path": "documents/alex/p.md"}))
+    found = {c["id"]: (c["line_no"], c["stale"]) for c in listed["comments"]}
+    assert found == {1: (2, False), 2: (3, True), 3: (4, False)}
+
+
+async def test_an_edit_moves_the_comment_to_the_nearest_line_of_its_text(gateway, data_root):
+    """Two lines hold the text of the comment: the diff of the edit says which
+    one is the line of the person."""
+    body = "# Plan\nmilk\neggs\nmilk\n"
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app, "write_document", {"path": "documents/alex/p.md", "body": body, "title": "P"}
+        )
+        _write_comments(data_root, _comment(1, 2, "milk"), _comment(2, 4, "milk"))
+        res = await call(
+            app,
+            "edit_document",
+            {
+                "path": "documents/alex/p.md",
+                "old_string": "eggs",
+                "new_string": "eggs\nbread\noats",
+            },
+        )
+        listed = as_json(await call(app, "document_comments", {"path": "documents/alex/p.md"}))
+    assert res.is_error is False, res.content[0].text
+    found = {c["id"]: (c["line_no"], c["stale"]) for c in listed["comments"]}
+    assert found == {1: (2, False), 2: (6, False)}
+
+
 @needs_git
 async def test_a_resolve_creates_the_repository_and_commits(gateway, data_root):
     folder = docs(data_root) / "alex"

@@ -222,14 +222,24 @@ work stays in the thread of that workspace. With no workspace for the
 document, it goes to your normal chat.
 
 A comment names the line where you put it, and keeps the text of that line.
-When the line changes after your comment, the comment shows a
-`line changed` mark and the line as it was, and Joshua compares the two
-first.
+The text of the line holds the comment, and not the number of the line. Each
+write of Joshua moves every open comment onto the line that holds its text,
+in the same commit as the document, so a comment stays on the line you
+picked. A resolved comment does not move. When no line of the document holds
+the text any more, the comment stays where the write put it, and it shows a
+`line changed` mark and the line as it was. Joshua compares the two first.
+
+You comment while Joshua writes, so the line you read may have another number
+now. The viewer puts your comment on the line that holds the text you
+commented on. When no line holds that text any more, the viewer refuses the
+comment, the page reads the document again, and your text stays in the box.
+Put the comment again on the line you read there.
 
 `Edit` on your own open comment opens it with the text you wrote. Write it
-again and click `Save`: the comment keeps its place, its line and its id,
-and it says `edited`, so Joshua knows the text changed after it was
-written. `Delete` removes your own comment, open or resolved, and a resolved
+again and click `Save`: the comment keeps its id and the text of its line, it
+goes on the line that holds that text, and it says `edited`, so Joshua knows
+the text changed after it was written. `Delete` removes your own comment,
+open or resolved, and a resolved
 comment goes with the resolution of Joshua. The comment of another person
 shows no `Edit` and no `Delete`, and the viewer refuses a request for one.
 

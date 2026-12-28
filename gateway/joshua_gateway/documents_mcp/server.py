@@ -23,6 +23,13 @@ nothing when the check fails (``store.check_front``). ``write_document``
 writes a new document and rewrites one whole; with no ``body`` it changes the
 frontmatter of a document that exists.
 
+**Comments.** A comment of a person anchors to the text of its line, not to
+its number. Each write of ``write_document`` and of ``edit_document`` moves
+every open comment of the document onto the line that holds its text, and
+writes the comments in the same version as the document. A comment whose text
+is on no line stays where the write left it, and it is stale. A resolved
+comment never moves.
+
 **Access.** Members only. A member reads and writes their own folder and
 ``shared/``, and never the folder of another member. A guest, and a request
 with no role, gets no tools: the list is empty and a call is refused. The role
@@ -550,6 +557,21 @@ def _save(req: Request, doc: Doc, meta: dict[str, Any], body: str) -> int:
     return _save_text(req, doc, store.join(meta, body))
 
 
+def _moved_comments(req: Request, doc: Doc, old_body: str) -> list[Path]:
+    """Move the open comments of the document onto their lines after a write,
+    and give the comments file to commit with the document, or nothing.
+
+    A comment anchors to the text of its line: a write that adds or removes
+    lines above it moves the line, and the comment goes with it
+    (``viewer_docstore.move_comments``). The move is in the commit of the
+    write, so one version holds the document and its comments.
+    """
+    found = docstore.find(layout.documents_root(req.root_dir), doc.owner, doc.slug, req.owners())
+    if found is None or not docstore.move_comments(found, old_body):
+        return []
+    return [docstore.comments_path(found)]
+
+
 # -- handlers -----------------------------------------------------------------
 
 
@@ -648,7 +670,8 @@ def _edit_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     """Change any line of a document, frontmatter or body, in one version.
 
     The edit runs on the whole file, and the file it leaves is checked before
-    anything is written: a refused edit leaves the document as it was.
+    anything is written: a refused edit leaves the document as it was. The
+    open comments move with the lines they anchor to, in the same version.
     """
     doc, found = _existing(req, args.get("path"))
     old_string = args.get("old_string")
@@ -676,7 +699,12 @@ def _edit_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     store.check_front(text, _meta(found), doc.fmt)
     text = store.set_updated(text, _stamp(_now()))
     size = _save_text(req, doc, text)
-    _commit(req.root_dir, [doc.abs_path], f"edit_document: {doc.rel} ({note})", args.get("message"))
+    _commit(
+        req.root_dir,
+        [doc.abs_path, *_moved_comments(req, doc, found.body)],
+        f"edit_document: {doc.rel} ({note})",
+        args.get("message"),
+    )
     return {
         "path": doc.path,
         "edit": note,
@@ -713,6 +741,9 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
             )
 
     created = not doc.abs_path.is_file()
+    # The body before the write, which the comments of the document anchor
+    # to. A new document has no comment and no body before it.
+    old_body: str | None = None
     if created:
         if frontmatter_only:
             raise DocumentError("a new document needs a body: give body with the text of it")
@@ -721,6 +752,7 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     else:
         _, found = _existing(req, path)
         meta = _meta(found)
+        old_body = found.body
         title = store.one_line(args.get("title"), "title", store.MAX_TITLE)
         if frontmatter_only:
             body = found.body
@@ -752,7 +784,8 @@ def _write_document(req: Request, args: dict[str, Any]) -> dict[str, Any]:
     subject = f"write_document: {doc.rel}"
     if frontmatter_only:
         subject = f"{subject} (set {', '.join(changed)})"
-    _commit(req.root_dir, [doc.abs_path], subject, args.get("message"))
+    moved = [] if old_body is None else _moved_comments(req, doc, old_body)
+    _commit(req.root_dir, [doc.abs_path, *moved], subject, args.get("message"))
     return {
         "path": doc.path,
         "created": created,

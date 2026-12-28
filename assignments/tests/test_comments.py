@@ -213,6 +213,69 @@ async def test_a_comment_whose_line_is_gone_is_stale(app, store) -> None:
     assert item["stale"] is True
 
 
+async def test_a_comment_goes_on_the_line_that_holds_its_text(app, store, parents) -> None:
+    """Joshua wrote three lines above the line, so the number of the page is
+    old. The text of the line says where the comment belongs."""
+    base, lines = parents["saved"]
+    created = await post(app, base, len(lines) - 3, lines[-1])
+    assert created.status_code == 201
+    body = created.json()
+    assert (body["line_no"], body["line_text"], body["stale"]) == (len(lines), lines[-1], False)
+    assert store.comment_rows[body["id"]]["line_no"] == len(lines)
+
+
+async def test_a_comment_whose_line_text_is_on_no_line_is_refused(app, store, parents) -> None:
+    """The text changed under the page: the person reads it again and comments
+    on the line of the text they see."""
+    base, _ = parents["saved"]
+    refused = await post(app, base, 1, "goal: Something else")
+    assert refused.status_code == 409
+    assert refused.json() == {"error": comments_mod.LINE_GONE}
+    assert store.comment_rows == {}
+
+
+async def test_a_comment_takes_the_occurrence_nearest_to_its_line(app, store) -> None:
+    """Two lines hold the text: the comment goes to the nearer one."""
+    kept = await saved(goal="milk\neggs\nmilk")
+    base = f"/v1/saved/{kept['id']}"
+    lines = lines_of((await store.get_saved(kept["id"]))["spec"])
+    assert [n for n, text in enumerate(lines, 1) if text == "  milk"] == [3, 5]
+    assert (await post(app, base, 8, "  milk")).json()["line_no"] == 5
+    assert (await post(app, base, 1, "  milk")).json()["line_no"] == 3
+
+
+async def _commented(app, store, name: str = "list") -> tuple[str, list[str], list[int]]:
+    """A saved assignment with one open comment on each line of its definition."""
+    kept = await get_manager().save("alex", name, spec())
+    base = f"/v1/saved/{kept['id']}"
+    lines = lines_of((await store.get_saved(kept["id"]))["spec"])
+    assert len(lines) == 3
+    ids = [(await post(app, base, n, text)).json()["id"] for n, text in enumerate(lines, 1)]
+    return base, lines, ids
+
+
+async def _found(app, base: str) -> dict[int, tuple[int, bool]]:
+    items = (await request(app, "GET", f"{base}/comments", person="alex")).json()["items"]
+    return {item["id"]: (item["line_no"], item["stale"]) for item in items}
+
+
+async def test_a_write_moves_every_open_comment_onto_its_line(app, store) -> None:
+    """Five lines at the top of the goal move each open comment of the goal
+    down five lines, and no open comment is stale. The resolved one keeps its
+    line, and the text of another line is there now."""
+    base, lines, ids = await _commented(app, store)
+    await store.resolve_comment("alex", ids[1], "Done.")
+    await get_manager().save("alex", "list", spec(goal="a\nb\nc\nd\ne\n" + spec()["goal"]))
+    assert await _found(app, base) == {ids[0]: (1, False), ids[1]: (2, True), ids[2]: (8, False)}
+    assert store.comment_rows[ids[2]]["line_text"] == lines[2]
+
+
+async def test_a_write_that_changes_a_line_makes_that_comment_alone_stale(app, store) -> None:
+    base, lines, ids = await _commented(app, store)
+    await get_manager().save("alex", "list", spec(goal=lines[1][2:] + "\nand say what it costs."))
+    assert await _found(app, base) == {ids[0]: (1, False), ids[1]: (2, False), ids[2]: (3, True)}
+
+
 async def test_the_saved_list_counts_the_open_comments(app, store, parents) -> None:
     base, lines = parents["saved"]
     await post(app, base, 1, lines[0])
@@ -362,7 +425,16 @@ async def test_assignment_comments_and_resolve_comment(app, store, parents) -> N
     base, lines = parents["saved"]
     title_line = lines.index("title: Docs") + 1
     first = (await post(app, base, title_line, "title: Docs", "Rename it.")).json()
-    second = (await post(app, base, 1, "not the line", "Keep it.")).json()
+    # A stale comment: the route refuses a new comment whose line text is on
+    # no line, so this one is written as a write of an earlier version was.
+    second = await store.add_comment(
+        "alex",
+        Parent("saved", int(base.rsplit("/", 1)[1])),
+        target="definition",
+        line_no=1,
+        line_text="not the line",
+        body="Keep it.",
+    )
     async with mcp_session(app) as session:
         got = payload(await session.call_tool("assignment_comments", {"saved": "docs"}))
         assert got["saved"]["name"] == "docs" and got["id"] is None

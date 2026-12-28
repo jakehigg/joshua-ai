@@ -11,22 +11,30 @@ the Postgres store. It takes a connection from a pool for each operation, as cor
 so two operations never share a connection. A cancelled caller does not stop
 an operation: the operation runs to its end in a task of its own and gives
 its connection back clean. Every method is safe to call concurrently.
+
+A write of a text that takes comments (the definition, the plan, or the
+report) moves the open comments on it in the same transaction, so a comment
+stays on the line that the person picked: see :func:`comment_moves` and
+:mod:`joshua_shared.lineanchor`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Concatenate, Literal, Protocol
 
+from joshua_shared import lineanchor
 from joshua_shared.log import get_logger
-from psycopg import Rollback
+from psycopg import AsyncConnection, Rollback
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
+
+from joshua_assignments import definition as definition_mod
 
 logger = get_logger("joshua_assignments.store")
 
@@ -401,7 +409,12 @@ class Store(Protocol):
     async def get_comment(self, person_id: str, comment_id: int) -> dict[str, Any] | None: ...
 
     async def edit_comment(
-        self, person_id: str, parent: Parent, comment_id: int, body: str
+        self,
+        person_id: str,
+        parent: Parent,
+        comment_id: int,
+        body: str,
+        line_no: int | None = None,
     ) -> dict[str, Any] | None: ...
 
     async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool: ...
@@ -474,6 +487,33 @@ def output_record(kind: str, ref: str, title: str) -> tuple[str, str, str]:
         ref.strip()[:MAX_OUTPUT_REF],
         title.strip()[:MAX_OUTPUT_TITLE],
     )
+
+
+def text_lines(text: str | None) -> list[str]:
+    """The lines of a plan or a report, as the viewer counts them."""
+    return text.replace("\r\n", "\n").split("\n") if text else []
+
+
+def comment_moves(
+    rows: Iterable[Mapping[str, Any]], old: Sequence[str], new: Sequence[str]
+) -> dict[int, int]:
+    """The line each comment of ``rows`` goes on after a write, by its id.
+
+    The write changed ``old`` into ``new``. A comment whose line still holds
+    its ``line_text`` keeps its line and is not in the answer; so is a
+    resolved comment, which never moves. A comment whose text is on no line
+    goes where the line diff maps its old line, and it stays stale
+    (:mod:`joshua_shared.lineanchor`).
+    """
+    out: dict[int, int] = {}
+    for row in rows:
+        if row.get("resolved_at") is not None:
+            continue
+        line_no = int(row["line_no"])
+        at = lineanchor.moved(old, new, line_no, str(row["line_text"]))
+        if at != line_no:
+            out[int(row["id"])] = at
+    return out
 
 
 def check_fields(fields: dict[str, Any]) -> None:
@@ -684,6 +724,10 @@ class PgStore:
 
     @shielded
     async def update(self, assignment_id: int, **fields: Any) -> dict[str, Any] | None:
+        """Set the columns of ``fields`` on one assignment and give the row.
+
+        A new ``spec`` is a write of the definition, so the open comments on
+        the definition move with their lines in the same transaction."""
         check_fields(fields)
         if not fields:
             return await self.get(assignment_id)
@@ -693,12 +737,21 @@ class PgStore:
             Jsonb(fields[n]) if n in JSON_FIELDS and fields[n] is not None else fields[n]
             for n in names
         ]
-        async with self._pool().connection() as conn:
+        async with self._pool().connection() as conn, conn.transaction():
+            old = await self._text_before(conn, assignment_id, "spec") if "spec" in fields else None
             cur = await conn.execute(
                 f"UPDATE assignments.assignment SET {sets} WHERE id = %s RETURNING *",
                 (*values, assignment_id),
             )
             row = await cur.fetchone()
+            if row is not None and "spec" in fields:
+                await self._move_comments(
+                    conn,
+                    Parent("assignment", assignment_id),
+                    "definition",
+                    definition_mod.lines(old),
+                    definition_mod.lines(row.get("spec")),
+                )
         return dict(row) if row else None
 
     @shielded
@@ -761,13 +814,59 @@ class PgStore:
             rows = await cur.fetchall()
         return [dict(row) for row in rows]
 
+    async def _text_before(
+        self, conn: AsyncConnection[Any], assignment_id: int, column: str
+    ) -> Any:
+        """The value of one column of an assignment, locked for the write that
+        follows. ``column`` is ``spec``, ``plan``, or ``report``."""
+        cur = await conn.execute(
+            f"SELECT {column} FROM assignments.assignment WHERE id = %s FOR UPDATE",
+            (assignment_id,),
+        )
+        row = await cur.fetchone()
+        return row[column] if row else None
+
+    async def _move_comments(
+        self,
+        conn: AsyncConnection[Any],
+        parent: Parent,
+        target: str,
+        old: Sequence[str],
+        new: Sequence[str],
+    ) -> None:
+        """Move the open comments on ``target`` of ``parent`` onto the lines
+        that hold their text, in the transaction of the write.
+
+        ``old`` and ``new`` are the lines of the text before and after the
+        write. A resolved comment never moves."""
+        cur = await conn.execute(
+            f"SELECT id, line_no, line_text, resolved_at FROM assignments.comment "
+            f"WHERE {parent.column} = %s AND target = %s AND resolved_at IS NULL FOR UPDATE",
+            (parent.id, target),
+        )
+        rows = await cur.fetchall()
+        for comment_id, line_no in comment_moves(rows, old, new).items():
+            await conn.execute(
+                "UPDATE assignments.comment SET line_no = %s WHERE id = %s",
+                (line_no, comment_id),
+            )
+
     @shielded
     async def write_plan(self, assignment_id: int, markdown: str) -> None:
-        """Replace the plan of the assignment."""
-        async with self._pool().connection() as conn:
+        """Replace the plan of the assignment. The open comments on the plan
+        move with their lines."""
+        async with self._pool().connection() as conn, conn.transaction():
+            old = await self._text_before(conn, assignment_id, "plan")
             await conn.execute(
                 "UPDATE assignments.assignment SET plan = %s, plan_at = now() WHERE id = %s",
                 (markdown, assignment_id),
+            )
+            await self._move_comments(
+                conn,
+                Parent("assignment", assignment_id),
+                "plan",
+                text_lines(old),
+                text_lines(markdown),
             )
 
     @shielded
@@ -796,11 +895,20 @@ class PgStore:
 
     @shielded
     async def write_report(self, assignment_id: int, markdown: str) -> None:
-        """Replace the report of the assignment."""
-        async with self._pool().connection() as conn:
+        """Replace the report of the assignment. The open comments on the
+        report move with their lines."""
+        async with self._pool().connection() as conn, conn.transaction():
+            old = await self._text_before(conn, assignment_id, "report")
             await conn.execute(
                 "UPDATE assignments.assignment SET report = %s, report_at = now() WHERE id = %s",
                 (markdown, assignment_id),
+            )
+            await self._move_comments(
+                conn,
+                Parent("assignment", assignment_id),
+                "report",
+                text_lines(old),
+                text_lines(markdown),
             )
 
     @shielded
@@ -845,9 +953,15 @@ class PgStore:
         """Create the saved assignment ``name`` of the person, or replace its spec.
 
         The row has ``created``: True for a new saved assignment, False for a
-        replaced one.
+        replaced one. A replaced spec is a write of the definition, so the
+        open comments on it move with their lines.
         """
-        async with self._pool().connection() as conn:
+        async with self._pool().connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "SELECT spec FROM assignments.saved WHERE person_id = %s AND name = %s FOR UPDATE",
+                (person_id, name),
+            )
+            before = await cur.fetchone()
             cur = await conn.execute(
                 "INSERT INTO assignments.saved (person_id, name, spec) VALUES (%s, %s, %s) "
                 "ON CONFLICT (person_id, name) DO UPDATE "
@@ -856,7 +970,15 @@ class PgStore:
                 (person_id, name, Jsonb(spec)),
             )
             row = await cur.fetchone()
-        assert row is not None
+            assert row is not None
+            if before is not None:
+                await self._move_comments(
+                    conn,
+                    Parent("saved", int(row["id"])),
+                    "definition",
+                    definition_mod.lines(before["spec"]),
+                    definition_mod.lines(row.get("spec")),
+                )
         return dict(row)
 
     @shielded
@@ -958,18 +1080,26 @@ class PgStore:
 
     @shielded
     async def edit_comment(
-        self, person_id: str, parent: Parent, comment_id: int, body: str
+        self,
+        person_id: str,
+        parent: Parent,
+        comment_id: int,
+        body: str,
+        line_no: int | None = None,
     ) -> dict[str, Any] | None:
         """Write ``body`` into one open comment of the person on ``parent``.
 
-        The comment keeps its id, its target, its line, and its ``line_text``,
-        and gets ``edited_at``. None when there is no such open comment."""
+        The comment keeps its id, its target, and its ``line_text``, and gets
+        ``edited_at``. It keeps its line as well, unless ``line_no`` says
+        where the text of its line is now. None when there is no such open
+        comment."""
         async with self._pool().connection() as conn:
             cur = await conn.execute(
-                f"UPDATE assignments.comment SET body = %s, edited_at = now() "
+                f"UPDATE assignments.comment SET body = %s, edited_at = now(), "
+                f"line_no = COALESCE(%s::int, line_no) "
                 f"WHERE id = %s AND person_id = %s AND {parent.column} = %s "
                 "AND resolved_at IS NULL RETURNING *",
-                (body, comment_id, person_id, parent.id),
+                (body, line_no, comment_id, person_id, parent.id),
             )
             row = await cur.fetchone()
         return dict(row) if row else None

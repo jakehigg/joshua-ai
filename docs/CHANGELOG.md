@@ -6,6 +6,22 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A comment stays on the line you picked.** A comment held the number of its
+  line, so a write of Joshua that added or removed lines above it left it on
+  another line, with a `line changed` mark. A comment now holds the text of
+  its line. Each write of a document, with `write_document` or
+  `edit_document`, moves every open comment onto the line that holds its text,
+  in the commit of the write. A comment is stale only when no line holds its
+  text any more. A resolved comment does not move. The same applies to the
+  comments on a definition, a plan, or a report of an assignment, in the
+  transaction of the write. You can also comment while Joshua writes: the
+  viewer puts your comment on the line of the text you read, even when that
+  line has another number now. When no line holds that text any more, the
+  viewer refuses the comment, the page reads the document again, and your text
+  stays in the box. The box of an open comment stays open with its text while
+  the page reads the document again. See
+  [documents.md](documents.md#comments) and
+  [assignments.md](assignments.md#comments-on-a-definition).
 - **The viewer copies the source of a document or an artifact.** The page of a
   document now has a "Copy source" button. It copies the whole file, the
   frontmatter included. The button of a Markdown document is in the head,
