@@ -8,9 +8,16 @@ report counts the lines of the stored text. Joshua reads the open comments
 with ``assignment_comments``, applies them, and resolves each comment with
 ``resolve_comment``.
 
+A comment anchors to the text of its line, not to its number: a new comment
+and an edited one go on the line nearest to ``line_no`` that holds
+``line_text``, and a write of a worker moves each open comment onto the line
+that holds its text (:func:`joshua_assignments.store.comment_moves`). A
+comment whose text is on no line any more is refused with :class:`LineGone`,
+and the person comments again on the line they see.
+
 A comment is ``stale`` when the line at its ``line_no`` in its target now is
-not its ``line_text``: the text changed after the comment. ``edited_at`` is
-set when the author wrote the body again, on the same line.
+not its ``line_text``: the text changed and no line holds the text any more.
+``edited_at`` is set when the author wrote the body again.
 
 A comment body is text from a person. It is data: nothing here runs it, and
 every reader escapes it. Each function is pure.
@@ -19,10 +26,11 @@ every reader escapes it. Each function is pure.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
+from joshua_shared import lineanchor
 from joshua_shared.ids import PERSON_ID_RE
 
 from joshua_assignments import definition as definition_mod
@@ -34,6 +42,7 @@ from joshua_assignments.store import (
     MAX_APPLIED_REF,
     MAX_COMMENT_BODY,
     MAX_COMMENT_RESOLUTION,
+    text_lines,
 )
 
 # The most open comments on one definition. A new comment past it is refused.
@@ -41,10 +50,16 @@ MAX_OPEN_COMMENTS = 200
 # The longest line a comment can hold as its anchor: a goal is at most 20000
 # characters, and the quotes and the key add a few.
 MAX_LINE_TEXT = 20100
+# What a comment says when no line of the text holds its ``line_text``.
+LINE_GONE = "the text changed: read it again and comment on the line you see"
 
 
 class CommentRefused(ValueError):
     """A new comment or a resolution that is not valid. The text says why."""
+
+
+class LineGone(CommentRefused):
+    """A comment whose ``line_text`` is on no line of its target now."""
 
 
 class NothingApplied(CommentRefused):
@@ -68,11 +83,6 @@ APPLIED_KINDS = (
 
 def _iso(value: Any) -> Any:
     return value.isoformat() if hasattr(value, "isoformat") else value
-
-
-def text_lines(text: str | None) -> list[str]:
-    """The lines of a plan or a report, as the viewer counts them."""
-    return text.replace("\r\n", "\n").split("\n") if text else []
 
 
 def texts(parent: Mapping[str, Any]) -> dict[str, list[str]]:
@@ -100,6 +110,29 @@ def is_stale(row: Mapping[str, Any], lines: Mapping[str, list[str]]) -> bool:
 
     ``lines`` holds the lines of each target, as :func:`texts` gives them."""
     return line_now(row, lines) != row["line_text"]
+
+
+def nearest_line(text: Sequence[str], line_no: int, line_text: str) -> int | None:
+    """The line of ``text`` that a comment on ``line_no`` with ``line_text``
+    belongs on now, or None when no line holds that text.
+
+    It is ``line_no`` while that line holds the text, and the line nearest to
+    it with that text otherwise. ``line_no`` below 1 is no line of a text."""
+    return lineanchor.anchor(text, line_no, line_text) if line_no >= 1 else None
+
+
+def anchored(text: Sequence[str], line_no: int, line_text: str) -> int:
+    """The line a new or an edited comment goes on. Raises CommentRefused.
+
+    With no line of ``line_text``, a ``line_no`` the text does not hold is a
+    wrong line number, and a ``line_no`` the text does hold means the text
+    changed after the person read it: :class:`LineGone` then says so."""
+    at = nearest_line(text, line_no, line_text)
+    if at is not None:
+        return at
+    if line_at(list(text), line_no) is None:
+        raise CommentRefused(f"line_no is from 1 to {len(text)}")
+    raise LineGone(LINE_GONE)
 
 
 def comment_view(row: dict[str, Any], lines: Mapping[str, list[str]]) -> dict[str, Any]:
@@ -144,6 +177,9 @@ def new_comment(raw: Any, lines: Mapping[str, list[str]]) -> dict[str, Any]:
     ``target`` is optional: ``definition`` (the default), ``plan``, or
     ``report``. ``lines`` holds the lines of each target that the parent
     has, as :func:`texts` gives them.
+
+    The answer holds the line the comment goes on: ``line_no`` while that line
+    holds ``line_text``, and the line nearest to it with that text otherwise.
     """
     if not isinstance(raw, dict):
         raise CommentRefused("the body is an object with line_no, line_text, and body")
@@ -158,13 +194,16 @@ def new_comment(raw: Any, lines: Mapping[str, list[str]]) -> dict[str, Any]:
     line_no = raw.get("line_no")
     if isinstance(line_no, bool) or not isinstance(line_no, int):
         raise CommentRefused("line_no is a number")
-    if line_at(text, line_no) is None:
-        raise CommentRefused(f"line_no is from 1 to {len(text)}")
     line_text = raw.get("line_text")
     if not isinstance(line_text, str) or len(line_text) > MAX_LINE_TEXT:
         raise CommentRefused("line_text is the text of the line")
     body = comment_body(raw.get("body"))
-    return {"target": target, "line_no": line_no, "line_text": line_text, "body": body}
+    return {
+        "target": target,
+        "line_no": anchored(text, line_no, line_text),
+        "line_text": line_text,
+        "body": body,
+    }
 
 
 def applied_ref(raw: Any) -> str | None:

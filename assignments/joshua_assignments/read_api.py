@@ -10,9 +10,11 @@ a run that ended goes to the person's conversation as an event
 (:meth:`Manager.comment_added`). A
 comment is written as the person that ``person`` names, on a row of that
 person only, and only its author changes it: an edit while it is open
-(``PATCH .../comments/{comment_id}``, which keeps the line and sets
-``edited_at``), and a delete while it is open or after Joshua resolved it,
-which takes the resolution with it. A caller sends its own fleet token,
+(``PATCH .../comments/{comment_id}``, which keeps the text of the line and
+sets ``edited_at``), and a delete while it is open or after Joshua resolved
+it, which takes the resolution with it. A new comment and an edited one go on
+the line that holds the text of the line the person picked; when no line
+holds it, the answer is 409 and nothing is stored. A caller sends its own fleet token,
 ``Authorization: Bearer <token>``. The bearer must be the
 ``JOSHUA_TOKEN_<NAME>`` of an identity in ``assignments.read_callers``
 (default ``viewer``): the middleware of ``server`` checks it, and a missing
@@ -47,11 +49,14 @@ from starlette.responses import JSONResponse, Response
 from joshua_assignments import definition as definition_mod
 from joshua_assignments import inbox
 from joshua_assignments.comments import (
+    LINE_GONE,
     MAX_OPEN_COMMENTS,
     CommentRefused,
+    LineGone,
     comment_body,
     comment_view,
     is_open,
+    nearest_line,
     new_comment,
     texts,
 )
@@ -348,6 +353,10 @@ class ReadApi:
             return _error(400, "the body is JSON")
         try:
             fields = new_comment(raw, lines)
+        except LineGone as exc:
+            # The text changed under the person, and no line holds the text of
+            # the line they picked: nothing is stored.
+            return _error(409, str(exc))
         except CommentRefused as exc:
             return _error(400, str(exc))
         if len(await store.comments(person, parent, open_only=True)) >= MAX_OPEN_COMMENTS:
@@ -369,9 +378,10 @@ class ReadApi:
     async def _one_comment(self, request: Request, kind: str) -> Response:
         """Edit (``PATCH``) or delete (``DELETE``) one comment of the person.
 
-        An edit takes the body alone: the comment keeps its target, its line,
-        and its ``line_text``, and gets ``edited_at``. A resolved comment
-        takes no edit, and a delete of one takes the resolution with it."""
+        An edit takes the body alone: the comment keeps its target and its
+        ``line_text``, goes on the line that holds that text, and gets
+        ``edited_at``. A resolved comment takes no edit, and a delete of one
+        takes the resolution with it."""
         found = await self._parent(request, kind, write=True)
         if isinstance(found, JSONResponse):
             return found
@@ -394,11 +404,19 @@ class ReadApi:
                 body = comment_body(raw.get("body"))
             except CommentRefused as exc:
                 return _error(400, str(exc))
-            edited = await store.edit_comment(person, parent, comment_id, body)
+            lines = texts(row_parent)
+            # The edit goes on the line that holds the text of the comment,
+            # which a write of the worker may have moved.
+            at = nearest_line(
+                lines.get(str(row["target"]), []), int(row["line_no"]), row["line_text"]
+            )
+            if at is None:
+                return _error(409, LINE_GONE)
+            edited = await store.edit_comment(person, parent, comment_id, body, at)
             if edited is None:
                 return _not_found()
             logger.info({"message": "comment edited", "comment_id": comment_id, "person": person})
-            return JSONResponse(comment_view(edited, texts(row_parent)))
+            return JSONResponse(comment_view(edited, lines))
         if not await store.delete_comment(person, parent, comment_id):
             return _not_found()
         logger.info({"message": "comment deleted", "comment_id": comment_id, "person": person})

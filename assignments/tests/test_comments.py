@@ -362,7 +362,16 @@ async def test_assignment_comments_and_resolve_comment(app, store, parents) -> N
     base, lines = parents["saved"]
     title_line = lines.index("title: Docs") + 1
     first = (await post(app, base, title_line, "title: Docs", "Rename it.")).json()
-    second = (await post(app, base, 1, "not the line", "Keep it.")).json()
+    # A stale comment: the route refuses a new comment whose line text is on
+    # no line, so this one is written as a write of an earlier version was.
+    second = await store.add_comment(
+        "alex",
+        Parent("saved", int(base.rsplit("/", 1)[1])),
+        target="definition",
+        line_no=1,
+        line_text="not the line",
+        body="Keep it.",
+    )
     async with mcp_session(app) as session:
         got = payload(await session.call_tool("assignment_comments", {"saved": "docs"}))
         assert got["saved"]["name"] == "docs" and got["id"] is None

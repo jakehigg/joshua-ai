@@ -7,7 +7,15 @@ from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from joshua_assignments.store import USAGE_FIELDS, Parent, check_fields, output_record
+from joshua_assignments import definition as definition_mod
+from joshua_assignments.store import (
+    USAGE_FIELDS,
+    Parent,
+    check_fields,
+    comment_moves,
+    output_record,
+    text_lines,
+)
 
 FIXED_NOW = datetime(2026, 3, 4, 5, 6, 7, tzinfo=UTC)
 
@@ -138,8 +146,29 @@ class FakeStore:
         row = self.rows.get(assignment_id)
         if row is None:
             return None
+        old = row["spec"]
         row.update(copy.deepcopy(fields))
+        if "spec" in fields:
+            self._move_comments(
+                Parent("assignment", assignment_id),
+                "definition",
+                definition_mod.lines(old),
+                definition_mod.lines(row["spec"]),
+            )
         return copy.deepcopy(row)
+
+    def _move_comments(
+        self, parent: Parent, target: str, old: Sequence[str], new: Sequence[str]
+    ) -> None:
+        """Move the open comments on ``target`` of ``parent``, as ``PgStore``
+        does in the transaction of a write."""
+        mine = [
+            row
+            for row in self.comment_rows.values()
+            if row[parent.column] == parent.id and row["target"] == target
+        ]
+        for comment_id, line_no in comment_moves(mine, old, new).items():
+            self.comment_rows[comment_id]["line_no"] = line_no
 
     async def add_checkpoint(self, assignment_id: int, note: str) -> None:
         self.checkpoint_rows.append(
@@ -157,7 +186,14 @@ class FakeStore:
     async def write_plan(self, assignment_id: int, markdown: str) -> None:
         row = self.rows.get(assignment_id)
         if row is not None:
+            old = row["plan"]
             row.update(plan=markdown, plan_at=self.clock())
+            self._move_comments(
+                Parent("assignment", assignment_id),
+                "plan",
+                text_lines(old),
+                text_lines(markdown),
+            )
 
     async def read_plan(self, assignment_id: int) -> str | None:
         row = self.rows.get(assignment_id)
@@ -175,7 +211,14 @@ class FakeStore:
     async def write_report(self, assignment_id: int, markdown: str) -> None:
         row = self.rows.get(assignment_id)
         if row is not None:
+            old = row["report"]
             row.update(report=markdown, report_at=self.clock())
+            self._move_comments(
+                Parent("assignment", assignment_id),
+                "report",
+                text_lines(old),
+                text_lines(markdown),
+            )
 
     async def put_git_grant(self, assignment_id: int, secret_sha256: str) -> None:
         await self.clear_git_grants(assignment_id)
@@ -213,7 +256,14 @@ class FakeStore:
     async def put_saved(self, person_id: str, name: str, spec: dict[str, Any]) -> dict[str, Any]:
         for saved in self.saved.values():
             if saved["person_id"] == person_id and saved["name"] == name:
+                old = saved["spec"]
                 saved.update(spec=copy.deepcopy(spec), updated_at=self.clock())
+                self._move_comments(
+                    Parent("saved", int(saved["id"])),
+                    "definition",
+                    definition_mod.lines(old),
+                    definition_mod.lines(saved["spec"]),
+                )
                 return {**copy.deepcopy(saved), "created": False}
         saved = {
             "id": self._next_saved,
@@ -302,7 +352,12 @@ class FakeStore:
         return copy.deepcopy(row) if row and row["person_id"] == person_id else None
 
     async def edit_comment(
-        self, person_id: str, parent: Parent, comment_id: int, body: str
+        self,
+        person_id: str,
+        parent: Parent,
+        comment_id: int,
+        body: str,
+        line_no: int | None = None,
     ) -> dict[str, Any] | None:
         row = self.comment_rows.get(comment_id)
         if (
@@ -313,6 +368,8 @@ class FakeStore:
         ):
             return None
         row.update(body=body, edited_at=self.clock())
+        if line_no is not None:
+            row["line_no"] = line_no
         return copy.deepcopy(row)
 
     async def delete_comment(self, person_id: str, parent: Parent, comment_id: int) -> bool:

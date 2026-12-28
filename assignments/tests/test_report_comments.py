@@ -221,7 +221,7 @@ async def test_no_event_for_a_run_that_did_not_end(app, store, channels, quick, 
     row = await run(store, status=status)
     base = f"/v1/assignments/{row['id']}/comments"
     await request(app, "POST", base, comment("plan", 3, "- [ ] Fix the links"))
-    await request(app, "POST", base, comment("definition", 1, "goal: Clean up the docs."))
+    await request(app, "POST", base, comment("definition", 1, "goal: |-"))
     await settle(quick)
     assert channels.bodies == []
     assert all(r["sent_at"] is None for r in store.comment_rows.values())
@@ -235,7 +235,7 @@ async def test_no_event_for_a_definition_comment_of_an_ended_run(
         app,
         "POST",
         f"/v1/assignments/{row['id']}/comments",
-        comment("definition", 1, "goal: Clean up the docs."),
+        comment("definition", 1, "goal: |-"),
     )
     await settle(quick)
     assert channels.bodies == []
@@ -319,7 +319,7 @@ async def test_assignment_comments_gives_the_target_and_filters_by_it(app, store
     await request(
         app, "POST", base, comment("report", 5, "1. **Keep the redirects?** They cost nothing.")
     )
-    await request(app, "POST", base, comment("definition", 1, "goal: Clean up the docs."))
+    await request(app, "POST", base, comment("definition", 1, "goal: |-"))
     manager = get_manager()
     every = await manager.open_comments("alex", row=store.rows[row["id"]])
     assert [c["target"] for c in every["comments"]] == ["report", "definition"]
