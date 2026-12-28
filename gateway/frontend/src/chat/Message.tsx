@@ -145,7 +145,7 @@ export function Held({
         <div className="bubble">{message.text}</div>
       )}
       <div className="held-note">
-        <span>Waiting to go with the next turn</span>
+        <span>Waiting to go as the next turn</span>
         <button
           type="button"
           className="retry"

@@ -34,8 +34,9 @@ const FAILED_REPLY = "Sorry, something went wrong on my end. Please try again.";
 // The document a card names, as the viewer's JSON route answers for it.
 const DOC = { title: "Pumpkin soup", kind: "artifact", status: "draft", updated: "2026-02-01T10:00:00Z" };
 
-// The hold of the thread, as the viewer's routes answer for it: list, add,
-// take (which empties it and joins the messages, one per line), and remove.
+// The hold of the thread, as the viewer's routes answer for it: list, add, and
+// remove. `run` is core, which takes the oldest waiting message for a turn of
+// its own.
 function holdFake(initial: string[] = [], dropped: { id: string; text: string; at: string }[] = []) {
   let held = initial.map((text, i) => ({ id: `h${i + 1}`, text, at: "2026-01-01T10:00:00Z" }));
   let next = held.length;
@@ -48,14 +49,14 @@ function holdFake(initial: string[] = [], dropped: { id: string; text: string; a
   };
   return {
     texts: () => held.map((m) => m.text),
+    // Core drains the hold: the oldest waiting message goes to a turn.
+    run: () => {
+      held = held.slice(1);
+    },
     handle(url: URL, init?: RequestInit) {
       if (init?.method === "DELETE") {
         const id = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
         held = held.filter((m) => m.id !== id);
-      } else if (url.pathname.endsWith("/held/take")) {
-        const text = held.map((m) => m.text).join("\n");
-        held = [];
-        return json({ text, held: [], dropped: take() });
       } else if (init?.method === "POST") {
         next += 1;
         const { text } = JSON.parse(String(init.body)) as { text: string };
@@ -876,16 +877,16 @@ describe("ChatPage held messages", () => {
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
-  const WAITING = "Waiting to go with the next turn";
+  const WAITING = "Waiting to go as the next turn";
 
   function write(text: string) {
     fireEvent.change(screen.getByLabelText("Message to Joshua"), { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
   }
 
-  it("takes each message written while a turn runs, and sends them as one turn", async () => {
-    const empty = () => json({ messages: [], nextBefore: null, pending: null });
-    const { hold, turnBodies, release } = backend(empty);
+  it("takes each message written while a turn runs, and leaves them to core", async () => {
+    let pending: unknown = null;
+    const { hold, turnBodies, release } = backend(() => json({ messages: [], nextBefore: null, pending }));
     open();
     await advance(0);
     write("first");
@@ -903,10 +904,17 @@ describe("ChatPage held messages", () => {
 
     await act(async () => release());
     await advance(0);
-    // The turn is over: the two waiting messages go as one turn, one per line.
-    expect(turnBodies()).toEqual([{ text: "first" }, { text: "second\nthird" }]);
-    expect(screen.queryByText(WAITING)).toBeNull();
-    expect(hold.texts()).toEqual([]);
+    // The turn is over, and the screen sends nothing: core takes the oldest
+    // waiting message for a turn of its own, which the history shows as
+    // pending, and the row leaves the waiting list.
+    expect(turnBodies()).toEqual([{ text: "first" }]);
+    expect(hold.texts()).toEqual(["second", "third"]);
+    hold.run();
+    pending = { turnId: "t-2", state: "running", since: SINCE, text: "second" };
+    await advance(POLL_MS);
+    expect(screen.getAllByText(WAITING)).toHaveLength(1);
+    expect(hold.texts()).toEqual(["third"]);
+    expect(turnBodies()).toHaveLength(1);
   });
 
   it("takes a waiting message back before it goes", async () => {
@@ -977,7 +985,7 @@ describe("ChatPage held messages", () => {
     expect(hold.texts()).toEqual([]);
   });
 
-  it("shows what the thread held when the page opens, and sends it when the turn ends", async () => {
+  it("shows what the thread holds when the page opens, and sends none of it", async () => {
     let pending: unknown = { turnId: "t-1", state: "running", since: SINCE, text: "first" };
     const { turnBodies, hold } = backend(
       () => json({ messages: [], nextBefore: null, pending }),
@@ -991,15 +999,20 @@ describe("ChatPage held messages", () => {
     expect(screen.getByText("third")).toBeTruthy();
     expect(turnBodies()).toHaveLength(0);
 
-    // A message written now joins them, and none of them goes yet.
+    // A message written now joins them, and the page sends none of them.
     write("fourth");
     await advance(0);
     expect(hold.texts()).toEqual(["second", "third", "fourth"]);
     expect(turnBodies()).toHaveLength(0);
 
+    // Core empties the hold, one turn at a time. The page that comes back to
+    // a queue that has run sends nothing, and shows no waiting row.
     pending = null;
+    hold.run();
+    hold.run();
+    hold.run();
     await advance(POLL_MS);
-    expect(turnBodies()).toEqual([{ text: "second\nthird\nfourth" }]);
+    expect(turnBodies()).toHaveLength(0);
     expect(screen.queryByText(WAITING)).toBeNull();
   });
 

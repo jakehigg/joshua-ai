@@ -435,3 +435,60 @@ async def test_a_returned_message_waits_in_the_hold_as_a_dropped_one(repo) -> No
     taken = await repo.take_dropped_held_messages("cli:alex", "alex")
     assert [r["text"] for r in taken] == ["write the long report"]
     assert await repo.take_dropped_held_messages("cli:alex", "alex") == []
+
+
+async def test_the_drain_takes_the_oldest_waiting_message_of_a_thread(repo) -> None:
+    """The take of the drain: one statement, oldest first, one message at a
+    time, and of every person who writes in the thread.
+
+    ``held_channels`` names the threads the start of core drains, so a hold
+    that was waiting when core stopped runs with no client in the loop.
+    """
+    for person in ("alex", "mia"):
+        await repo.upsert_person(person, person.title())
+    for hold_id, person, text in (
+        ("h1", "alex", "then the tests"),
+        ("h2", "mia", "I will"),
+        ("h3", "alex", "then the docs"),
+    ):
+        assert (
+            await repo.hold_message(
+                hold_id=hold_id,
+                channel="workspace:w-1",
+                person_id=person,
+                text=text,
+                attachments=[],
+                max_held=20,
+            )
+            is not None
+        )
+    # A dropped message waits for no turn, so no drain ever takes it.
+    await repo.return_held_message(
+        hold_id="h4", channel="workspace:w-1", person_id="alex", text="the words came back"
+    )
+    # Another thread keeps its own queue.
+    await repo.hold_message(
+        hold_id="h5",
+        channel="cli:alex",
+        person_id="alex",
+        text="in the main thread",
+        attachments=[],
+        max_held=20,
+    )
+
+    assert await repo.held_channels() == ["cli:alex", "workspace:w-1"]
+
+    took = [await repo.take_next_held_message("workspace:w-1") for _ in range(4)]
+    assert [row["id"] for row in took[:3] if row is not None] == ["h1", "h2", "h3"]
+    assert [row["person_id"] for row in took[:3] if row is not None] == ["alex", "mia", "alex"]
+    # Nothing waits any more: the dropped message is not the drain's, and it
+    # still waits for the client that reads it.
+    assert took[3] is None
+    assert [
+        row["text"] for row in await repo.take_dropped_held_messages("workspace:w-1", "alex")
+    ] == ["the words came back"]
+    # The other thread kept its own message, and its own drain takes it.
+    assert await repo.held_channels() == ["cli:alex"]
+    main = await repo.take_next_held_message("cli:alex")
+    assert main is not None and main["text"] == "in the main thread"
+    assert await repo.held_channels() == []

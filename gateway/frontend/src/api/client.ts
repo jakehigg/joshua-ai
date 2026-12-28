@@ -301,12 +301,7 @@ function parseFrame(event: string, data: string): TurnFrame {
 // browser sets the multipart Content-Type itself, with its boundary. Every
 // turn names the screen that sent it (`CLIENT_HEADER`), so the chat socket of
 // that screen knows the rows it already shows (api/stream.ts).
-function turnBody(
-  text: string,
-  file?: File | null,
-  workspace?: string,
-  heldTake?: string,
-): RequestInit {
+function turnBody(text: string, file?: File | null, workspace?: string): RequestInit {
   if (!file) {
     return {
       headers: {
@@ -314,17 +309,12 @@ function turnBody(
         Accept: "text/event-stream",
         [CLIENT_HEADER]: clientId(),
       },
-      body: JSON.stringify({
-        text,
-        ...(workspace ? { workspace } : {}),
-        ...(heldTake ? { heldTake } : {}),
-      }),
+      body: JSON.stringify({ text, ...(workspace ? { workspace } : {}) }),
     };
   }
   const form = new FormData();
   form.append("text", text);
   if (workspace) form.append("workspace", workspace);
-  if (heldTake) form.append("heldTake", heldTake);
   form.append("file", file);
   return { headers: { Accept: "text/event-stream", [CLIENT_HEADER]: clientId() }, body: form };
 }
@@ -440,8 +430,6 @@ function postTurnXhr(
 // that workspace; without it, in the main thread. The viewer sends the id of
 // the workspace: the routes take a ref as well, and a ref may name another
 // workspace later (api/workspaces.ts).
-// `heldTake` is the ticket of a hold take: the turn carries the files of the
-// messages that waited. The page sends the ticket and never a stored path.
 export async function postTurn(
   person: string,
   text: string,
@@ -450,11 +438,10 @@ export async function postTurn(
   file?: File | null,
   workspace?: string,
   hooks: TurnHooks = {},
-  heldTake?: string,
 ): Promise<void> {
   const url = `${base(person)}/turns`;
   const reader = new FrameReader(onFrame);
-  const init = turnBody(text, file, workspace, heldTake);
+  const init = turnBody(text, file, workspace);
   if (file) return postTurnXhr(url, init.body as FormData, reader, signal, hooks);
 
   let response: Response;
@@ -683,25 +670,6 @@ export async function addHeld(
 /** Takes one held message back, before it goes. */
 export async function dropHeld(person: string, id: string, workspace?: string): Promise<HoldState> {
   return holdState(await deleteJson<unknown>(heldPath(person, `/${encodeURIComponent(id)}`, workspace)));
-}
-
-/**
- * Empties the hold and gives its messages as the text of one turn: in order,
- * one per line. The server empties it in one step, so two screens never send
- * the same held message twice. `takeTicket` comes with a take that released a
- * file: the next turn sends it as `heldTake`, and it is good for one turn.
- */
-export async function takeHeld(
-  person: string,
-  workspace?: string,
-): Promise<HoldState & { text: string; takeTicket?: string }> {
-  const body = await postJson<unknown>(heldPath(person, "/take"), workspace ? { workspace } : {});
-  const { text, takeTicket } = (body ?? {}) as { text?: unknown; takeTicket?: unknown };
-  return {
-    text: typeof text === "string" ? text : "",
-    ...(typeof takeTicket === "string" && takeTicket !== "" ? { takeTicket } : {}),
-    ...holdState(body),
-  };
 }
 
 // The draft of one composer: the text written and not sent. A draft waits for

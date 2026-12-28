@@ -711,16 +711,28 @@ keeps it, and a second screen sees it.
 
 A hold is named by its channel and the person who writes it, so the normal
 chat (`cli:<person>`) and each workspace thread (`workspace:<slug>`) hold
-their own. `POST` adds one message (up to 20 per thread), `GET` lists them
+their own. A workspace is one thread whichever way a call names it: core
+resolves the ref after `workspace:`, a slug or an id, to the channel of that
+workspace, so one hold answers every name of it. `POST` adds one message (up
+to 20 per thread), `GET` lists them
 oldest first, `DELETE` takes one back before it goes, and `POST
 /v1/holds/take` empties the hold in one step and answers with `text`: every
-held message in order, one per line. The caller then sends that text as one
-turn, so the waiting messages are one turn and never several. Because `take`
-empties the hold as it reads it, two screens never send the same message
-twice. The hold is a table of core's database (`held_message`), with the
+held message in order, one per line, for a client that empties the hold by
+hand. The hold is a table of core's database (`held_message`), with the
 channel, the person, the text, the time and the files of each waiting
-message, so a restart of core keeps every one of them: a client reads the
-hold again, and the next turn of the thread sends it.
+message, so a restart of core keeps every one of them.
+
+**Core drains the hold, not the client.** The end of each turn of a thread
+takes the oldest message that waits on that thread's channel and runs it as
+the next turn, with the files of the message and as the person who wrote it,
+so a shared thread keeps the order of its queue across its people. One turn
+of a thread runs at a time, and each take is one statement of the database,
+so two drains never run the same message twice. A drained turn delivers to no
+channel: the chat screen reads the reply where it reads the reply of a turn
+whose stream it left, the transcript. The start of core drains every hold
+that was waiting when core stopped, because no turn of those threads is left
+to end. A client sends nothing of the hold, so a tab that comes back after
+hours, or that never comes back, costs the queue nothing.
 
 A held message waits as long as the turn of its thread runs, however long
 that turn takes. `core.hold_max_age_s` (default 86400 seconds, one day) is

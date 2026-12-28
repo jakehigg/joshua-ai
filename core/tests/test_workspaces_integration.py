@@ -1748,15 +1748,10 @@ async def test_two_people_write_one_shared_thread_and_each_holds_their_own(
         manager.release.set()
         await turns.drain()
 
-        taken = await c.post("/v1/holds/take", json=hold, headers=_h(CHANNELS))
-        assert taken.json()["text"] == "I will"
-        second = await c.post(
-            "/v1/turns",
-            json=_turn_event(f"shared/{made['slug']}", "mia", taken.json()["text"]),
-            headers=_h(CHANNELS),
-        )
-        assert second.status_code == 202
-        await turns.drain()
+        # The end of his turn drained the hold: her message ran as her own turn,
+        # with no client in the loop, so she has nothing left to send.
+        hers = await c.get("/v1/holds", params=hold, headers=_h(CHANNELS))
+        assert hers.json()["held"] == []
 
         # One thread for everyone: the conversation of the channel belongs to
         # nobody, and neither person has one of their own.

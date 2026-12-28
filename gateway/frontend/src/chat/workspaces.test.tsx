@@ -1148,7 +1148,7 @@ describe("the routes", () => {
     expect(await screen.findByRole("heading", { name: "Solar install" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Message to Joshua"), { target: { value: "one more" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Waiting to go with the next turn")).toBeTruthy();
+    expect(await screen.findByText("Waiting to go as the next turn")).toBeTruthy();
     const add = calls.find((c) => c.method === "POST" && c.path === "/api/v1/chat/alex/held");
     expect(add?.body).toEqual({ text: "one more", workspace: "w1" });
     // The hold of the thread is asked for with the workspace, and no turn went out.

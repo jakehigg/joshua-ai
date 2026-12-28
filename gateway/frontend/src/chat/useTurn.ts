@@ -49,16 +49,15 @@
 // and the screen shows it as waiting. The hold is the server's and is in its
 // database, so a reload, a closed tab, and a restart of Joshua all keep it.
 // dropHeld() takes one back before it goes.
-// flushHeld() empties the hold and sends every held message as one turn, in
-// order, one per line: the page calls it once no turn of the thread runs any
-// more. The server empties the hold in one step, so two screens never send
-// the same held message twice.
+// Core drains the hold: the end of each turn of the thread runs the oldest
+// message that waits, one turn at a time, so the queue empties with no tab
+// open. The screen only reads the hold: reloadHeld() asks for it again, and a
+// row leaves the list as core takes it for its own turn. The screen sends no
+// waiting message, so a tab that comes back sends nothing twice.
 // A held message can carry one photo or one PDF. The hold write goes out as
 // multipart, with the upload toast of a turn with a file, and the server lands
-// the file and names it on the waiting message. The take of such a hold answers
-// with a ticket, and the turn that sends the taken text carries it as
-// `heldTake`: the files follow the ticket, so the page never names a stored
-// file.
+// the file and names it on the waiting message. The turn core drains carries
+// the files of its message.
 //
 // A turn that runs past its time limit ends with a `done` frame that says so.
 // Its text names the limit, and the words of the person are back in the hold
@@ -81,7 +80,6 @@ import {
   dropHeld as dropHeldCall,
   listHeld,
   postTurn,
-  takeHeld,
   type Held,
 } from "../api/client";
 import { clearDraft, saveDraft } from "./draft";
@@ -122,9 +120,9 @@ export interface Turn {
   held: HeldMessage[];
   // Takes one held message back, before it goes.
   dropHeld: (id: string) => void;
-  // Sends every held message as one turn. It does nothing while a turn of
-  // this screen runs, or while another flush is going out.
-  flushHeld: () => void;
+  // Reads the hold of this thread again: core drains it, so a row leaves the
+  // list once core has taken it for a turn of its own.
+  reloadHeld: () => void;
   // The messages that were not sent, with their full text, newest last: what
   // the server dropped, what a refused hold gave back, and the message of a
   // turn that ran past its time limit.
@@ -169,10 +167,7 @@ export function useTurn(
   droppedRef.current = dropped;
   const otherTurnRef = useRef(otherTurn);
   otherTurnRef.current = otherTurn;
-  const flushingRef = useRef(false);
-  const sendRef = useRef<(text: string, file?: File | null, heldTake?: string) => boolean>(
-    () => false,
-  );
+  const sendRef = useRef<(text: string, file?: File | null) => boolean>(() => false);
   const [upload, setUpload] = useState<Upload | null>(null);
   const draftRef = useRef<{ text: string; file: File | null } | null>(null);
   const workspaceKey = workspace ?? "";
@@ -215,21 +210,27 @@ export function useTurn(
     [showDropped],
   );
 
-  // What the thread held when this screen opened: the messages a page that
-  // is gone wrote while a turn ran.
-  useEffect(() => {
-    let live = true;
+  // What the thread holds: the messages that wait for core to run them, among
+  // them the ones a page that is gone wrote while a turn ran. The screen reads
+  // the hold when it opens and each time a turn of the thread starts or ends,
+  // because core takes a waiting message as soon as a turn ends. An answer
+  // that arrives after a change of thread is dropped.
+  const threadRef = useRef("");
+  threadRef.current = `${person}:${workspaceKey}`;
+  const reloadHeld = useCallback(() => {
+    const thread = `${person}:${workspaceKey}`;
     void listHeld(person, workspace)
       .then(({ held: list, dropped }) => {
-        if (!live) return;
+        if (threadRef.current !== thread) return;
         setHeld((shown) => [...list, ...shown.filter((m) => m.sending)]);
         tellDropped(dropped);
       })
       .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [person, workspace, tellDropped]);
+  }, [person, workspace, workspaceKey, tellDropped]);
+
+  useEffect(() => {
+    reloadHeld();
+  }, [reloadHeld]);
 
   // One message that waits for the running turn. It shows at once, and the
   // server's answer replaces it, so the hold on screen is the hold core has.
@@ -285,23 +286,6 @@ export function useTurn(
     [person, workspace, tellDropped],
   );
 
-  const flushHeld = useCallback(() => {
-    if (runningRef.current || flushingRef.current) return;
-    flushingRef.current = true;
-    void takeHeld(person, workspace)
-      .then(({ text, takeTicket, dropped }) => {
-        setHeld((shown) => shown.filter((m) => m.sending));
-        tellDropped(dropped);
-        if (text) sendRef.current(text, null, takeTicket);
-      })
-      .catch((err: unknown) => {
-        onRefusedRef.current?.(errorText(err, "the waiting messages could not be sent"));
-      })
-      .finally(() => {
-        flushingRef.current = false;
-      });
-  }, [person, workspace, tellDropped]);
-
   // The page is back: a stream with no byte for STALE_MS is dead.
   useEffect(() => {
     const check = () => {
@@ -347,7 +331,7 @@ export function useTurn(
   }, [uploading, person, workspaceKey]);
 
   const run = useCallback(
-    async (personMsg: ChatMessage, replyId: string, heldTake?: string) => {
+    async (personMsg: ChatMessage, replyId: string) => {
       const controller = new AbortController();
       controllerRef.current = controller;
       let completed = false;
@@ -431,7 +415,6 @@ export function useTurn(
               setUpload({ phase: percent >= 100 ? "saving" : "uploading", percent, kind });
             },
           },
-          heldTake,
         );
       } catch (err) {
         if (controller.signal.aborted && !dropped) return;
@@ -471,7 +454,7 @@ export function useTurn(
   );
 
   const send = useCallback(
-    (text: string, file?: File | null, heldTake?: string): boolean => {
+    (text: string, file?: File | null): boolean => {
       if (!text.trim() && !file) return false;
       // A turn runs: the message waits for it in the hold, on the server, and
       // keeps its place behind the messages that already wait. A file waits
@@ -507,7 +490,7 @@ export function useTurn(
         forId: personMsg.id,
       };
       setMessages((list) => appendMessage(list, personMsg, reply));
-      void run(personMsg, reply.id, heldTake);
+      void run(personMsg, reply.id);
       return true;
     },
     [run, setMessages, setUpload, person, workspaceKey, holdMessage],
@@ -558,7 +541,7 @@ export function useTurn(
     retry,
     held,
     dropHeld,
-    flushHeld,
+    reloadHeld,
     dropped,
     sendDropped,
     forgetDropped,

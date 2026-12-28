@@ -231,7 +231,11 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     setDetached,
     view.pending !== null,
   );
-  const polling = !turn.running && (view.pending !== null || detached !== null);
+  // A hold with messages in it keeps the history on poll as well: core runs
+  // them one after the other, so each turn of the queue and its reply reach
+  // the screen without a reload.
+  const polling =
+    !turn.running && (view.pending !== null || detached !== null || turn.held.length > 0);
   // The charm of a running job stands beside the name of this workspace too,
   // in the list of the sidebar and in the header, so a start and an end load
   // both again. `onWs` belongs to the screen of the workspace and is read
@@ -305,15 +309,18 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     return () => clearTimeout(timer);
   }, [detached, view]);
 
-  // The messages written while a turn ran go as one turn as soon as no turn
-  // of the thread runs: the one this screen streams, and the one the history
-  // names, which another device may have sent. The hold lives on the server,
-  // so this also sends what a page that is gone left waiting.
-  const { held, flushHeld } = turn;
+  // Core runs the messages written while a turn ran: the end of each turn of
+  // the thread starts the oldest one that waits, with no call of this screen.
+  // So the screen only reads the hold again — when a turn of the thread starts
+  // or ends, and when a row reaches the transcript — and each message leaves
+  // the waiting list as core takes it for its turn.
+  const { reloadHeld } = turn;
+  const pendingTurn = view.pending !== null;
+  const rowCount = view.messages.length;
   useEffect(() => {
-    if (turn.running || view.pending !== null || history.status !== "ready") return;
-    if (held.length > 0) flushHeld();
-  }, [turn.running, view.pending, history.status, held, flushHeld]);
+    if (history.status !== "ready") return;
+    reloadHeld();
+  }, [turn.running, pendingTurn, rowCount, history.status, reloadHeld]);
 
   // A message sent here goes into view, in the normal chat and in a
   // workspace alike: the counter rises on each send, and the list jumps to

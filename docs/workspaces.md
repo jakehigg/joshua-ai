@@ -176,7 +176,10 @@ carries the name of the person who wrote it ("Mia: who brings the pie?"), and
 the transcript row keeps that name in `meta.speaker`, so the viewer shows it on
 the row. Core runs the turns of the one conversation one at a time. A message
 written while a turn of the thread runs waits in the hold of the person who
-wrote it, and goes as their own turn after.
+wrote it, and goes as their own turn after. Core starts that turn itself at
+the end of the running one, so the queue of a chat runs to the end with the
+tab closed, in the order the people wrote it
+(`contracts.md`, "The hold of a chat thread").
 
 **Who acts.** The person who wrote the turn acts. The session names that
 person to the gateway, so a server with a bearer for each person (the

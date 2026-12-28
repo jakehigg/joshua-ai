@@ -36,8 +36,9 @@ function sse(event: string, data: unknown) {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-// The hold of the thread, as the viewer's routes answer for it: list, add,
-// take (which empties it and joins the messages, one per line), and remove.
+// The hold of the thread, as the viewer's routes answer for it: list, add, and
+// remove. `run` is core, which takes the oldest waiting message for a turn of
+// its own.
 function holdFake(initial: string[] = []) {
   let held = initial.map((text, i) => ({ id: `h${i + 1}`, text, at: "2026-01-01T10:00:00Z" }));
   let next = held.length;
@@ -61,6 +62,10 @@ function holdFake(initial: string[] = []) {
     refuse: (reason: string) => {
       refusal = reason;
     },
+    // Core drains the hold: the oldest waiting message goes to a turn.
+    run: () => {
+      held = held.slice(1);
+    },
     handle(url: URL, init?: RequestInit) {
       if (init?.method === "POST" && refusal) {
         return new Response(JSON.stringify({ error: refusal }), {
@@ -71,10 +76,6 @@ function holdFake(initial: string[] = []) {
       if (init?.method === "DELETE") {
         const id = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
         held = held.filter((m) => m.id !== id);
-      } else if (url.pathname.endsWith("/held/take")) {
-        const text = held.map((m) => m.text).join("\n");
-        held = [];
-        return answer({ text, held: [], dropped: take() });
       } else if (init?.method === "POST") {
         next += 1;
         const { text } = JSON.parse(String(init.body)) as { text: string };
@@ -637,39 +638,30 @@ describe("useTurn", () => {
       await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
     });
 
-    it("sends every held message as one turn, one per line", async () => {
-      const fetch = fakeFetch(
-        async () => new Response(stream([sse("done", { turn_id: "t1", text: "ok", tools: [] })]).body, { status: 200 }),
-        ["second", "third"],
-      );
+    it("sends no waiting message of its own: core drains the hold", async () => {
+      const fetch = fakeFetch(new Response(null, { status: 200 }), ["second", "third"]);
       const { hook } = setup();
       await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(2));
-      act(() => hook.result.current.turn.flushHeld());
-      await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(0));
-      await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
-      expect(turnCalls(fetch)).toHaveLength(1);
-      expect(turnCalls(fetch)[0]?.[1]).toMatchObject({ body: JSON.stringify({ text: "second\nthird" }) });
-      expect(hook.result.current.messages[0]?.text).toBe("second\nthird");
-      expect(fetch.hold.texts()).toEqual([]);
+      act(() => hook.result.current.turn.reloadHeld());
+      await new Promise((r) => setTimeout(r, 20));
+      // The screen reads the hold and leaves it alone: no turn goes out, and
+      // the messages still wait for core, in order.
+      expect(turnCalls(fetch)).toHaveLength(0);
+      expect(fetch.hold.texts()).toEqual(["second", "third"]);
+      expect(hook.result.current.turn.held.map((m) => m.text)).toEqual(["second", "third"]);
     });
 
-    it("keeps the hold until the running turn is over", async () => {
-      const s = stream([], { hold: true });
-      const fetch = fakeFetch(new Response(s.body, { status: 200 }), ["waiting"]);
+    it("drops a waiting row once core has taken it for a turn", async () => {
+      const fetch = fakeFetch(new Response(null, { status: 200 }), ["second", "third"]);
       const { hook } = setup();
-      await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(1));
-      act(() => {
-        hook.result.current.turn.send("now");
-      });
-      act(() => hook.result.current.turn.flushHeld());
-      await new Promise((r) => setTimeout(r, 20));
-      expect(fetch.hold.texts()).toEqual(["waiting"]);
-      expect(turnCalls(fetch)).toHaveLength(1);
-      s.release();
-      await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
-      act(() => hook.result.current.turn.flushHeld());
-      await waitFor(() => expect(fetch.hold.texts()).toEqual([]));
-      await waitFor(() => expect(turnCalls(fetch)).toHaveLength(2));
+      await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(2));
+      fetch.hold.run();
+      act(() => hook.result.current.turn.reloadHeld());
+      await waitFor(() => expect(hook.result.current.turn.held.map((m) => m.text)).toEqual(["third"]));
+      fetch.hold.run();
+      act(() => hook.result.current.turn.reloadHeld());
+      await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(0));
+      expect(turnCalls(fetch)).toHaveLength(0);
     });
 
     it("takes one held message back before it goes", async () => {
@@ -821,38 +813,6 @@ describe("useTurn", () => {
       expect(hook.result.current.turn.held[0]?.attachments).toEqual([
         { name: "bill.pdf", mime: "application/pdf" },
       ]);
-    });
-
-    it("sends the ticket of the take with the turn that follows", async () => {
-      const row = {
-        id: "h1",
-        text: "look",
-        at: "2026-01-01T10:00:00Z",
-        attachments: [{ name: "photo.png", mime: "image/png" }],
-      };
-      const calls: { path: string; init?: RequestInit }[] = [];
-      const json = (body: unknown) =>
-        new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(String(input), "http://test");
-          calls.push({ path: url.pathname, init });
-          if (url.pathname.endsWith("/held/take"))
-            return json({ text: "look", held: [], dropped: [], takeTicket: "9f8e7d" });
-          if (url.pathname.includes("/held")) return json({ held: [row], dropped: [] });
-          return new Response(stream([sse("done", { turn_id: "t1", text: "a cat", tools: [] })]).body, {
-            status: 200,
-          });
-        }),
-      );
-      const { hook } = setup();
-      await waitFor(() => expect(hook.result.current.turn.held).toHaveLength(1));
-      act(() => hook.result.current.turn.flushHeld());
-      await waitFor(() => expect(hook.result.current.turn.running).toBe(false));
-      const turn = calls.find((c) => c.path.endsWith("/turns"));
-      expect(JSON.parse(String(turn?.init?.body))).toEqual({ text: "look", heldTake: "9f8e7d" });
-      expect(hook.result.current.turn.held).toEqual([]);
     });
 
     it("says in a toast that a message could not be held, and keeps none", async () => {

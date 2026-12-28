@@ -1410,11 +1410,13 @@ A long conversation makes every model call read its whole history. The cap ends 
 
 ## Waiting for the running turn
 
-A message that arrives while a turn of its conversation runs joins the next
-turn. In the web chat it waits in the hold of the thread, a table of core's
-database, so a restart of core keeps it; on every other
+A message that arrives while a turn of its conversation runs goes with the
+next turn. In the web chat it waits in the hold of the thread, a table of
+core's database, so a restart of core keeps it, and the end of the running
+turn starts it as the next turn of that thread, with no client in the loop;
+on every other
 channel core folds it into the next turn itself. A waiting message keeps its
-file, and the next turn carries it.
+file, and the turn that runs it carries the file.
 
 | Key | Default | Meaning |
 |---|---|---|
