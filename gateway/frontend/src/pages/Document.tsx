@@ -3,9 +3,10 @@
  * shared one.
  *
  * The head gives the title, the marks of the document, the properties of its
- * frontmatter, the control "Tell Joshua I am done" (`comments/TellJoshua`),
- * which sends the comments that no event holds, and the "+" of line 0, the
- * document as a whole. A Markdown
+ * frontmatter, the button that copies the source of the document
+ * (`ui/CopySource`), the control "Tell Joshua I am done"
+ * (`comments/TellJoshua`), which sends the comments that no event holds, and
+ * the "+" of line 0, the document as a whole. A Markdown
  * document shows as blocks, each one a unit of the comment gutter. The
  * `Source` fold gives the frontmatter with no "+" and each line of the body
  * with its own "+", and the `Versions` fold lists the commits of the file;
@@ -32,7 +33,9 @@
  * content policy of the document. ArtifactFrame.tsx sizes the frame to its
  * content and fits it to the width. The note on scripts is the ⓘ of the bar of
  * the frame, on the embed page as on the full page, so a reader of the chat
- * artifact panel sees whether the artifact runs code. The full page also
+ * artifact panel sees whether the artifact runs code. The copy button of the
+ * source stands beside that ⓘ, because the frame has an opaque origin and no
+ * clipboard of its own. The full page also
  * offers "Full screen", which lifts the frame out of this page and gives the
  * document the whole viewport.
  *
@@ -63,6 +66,7 @@ import Hero from "../showcase/Hero";
 import Showcase, { decisions, outputs, showcaseSpans } from "../showcase/Showcase";
 import type { TileData } from "../showcase/Tiles";
 import Shell, { embedded, type Session } from "../shell/Shell";
+import CopySource from "../ui/CopySource";
 import ErrorLine from "../ui/ErrorLine";
 import Fold from "../ui/Fold";
 import { ArtifactFrame } from "./ArtifactFrame";
@@ -120,6 +124,11 @@ export function tiles(report: ShowcaseData | null): TileData[] {
     { value: asks === 0 ? "" : String(asks), label: asks === 1 ? "decision" : "decisions" },
     { value: made === 0 ? "" : String(made), label: made === 1 ? "output" : "outputs" },
   ];
+}
+
+/** The source of the document, as the file holds it, frontmatter included. */
+export function source(doc: DocumentData): string {
+  return [...doc.preamble, ...doc.lines].join("\n");
 }
 
 /** The properties the chips of the head already give. */
@@ -220,8 +229,10 @@ function Props({ front }: { front: Record<string, unknown> }) {
 /**
  * An HTML document, in the sandboxed frame of the artifact route. The frame
  * shows the note on scripts as the ⓘ of its bar on both pages, so a reader of
- * the chat panel sees when an artifact runs code. `page` is the full page,
- * which offers "Full screen"; the embed page is in a frame already.
+ * the chat panel sees when an artifact runs code. The bar also carries the
+ * copy button of the source, because the frame has an opaque origin and no
+ * clipboard of its own. `page` is the full page, which offers "Full screen";
+ * the embed page is in a frame already.
  */
 function Frame({ doc, page }: { doc: DocumentData; page: boolean }) {
   return (
@@ -230,6 +241,7 @@ function Frame({ doc, page }: { doc: DocumentData; page: boolean }) {
       artifactUrl={doc.artifact_url ?? ""}
       title={doc.title}
       scripts={doc.frontmatter["scripts"] === true}
+      source={source(doc)}
       fullScreen={page}
     />
   );
@@ -382,6 +394,9 @@ export default function Document() {
           <KindChip kind={doc.kind} />
           <Links front={doc.frontmatter} />
           <CommentsBadge open={gutter.open} />
+          {/* An HTML document carries the copy button in the bar of its
+              frame, so the head gives none a second time. */}
+          {doc.format !== "html" && <CopySource text={source(doc)} className="d-copy" />}
           <TellJoshua
             url={path}
             csrf={doc.csrf}

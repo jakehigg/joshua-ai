@@ -6,6 +6,15 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **The viewer copies the source of a document or an artifact.** The page of a
+  document now has a "Copy source" button. It copies the whole file, the
+  frontmatter included. The button of a Markdown document is in the head,
+  beside the title. The button of an HTML artifact is in the bar of its frame,
+  beside the ⓘ. That frame runs in a sandbox and has no clipboard of its own,
+  so the button belongs to the page around it. The button says "Copied" for two
+  seconds after a copy. A browser with no clipboard API shows the source in a
+  text area, selected. A page with no TLS has no clipboard API, so a person
+  there copies the source with the keyboard.
 - **Every queued message of a chat runs with the tab closed.** A person who
   wrote several messages while a turn ran, and then left the page, found the
   last one waiting: it went as soon as the tab opened again, hours later,
