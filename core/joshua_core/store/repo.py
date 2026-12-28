@@ -693,6 +693,48 @@ class Repo:
             rows = list(await cur.fetchall())
         return sorted(rows, key=lambda row: (row["held_at"], row["id"]))
 
+    async def take_next_held_message(self, channel: str) -> dict[str, Any] | None:
+        """Take the oldest waiting message of a chat thread, or None when none
+        waits.
+
+        The message may be of any person who writes in that thread: a shared
+        workspace is one thread of everyone, and its queue is one queue. The
+        drain of a thread calls this at the end of each of its turns. The
+        delete and the read are one statement, so two drains never run the same
+        message twice.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                DELETE FROM held_message WHERE id = (
+                    SELECT id FROM held_message
+                    WHERE channel = %s AND state = 'waiting'
+                    ORDER BY held_at, id
+                    LIMIT 1
+                    FOR UPDATE SKIP LOCKED
+                )
+                RETURNING *
+                """,
+                (channel,),
+            )
+            return await cur.fetchone()
+
+    async def held_channels(self) -> list[str]:
+        """Every chat thread with a waiting message, by channel.
+
+        The start of core reads it to drain a hold that was waiting when core
+        stopped: no turn of that thread is left to end.
+        """
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                SELECT DISTINCT channel FROM held_message
+                WHERE state = 'waiting'
+                ORDER BY channel
+                """
+            )
+            return [row["channel"] for row in await cur.fetchall()]
+
     async def drop_aged_held_messages(self, channel: str, person_id: str, max_age_s: float) -> int:
         """Mark dropped every waiting message of a thread whose age limit ran
         out, and return how many. A dropped row keeps its full text until a

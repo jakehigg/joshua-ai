@@ -163,6 +163,17 @@ class TurnsFakeRepo:
             self.held.remove(row)
         return [dict(row) for row in rows]
 
+    async def take_next_held_message(self, channel: str) -> dict[str, Any] | None:
+        rows = [row for row in self.held if row["channel"] == channel and row["state"] == "waiting"]
+        if not rows:
+            return None
+        oldest = sorted(rows, key=lambda row: (row["held_at"], row["id"]))[0]
+        self.held.remove(oldest)
+        return dict(oldest)
+
+    async def held_channels(self) -> list[str]:
+        return sorted({row["channel"] for row in self.held if row["state"] == "waiting"})
+
     async def drop_aged_held_messages(self, channel: str, person_id: str, max_age_s: float) -> int:
         cutoff = datetime.now(UTC) - timedelta(seconds=max_age_s)
         waiting = self._thread_held(channel, person_id, "waiting")
@@ -193,6 +204,11 @@ class TurnsFakeRepo:
 
     async def get_channel(self, channel_id: str) -> Channel | None:
         return self.channels.get(channel_id)
+
+    async def main_conversation(self, person_id: str) -> Conversation | None:
+        """No direct channel in this fake, so the terminal conversation stays
+        the fallback of a turn on the main thread."""
+        return None
 
     async def upsert_channel(
         self,
@@ -282,6 +298,37 @@ class BlockingManager:
             self.started.set()
             await self.gate.wait()
         return TurnResult(text=f"reply {len(self.texts)}")
+
+
+class DrainManager:
+    """A manager that records every turn and tells how many ran at once.
+
+    The first turn waits for ``gate``, so a test queues messages behind it.
+    Every turn after that gives the event loop a turn of its own, so a second
+    turn of the same thread would show in ``most``.
+    """
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.started = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.running = 0
+        # The most turns that ran together.
+        self.most = 0
+
+    async def run_turn(self, channel: Any, conversation: Any, text: str, **kwargs: Any):  # type: ignore[no-untyped-def]
+        self.texts.append(text)
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            if len(self.texts) == 1:
+                self.started.set()
+                await self.gate.wait()
+            else:
+                await asyncio.sleep(0)
+            return TurnResult(text=f"reply to {text}")
+        finally:
+            self.running -= 1
 
 
 def make_fake_channels(received: list[dict[str, Any]]) -> FastAPI:
@@ -935,12 +982,12 @@ async def test_a_held_message_waits_while_the_turn_of_its_thread_runs(tmp_path) 
         await turns.drain()
         taken = await client.post("/v1/holds/take", json=thread, headers=bearer(CHANNELS_TOKEN))
 
-    # The message waited for its turn, however long that turn took, and the
-    # next turn sends it.
+    # The message waited for its turn, however long that turn took, and the end
+    # of that turn ran it: core drains the hold, so nothing is left to take.
     assert [m["text"] for m in waiting.json()["held"]] == ["one more thing"]
     assert waiting.json()["dropped"] == []
-    assert taken.json()["text"] == "one more thing"
-    assert taken.json()["dropped"] == []
+    assert manager.texts == ["hello there", "one more thing"]
+    assert taken.json() == {"text": "", "held": [], "dropped": []}
 
 
 async def test_a_restart_of_core_keeps_a_held_message(tmp_path) -> None:
@@ -1162,6 +1209,117 @@ async def test_holds_need_an_allowed_caller(tmp_path) -> None:
     assert nobody.status_code == 401
     assert core.status_code == 403
     assert laptop.status_code == 200
+
+
+# --- the drain of the hold --------------------------------------------------
+
+
+async def test_the_messages_of_a_hold_run_one_turn_at_a_time_in_order(tmp_path) -> None:
+    """Core drains the hold: the end of each turn of a thread runs the oldest
+    message that waits in it, so the queue empties in the order the person
+    wrote it, one turn at a time, with no client in the loop."""
+    repo = TurnsFakeRepo()
+    manager = DrainManager()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
+
+    async with core_client(turns) as client:
+        await client.post(
+            "/v1/turns", json=cli_stream_event(text="the first one"), headers=bearer(CHANNELS_TOKEN)
+        )
+        await manager.started.wait()
+        for text in ("then this", "and this", "and this last one"):
+            added = await client.post(
+                "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
+            )
+            assert added.status_code == 200
+        manager.gate.set()
+        await turns.drain()
+        left = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    assert manager.texts == ["the first one", "then this", "and this", "and this last one"]
+    assert manager.most == 1
+    assert left.json() == {"held": [], "dropped": []}
+
+
+async def test_a_held_message_that_fails_comes_back_with_its_words(tmp_path) -> None:
+    """A drained turn that raises never swallows the message: the words go back
+    to the hold as a dropped message, so the screen offers them again."""
+    repo = TurnsFakeRepo()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=FailingManager())
+
+    async with core_client(turns) as client:
+        await client.post(
+            "/v1/holds", json=thread_body(text="the one that fails"), headers=bearer(CHANNELS_TOKEN)
+        )
+        await turns.resume_holds()
+        await turns.drain()
+        answer = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    assert answer.json()["held"] == []
+    assert [m["text"] for m in answer.json()["dropped"]] == ["the one that fails"]
+
+
+async def test_the_start_of_core_drains_a_hold_that_was_waiting(tmp_path) -> None:
+    """Core stopped while a message waited: no turn of the thread is left to
+    end, so the start of core runs what the hold still holds."""
+    repo = TurnsFakeRepo()
+    turns = build_turns(repo, make_settings(), [], tmp_path)
+
+    async with core_client(turns) as client:
+        for text in ("one", "two"):
+            await client.post(
+                "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
+            )
+
+    # Core restarts: another service over the same database.
+    manager = DrainManager()
+    manager.gate.set()
+    again = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
+    async with core_client(again) as client:
+        await again.resume_holds()
+        await again.drain()
+        left = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    assert manager.texts == ["one", "two"]
+    assert left.json() == {"held": [], "dropped": []}
+
+
+async def test_a_hold_with_no_thread_gives_its_words_back(tmp_path) -> None:
+    """The person of a waiting hold is gone: nothing resolves and nothing runs,
+    so the words come back as a dropped message and the start of core goes on."""
+    repo = TurnsFakeRepo()
+    manager = DrainManager()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
+
+    async with core_client(turns) as client:
+        await client.post(
+            "/v1/holds",
+            json=thread_body(channel="cli:nobody", person="nobody", text="hello?"),
+            headers=bearer(CHANNELS_TOKEN),
+        )
+        await turns.resume_holds()
+        await turns.drain()
+        left = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:nobody", "person": "nobody"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    assert manager.texts == []
+    assert left.json()["held"] == []
+    assert [m["text"] for m in left.json()["dropped"]] == ["hello?"]
 
 
 # --- the draft of a composer -------------------------------------------------

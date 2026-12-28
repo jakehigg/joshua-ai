@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Every queued message of a chat runs with the tab closed.** A person who
+  wrote several messages while a turn ran, and then left the page, found the
+  last one waiting: it went as soon as the tab opened again, hours later,
+  because the page itself sent each waiting message after the turn before it
+  ended. Core now drains the hold of a thread: the end of each turn takes the
+  oldest message that waits on that thread and runs it as the next turn, with
+  the files of the message and as the person who wrote it. One turn of a
+  thread runs at a time, the order of the queue holds, and a shared workspace
+  keeps that order across its people. The start of core drains every hold that
+  was waiting when core stopped. The chat screen sends no waiting message of
+  its own, so a tab that comes back sends nothing twice and reads the replies
+  of the queue from the thread. See
+  [contracts.md](contracts.md#the-hold-of-a-chat-thread).
 - **A click on a document in a chat shows its body.** The panel opened some
   documents as a card: the kind, a title, and the path as plain text, with no
   body. The kind of the item decided that, so an item of kind `plan` showed as

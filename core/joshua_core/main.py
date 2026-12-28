@@ -259,6 +259,9 @@ async def lifespan(app: FastAPI):
 
     await scheduler.start()
     await job_sweeper.start()
+    # A chat thread that held messages when core stopped has no turn left to
+    # end, so the start of core drains its hold.
+    await turns.resume_holds()
     manager.start_reaper()
     indexer_loop.start()
     _start_snapshots(app.state.ctx.snapshots)

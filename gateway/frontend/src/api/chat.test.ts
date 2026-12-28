@@ -11,7 +11,6 @@ import {
   postTurn,
   readDraft,
   saveDraft,
-  takeHeld,
   type TurnFrame,
 } from "./client";
 
@@ -366,21 +365,6 @@ describe("the hold", () => {
       "/api/v1/chat/alex/held",
       expect.objectContaining({ body: JSON.stringify({ text: "one more", workspace: "notes" }) }),
     );
-  });
-
-  it("takes the hold as the text of one turn", async () => {
-    const fetch = vi.fn(async () => json({ text: "one more\nand this", held: [ROW] }));
-    vi.stubGlobal("fetch", fetch);
-    expect(await takeHeld("alex")).toEqual({ text: "one more\nand this", held: [ROW], dropped: [] });
-    expect(fetch).toHaveBeenLastCalledWith(
-      "/api/v1/chat/alex/held/take",
-      expect.objectContaining({ method: "POST", body: "{}" }),
-    );
-  });
-
-  it("reads a take with no text as nothing to send", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({ held: [] })));
-    expect(await takeHeld("alex")).toEqual({ text: "", held: [], dropped: [] });
   });
 
   it("reads the messages the server dropped because they waited too long", async () => {

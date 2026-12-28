@@ -43,9 +43,20 @@ a turn of that thread was still running. The hold lives here and not in the
 page, so a reload or a closed tab never loses a message. ``POST`` adds one,
 ``GET`` lists them, ``DELETE`` takes one back before it goes, and
 ``POST /v1/holds/take`` empties the hold and returns its messages joined in
-order, one per line, for the client to send as one turn. The hold is a table
-of the database (``held_message``), so a restart of core keeps every waiting
-message: a client reads it again, and the next turn of the thread sends it.
+order, one per line, for a client that empties the hold by hand. The hold is a
+table of the database (``held_message``), so a restart of core keeps every
+waiting message.
+
+**Core drains the hold, not the client.** The end of each turn of a thread
+takes the oldest message of that thread's hold and runs it as the next turn,
+and the end of that turn takes the next one: the queue empties in the order
+the person wrote it, one turn at a time, with no client in the loop. A closed
+tab, a phone asleep, and a browser with no socket therefore change nothing,
+and the reply of each drained turn lands in the transcript, as the reply of a
+turn whose stream the client left does. ``resume_holds`` does the same at
+start, for a hold that was waiting when core stopped: no turn of the thread is
+left to end, so the start of core drains it. A drained turn delivers to no
+channel; the chat screen reads the replies from the transcript.
 
 A held message waits as long as the turn of its thread runs, however long that
 takes. ``core.hold_max_age_s`` is the age limit of a hold that no running turn
@@ -97,7 +108,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from joshua_shared.contracts import Attachment, TurnEvent
+from joshua_shared.contracts import Attachment, Chat, Handle, TurnEvent
 from joshua_shared.fleet_auth import require_identity
 from joshua_shared.log import get_logger
 from pydantic import BaseModel, ConfigDict, Field
@@ -220,14 +231,18 @@ def message_key(event: TurnEvent) -> str | None:
 class HeldMessage:
     """One message that waits for the running turn of a thread to finish.
 
-    ``attachments`` are the files channels landed for it. They go with the
-    message when the hold is taken, against the ticket of the take.
+    ``attachments`` are the files channels landed for it. They go on the turn
+    core runs for the message, and with a take of a client that empties the
+    hold by hand, against the ticket of that take.
+    ``person`` is who wrote it: the drain of a shared thread runs the message
+    as that person's turn, and a client never reads the field.
     """
 
     id: str
     text: str
     at: str
     attachments: list[Attachment] = field(default_factory=list)
+    person: str = ""
 
     @classmethod
     def of_row(cls, row: dict[str, Any]) -> HeldMessage:
@@ -238,6 +253,7 @@ class HeldMessage:
             text=row["text"] or "",
             at=held_at.isoformat() if hasattr(held_at, "isoformat") else str(held_at),
             attachments=[Attachment.model_validate(a) for a in row["attachments"] or []],
+            person=row.get("person_id") or "",
         )
 
     def as_json(self) -> dict[str, Any]:
@@ -357,6 +373,19 @@ class HoldStore:
         rows = await self._repo.take_held_messages(channel, person)
         return [HeldMessage.of_row(row) for row in rows]
 
+    async def take_next(self, channel: str) -> HeldMessage | None:
+        """Take the oldest waiting message of a channel, or None when none waits.
+
+        The message may be of any person who writes in that thread, because a
+        shared workspace is one thread of everyone and its queue is one queue.
+        The drain runs one message as one turn, so the person gets one reply
+        for each message they queued. The take is one statement, so two drains
+        never run the same message twice. Nothing ages here: core takes a
+        waiting message as soon as a turn of the thread ends.
+        """
+        row = await self._repo.take_next_held_message(channel)
+        return HeldMessage.of_row(row) if row is not None else None
+
     async def dropped(self, channel: str, person: str) -> list[HeldMessage]:
         """The messages of a thread that waited too long, with their text, once."""
         rows = await self._repo.take_dropped_held_messages(channel, person)
@@ -371,6 +400,38 @@ class HoldStore:
 def joined(held: list[HeldMessage]) -> str:
     """The held messages as the text of one turn: in order, one per line."""
     return "\n".join(message.text for message in held)
+
+
+def held_event(event: TurnEvent, message: HeldMessage) -> TurnEvent:
+    """One turn from one held message, in the thread of the turn it waited for.
+
+    It carries the text and the files of the message. The idempotency key of
+    the turn before it does not carry over.
+    """
+    return event.model_copy(
+        update={
+            "text": message.text,
+            "attachments": list(message.attachments),
+            "message_id": None,
+        }
+    )
+
+
+def resume_event(channel: str, person: str) -> TurnEvent:
+    """The turn the start of core drains a waiting hold with.
+
+    The hold names the thread by its channel and its person, which is all a
+    chat thread is: a workspace channel is that workspace's thread, and every
+    other hold is the main thread of the person, where the viewer and the
+    terminal write.
+    """
+    return TurnEvent(
+        channel=channel,
+        chat=Chat(kind="dm", id=person),
+        handle=Handle(type="cli", id=person),
+        text="",
+        thread=None if channel.startswith(WORKSPACE_PREFIX) else "main",
+    )
 
 
 @dataclass
@@ -780,6 +841,114 @@ class TurnService:
                 }
             )
 
+    # --- the drain of the hold ---------------------------------------------
+
+    async def _drain_hold(self, channel: str) -> None:
+        """Run the oldest waiting message of a chat thread as the next turn.
+
+        Core drains, so no client has to: the message runs whether the tab is
+        open, asleep, or closed. One message runs as one turn, and the end of
+        that turn drains the next, so the queue of the thread empties in the
+        order it was written, one turn at a time. The message is run as the
+        turn of the person who wrote it, which is their own on a personal
+        thread and the right name on a shared workspace.
+
+        A read that fails leaves the hold as it is: the next end of a turn of
+        the thread tries again. A message whose person or workspace is gone
+        comes back as a dropped message, so the words are never lost.
+        """
+        if self._channel_running(channel):
+            # A turn of the thread runs again. Its end takes the next message,
+            # so two turns of one thread never run together.
+            return
+        try:
+            message = await self._holds.take_next(channel)
+        except Exception as exc:  # noqa: BLE001 — the hold never fails a turn
+            logger.warning(
+                {
+                    "message": "the hold of a thread was not drained",
+                    "channel": channel,
+                    "error": type(exc).__name__,
+                }
+            )
+            return
+        if message is None:
+            return
+        event = resume_event(channel, message.person)
+        try:
+            resolution = await self.resolve(event)
+        except Exception as exc:  # noqa: BLE001 — the message goes back below
+            logger.warning(
+                {
+                    "message": "the thread of a held message was not read",
+                    "channel": channel,
+                    "error": type(exc).__name__,
+                }
+            )
+            resolution = None
+        if resolution is None:
+            logger.warning({"message": "a held message has no thread any more", "channel": channel})
+            await self._keep_message((channel, message.person), message.text)
+            return
+        logger.info({"message": "a held message runs as the next turn", "channel": channel})
+        self._begin_held(resolution, held_event(event, message))
+
+    def _channel_running(self, channel: str) -> bool:
+        """True while a turn of that chat thread runs, whoever wrote it.
+
+        A shared workspace is one thread of several people, and it runs one
+        turn at a time, so the drain asks about the channel and not about one
+        person of it.
+        """
+        return any(count for (held, _), count in self._turning.items() if held == channel)
+
+    def _begin_held(self, resolution: Resolution, event: TurnEvent) -> None:
+        """Run one message of the hold as a turn, counted against its thread."""
+        self._enter(resolution.conversation.id, thread_of(resolution, event))
+        self._watch(asyncio.create_task(self._run_held(resolution, event)))
+
+    async def _run_held(self, resolution: Resolution, event: TurnEvent) -> None:
+        """Run one message of the hold and keep its reply in the transcript.
+
+        The person wrote the message on a chat screen, and the screen reads the
+        reply where it reads the reply of a turn whose stream it left: the
+        transcript. The turn delivers to no channel.
+
+        A turn that fails, or that runs past its time limit, gives the words of
+        the message back to the hold as a dropped message, so a queued message
+        is never lost with the turn that ran it.
+        """
+        thread = thread_of(resolution, event)
+        try:
+            result = await self._run(resolution, event)
+            if getattr(result, "error", None) == TIMEOUT_ERROR:
+                await self._keep_message(thread, event.text)
+        except Exception as exc:  # noqa: BLE001 — the rest of the hold still runs
+            logger.error(
+                {"message": "held turn failed", "channel": event.channel, "error": str(exc)}
+            )
+            await self._keep_message(thread, event.text)
+        finally:
+            self._end_turn(resolution, event)
+
+    async def resume_holds(self) -> None:
+        """Drain every hold that was waiting when core stopped.
+
+        No turn of those threads is left to end, so the start of core takes
+        their place: each thread runs its oldest message, and the end of that
+        turn takes the next one. A read that fails never stops the start of
+        core.
+        """
+        try:
+            channels = await self._repo.held_channels()
+        except Exception as exc:  # noqa: BLE001 — a hold never stops the start
+            logger.warning(
+                {"message": "the waiting holds were not read", "error": type(exc).__name__}
+            )
+            return
+        for channel in channels:
+            await self._drain_hold(channel)
+
     # --- the draft of a composer -------------------------------------------
 
     def draft(self, channel: str, person: str) -> dict[str, Any]:
@@ -894,13 +1063,22 @@ class TurnService:
         self._active[conversation_id] = self._active.get(conversation_id, 0) + 1
         self._turning[thread] = self._turning.get(thread, 0) + 1
 
-    def _leave(self, conversation_id: str, thread: tuple[str, str]) -> None:
+    def _end_turn(self, resolution: Resolution, event: TurnEvent) -> None:
+        """One turn has ended: count it out, send what its conversation folded,
+        and let the hold of its thread run the next message."""
+        self._leave(resolution, event)
+        self._flush_fold(resolution.conversation.id)
+
+    def _leave(self, resolution: Resolution, event: TurnEvent) -> None:
         """Count one turn of a conversation out.
 
         With the last turn of its thread the hold of that thread starts its
-        age limit, because nothing is left to take what waits: until then a
-        held message waits as long as the turn it waits for runs.
+        age limit and gives its oldest message to the next turn, because
+        nothing else is left to take what waits: until then a held message
+        waits as long as the turn it waits for runs.
         """
+        conversation_id = resolution.conversation.id
+        thread = thread_of(resolution, event)
         left = self._active.get(conversation_id, 0) - 1
         if left > 0:
             self._active[conversation_id] = left
@@ -911,7 +1089,17 @@ class TurnService:
             self._turning[thread] = turning
             return
         self._turning.pop(thread, None)
-        self._watch(asyncio.create_task(self._wake_hold(thread)))
+        self._watch(asyncio.create_task(self._end_of_thread(resolution, event)))
+
+    async def _end_of_thread(self, resolution: Resolution, event: TurnEvent) -> None:
+        """No turn of the thread runs any more: start the age limit of its
+        hold, then run what waits in it, oldest message first.
+
+        The clock goes first, so a message that waited through a long turn
+        keeps its place and the drain that follows finds it.
+        """
+        await self._wake_hold(thread_of(resolution, event))
+        await self._drain_hold(event.channel)
 
     async def _wake_hold(self, thread: tuple[str, str]) -> None:
         """Start the age limit of the hold of a thread, now that no turn of it
@@ -971,8 +1159,7 @@ class TurnService:
         try:
             await self._deliver_turn(resolution, event)
         finally:
-            self._leave(resolution.conversation.id, thread_of(resolution, event))
-            self._flush_fold(resolution.conversation.id)
+            self._end_turn(resolution, event)
 
     async def _deliver_turn(self, resolution: Resolution, event: TurnEvent) -> None:
         try:
@@ -1108,8 +1295,7 @@ class TurnService:
                 )
                 put("error", {"message": str(exc)})
             finally:
-                self._leave(conversation_id, thread)
-                self._flush_fold(conversation_id)
+                self._end_turn(resolution, event)
                 if gone:
                     logger.info(
                         {"message": "turn finished after the client left", "turn_id": turn_id}
@@ -1138,8 +1324,8 @@ class TurnService:
         """Await every in-flight background turn. Called on shutdown.
 
         A turn that ends sends what its conversation folded as one more turn,
-        and starts the age limit of the hold of its thread, so this waits
-        until no task is left. A task that has finished needs no await: it
+        and runs the oldest message of the hold of its thread as the next one,
+        so this waits until no task is left. A task that has finished needs no await: it
         leaves its set on the next turn of the event loop, and waiting on it
         again would never yield.
         """
