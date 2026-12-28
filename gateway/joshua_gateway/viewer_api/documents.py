@@ -9,7 +9,7 @@
 - ``POST /api/v1/documents/{owner}/{slug}/comments`` adds one comment of the
   person on a line of the body.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/edit`` writes the
-  body of their own open comment again, on the same line.
+  body of their own open comment again, on the line that holds its text.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/delete`` removes
   their own comment, open or resolved.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/send`` is the control
@@ -26,6 +26,13 @@ closing ``---`` of the frontmatter. Line 0 is the document as a whole, and
 its text is the ``title:`` line. The blocks keep the line numbers that
 ``viewer_blocks`` computes, because a comment anchors to a line, and each
 write of a comment is one commit of the documents repository.
+
+A comment anchors to the text of its line, not to its number: an add and an
+edit put it on the line that holds the ``line_text`` of the page, and a write
+of Joshua moves it with that text (``viewer_docstore.anchor_line`` and
+``viewer_docstore.move_comments``). A ``line_text`` that is on no line any
+more is 409 ``CHANGED``: the page reads the document again and keeps the
+text of the comment in its box.
 
 ``report`` is the body as the showcase reads it
 (``viewer_api.assignments.report_json``): a document whose body has the
@@ -70,6 +77,10 @@ from joshua_gateway.viewer_api.edit import (
 )
 
 logger = get_logger("viewer")
+
+# The refusal of a comment whose line text is on no line of the document any
+# more: the page reads the document again and keeps the text in the box.
+CHANGED = "The document changed. The page reloads. Put the comment again."
 
 
 def comments_scope(url: str) -> str:
@@ -293,6 +304,20 @@ def _line_no(fields: dict[str, Any]) -> int:
         return -1
 
 
+def _line_text(fields: dict[str, Any], doc: docstore.Document, line_no: int) -> str | None:
+    """The text of the line the person commented on: the ``line_text`` of the
+    body, which the page sends from the version it shows, else the line of the
+    document now, else None when there is no such line."""
+    given = fields.get("line_text")
+    return given if isinstance(given, str) else doc.line(line_no)
+
+
+def _changed(doc: docstore.Document) -> JSONResponse:
+    """The refusal of a comment whose line is gone: the page reads the
+    document again and puts the comment on its line."""
+    return _answer({"error": CHANGED, "comments": _comments(doc)}, 409)
+
+
 def _body(fields: dict[str, Any]) -> str | JSONResponse:
     """The text of a comment, or the refusal that the page shows. An empty
     comment and one over ``MAX_COMMENT`` characters are each 400."""
@@ -312,6 +337,12 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
     line that is not in the document, an empty comment, and one over
     ``MAX_COMMENT`` characters are each 400 with the message the page shows.
 
+    The comment goes on the line that holds the ``line_text`` the page sends,
+    which is the line of the version the person reads: Joshua may have moved
+    that text while they wrote. It is ``line_no`` while that line kept the
+    text, and the line nearest to it with that text otherwise. A text that is
+    on no line any more is 409 ``CHANGED``, and nothing is stored.
+
     The comment then starts the wait of ``viewer_doc_events``: with no click
     on "Tell Joshua I am done", the event of this comment and of every other
     one of that wait goes two minutes later.
@@ -329,32 +360,38 @@ async def add_comment(request: Request, person: Person) -> JSONResponse:
     if not _origin_ok(request):
         return _refused(403)
     line_no = _line_no(fields)
-    anchor = doc.line(line_no)
-    if anchor is None:
+    line_text = _line_text(fields, doc, line_no)
+    if line_text is None:
         return _bad("The line is not in the document.")
     body = _body(fields)
     if isinstance(body, JSONResponse):
         return body
+    at = docstore.anchor_line(doc, line_no, line_text)
+    if at is None:
+        return _changed(doc)
     docstore.add_comment(
         docstore.root(),
         doc,
         author=person.id,
-        line_no=line_no,
-        line_text=_field(fields, "line_text") or anchor,
+        line_no=at,
+        line_text=line_text,
         body=body,
         now=viewer._now(UTC),
     )
     doc_events.schedule(doc.owner, doc.slug, person.id)
     logger.info({"message": "viewer comment", "kind": "document", "write": "add"})
-    return _answer({"ok": True, "anchor": f"L{line_no}", "comments": _comments(doc)})
+    return _answer({"ok": True, "anchor": f"L{at}", "comments": _comments(doc)})
 
 
 async def edit_comment(request: Request, person: Person) -> JSONResponse:
     """Write the body of one open comment of the person again, in one commit.
 
-    The comment keeps its id, its line, and its ``line_text``, so it keeps
-    its place in the page, and it gets ``edited_at``. The checks are those of
-    every write, and a comment that is not their own open comment is 404.
+    The comment keeps its id and its ``line_text``, and it gets ``edited_at``.
+    The edit anchors it again, as an add does: it goes on the line that holds
+    its ``line_text`` now, so a write of Joshua between the two does not leave
+    it on another line. A ``line_text`` that is on no line any more is 409
+    ``CHANGED``, and nothing is written. The checks are those of every write,
+    and a comment that is not their own open comment is 404.
     """
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
@@ -380,7 +417,9 @@ async def edit_comment(request: Request, person: Person) -> JSONResponse:
         body=body,
         now=viewer._now(UTC),
     )
-    if not written:
+    if written == "gone":
+        return _changed(doc)
+    if written != "ok":
         return _not_found()
     logger.info({"message": "viewer comment", "kind": "document", "write": "edit"})
     return _answer({"ok": True, "comments": _comments(doc)})

@@ -16,8 +16,11 @@ The comments of a document are in the comments file beside it,
 the body, from 1 at the first line after the closing ``---`` of the
 frontmatter, so a change of the frontmatter never moves a comment.
 ``line_no`` 0 is the document as a whole, and its ``line_text`` is the
-``title:`` line. ``edited_at`` is the time its author last wrote its body
-again, and it is not there until then. ``sent_at`` is the time the event that
+``title:`` line. A comment anchors to ``line_text`` and not to ``line_no``:
+an add, an edit (:func:`anchor_line`) and each write of Joshua
+(:func:`move_comments`) put the comment on the line that holds that text,
+the one nearest to ``line_no``. ``edited_at`` is the time its author last
+wrote its body again, and it is not there until then. ``sent_at`` is the time the event that
 holds the comment went to Joshua, and ``read_at`` the time Joshua read it
 with ``document_comments``; a comment that no event holds has neither.
 ``stale`` is not stored: it is true when that line is no longer
@@ -45,7 +48,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from joshua_shared import layout, wikigit
+from joshua_shared import layout, lineanchor, wikigit
 from joshua_shared.ids import PERSON_ID_RE
 from joshua_shared.log import get_logger
 
@@ -445,6 +448,48 @@ def unsent_comments(doc: Document, author: str | None = None) -> list[DocComment
     ]
 
 
+def anchor_line(doc: Document, line_no: int, line_text: str) -> int | None:
+    """The line of ``doc`` that a comment on ``line_no`` with ``line_text``
+    belongs on, or None when no line of the body holds that text.
+
+    It is ``line_no`` while that line holds the text, and the line nearest to
+    it with that text otherwise, because a comment anchors to the text of its
+    line and not to its number. Line 0, the document as a whole, stays line 0.
+    """
+    return lineanchor.anchor(doc.body_lines, line_no, line_text)
+
+
+def move_comments(doc: Document, old_body: str) -> int:
+    """Move each open comment of ``doc`` onto the line that holds its
+    ``line_text`` after a write, and give how many comments moved.
+
+    ``old_body`` is the body before the write, and ``doc`` the document after
+    it. A comment whose line kept its text stays. A comment whose text is on
+    no line goes where the line diff maps its old line, and it stays stale. A
+    resolved comment never moves, and line 0 never moves. This commits
+    nothing: the caller writes the document and the comments in one commit.
+    """
+    path = comments_path(doc)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return 0
+    old, new = old_body.split("\n"), doc.body_lines
+    out: list[str] = []
+    moved = 0
+    for line in raw.split("\n"):
+        comment = _parse_comment(line, doc) if line.strip() else None
+        if comment is not None and comment.resolved_at is None:
+            at = lineanchor.moved(old, new, comment.line_no, comment.line_text)
+            if at != comment.line_no:
+                line = json.dumps({**comment.raw, "line_no": at}, ensure_ascii=False)
+                moved += 1
+        out.append(line)
+    if moved:
+        _rewrite(path, out)
+    return moved
+
+
 def _next_id(comments: list[DocComment]) -> int:
     numbers = [c.id for c in comments if isinstance(c.id, int) and not isinstance(c.id, bool)]
     taken = {str(c.id) for c in comments}
@@ -504,16 +549,21 @@ def edit_comment(
     comment_id: str,
     body: str,
     now: datetime,
-) -> bool:
+) -> str:
     """Write ``body`` into the open comment ``comment_id`` of ``author`` and
-    commit it. The comment keeps its id, its line, and its ``line_text``, so
-    it keeps its place in the page, and it gets ``edited_at``. False when
-    there is no such open comment of theirs."""
+    commit it. The comment keeps its id and its ``line_text``, and it gets
+    ``edited_at``.
+
+    The edit anchors the comment again: it goes on the line that holds its
+    ``line_text`` now, which is its own line while that line kept the text.
+    The answer is ``"ok"``, ``"gone"`` when no line holds that text any more
+    and nothing is written, or ``"missing"`` when there is no such open
+    comment of theirs."""
     path = comments_path(doc)
     try:
         raw = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return False
+        return "missing"
     out: list[str] = []
     edited = False
     for line in raw.split("\n"):
@@ -525,15 +575,23 @@ def edit_comment(
             and comment.author == author
             and comment.resolved_at is None
         ):
-            record = {**comment.raw, "body": body, "edited_at": now.astimezone(UTC).isoformat()}
+            at = anchor_line(doc, comment.line_no, comment.line_text)
+            if at is None:
+                return "gone"
+            record = {
+                **comment.raw,
+                "line_no": at,
+                "body": body,
+                "edited_at": now.astimezone(UTC).isoformat(),
+            }
             line = json.dumps(record, ensure_ascii=False)
             edited = True
         out.append(line)
     if not edited:
-        return False
+        return "missing"
     _rewrite(path, out)
     commit(base, [path], f"viewer: edit comment {doc.tool_path}")
-    return True
+    return "ok"
 
 
 def delete_comment(base: Path, doc: Document, *, author: str, comment_id: str) -> bool:
