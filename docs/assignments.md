@@ -227,7 +227,7 @@ container holds those, and no secret that core holds:
 ## The tools
 
 The container serves MCP at `http://assignments:8000/mcp`. The gateway calls
-it for a person, with that person's bearer. Joshua gets seventeen tools:
+it for a person, with that person's bearer. Joshua gets eighteen tools:
 
 | Tool | What it does |
 |---|---|
@@ -248,6 +248,7 @@ it for a person, with that person's bearer. Joshua gets seventeen tools:
 | `delete_saved_assignment(name)` | Deletes one saved assignment. Its runs stay. |
 | `assignment_comments(saved, id, target)` | The open comments of the person on the saved assignment `saved` (a name) or on the draft or run `id`. `target` (`definition`, `plan`, or `report`) gives the comments of one text only; with no `target`, all. A saved assignment has a definition only. Each comment has `id`, `target`, `line_no`, `line_text`, `line_now`, `stale`, `body`, `created_at`, and `edited_at`, which is set when the author wrote the body again. The answer also has the spec and the `definition`. See [comments on a definition](#comments-on-a-definition) and [comments on a plan or a report](#comments-on-a-plan-or-a-report). |
 | `resolve_comment(comment_id, resolution, applied)` | Marks one open comment of the person resolved, with one line (at most 300 characters) on what was done. `applied` names what changed: 1 to 20 references, each a document path (`documents/<owner>/<slug>.md`), a task (`task 78`), an issue URL (`http` or `https`), `assignment N` (a draft or a run whose spec changed), or `saved <name>`. With no reference, it is refused with `nothing_applied`, and with a reference of another form, with `invalid_arguments`. Joshua resolves a comment only after the change is made. |
+| `resolve_comments(resolutions)` | Marks a batch of open comments of the person resolved, in one write. `resolutions` holds one `{comment_id, resolution, applied}` for each comment, with the same rules as `resolve_comment`. It resolves every comment of the batch or none of them: an id that is no comment of the person is refused with `not_found`, and one that is resolved already with `resolved`, and the message names each bad id. The answer has `resolved`, the ids, and `open`, the comments of the person that are still open. |
 
 The state is what a person sees. The status is the detail:
 
@@ -1580,9 +1581,9 @@ tells Joshua:
   whose prompt starts the saved assignment;
 - when the person left comments on a definition, to read them with
   `assignment_comments`, to save the changed spec, give it to the draft with
-  `update_assignment`, or start a new run with it, to resolve each with
-  `resolve_comment`, one line, and `applied`, and to tell the person in
-  short. A comment is the request of the person, because only the person
+  `update_assignment`, or start a new run with it, to resolve the whole batch
+  with one call of `resolve_comments`, one line and `applied` for each, and
+  to tell the person in short. A comment is the request of the person, because only the person
   who signed in to the viewer can write one;
 - that a comment on a report or a plan is the answer of the person to its
   decision, or a remark on the result: to apply it at once to the document

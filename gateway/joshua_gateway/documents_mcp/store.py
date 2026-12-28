@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -372,17 +373,27 @@ def set_updated(text: str, when: str) -> str:
 # -- comments ----------------------------------------------------------------
 
 
-def set_resolution(comments_file: Path, comment_id: Any, resolution: str, when: str) -> None:
-    """Mark the comment ``comment_id`` resolved, and keep every other line as it is."""
+def set_resolution(comments_file: Path, resolutions: Mapping[Any, str], when: str) -> None:
+    """Mark each comment of ``resolutions`` resolved with its line, and keep
+    every other line as it is.
+
+    ``resolutions`` maps the id of a comment to the one line that says what
+    was done. A comment that carries no ``read_at`` takes ``when`` there as
+    well: the agent resolves a comment it read. One call is one write, so a
+    batch of comments is one version of the comments file.
+    """
+    wanted = {str(key): value for key, value in resolutions.items()}
     out = []
     for line in comments_file.read_text(encoding="utf-8").split("\n"):
         try:
             row = json.loads(line) if line.strip() else None
         except ValueError:
             row = None
-        if isinstance(row, dict) and str(row.get("id")) == str(comment_id):
+        if isinstance(row, dict) and str(row.get("id")) in wanted:
             row["resolved_at"] = when
-            row["resolution"] = resolution
+            row["resolution"] = wanted[str(row.get("id"))]
+            if not row.get("read_at"):
+                row["read_at"] = when
             line = json.dumps(row, ensure_ascii=False)
         out.append(line)
     atomic_write(comments_file, "\n".join(out).encode("utf-8"))

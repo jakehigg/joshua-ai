@@ -176,6 +176,7 @@ PERSON_TOOLS = [
     ("delete_saved_assignment", {"name": "docs-cleanup"}),
     ("assignment_comments", {"saved": "docs-cleanup"}),
     ("resolve_comment", {"comment_id": 1, "resolution": "Done."}),
+    ("resolve_comments", {"resolutions": [{"comment_id": 1, "resolution": "Done."}]}),
 ]
 READ_TOOLS = {"assignment_status", "list_assignments"}
 

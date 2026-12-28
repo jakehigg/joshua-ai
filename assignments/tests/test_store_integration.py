@@ -575,3 +575,27 @@ async def test_a_resolution_stores_applied(store) -> None:
     assert made["applied"] is None
     resolved = await store.resolve_comment("alex", made["id"], "Done.", ["task 78"])
     assert resolved["applied"] == ["task 78"]
+
+
+async def test_a_batch_of_resolutions_is_one_transaction(store) -> None:
+    run = await create(store)
+    parent = Parent("assignment", run["id"])
+    fields = {"target": "definition", "line_no": 1, "line_text": "x"}
+    made = [
+        await store.add_comment("alex", parent, body=f"Change {n}.", **fields) for n in (1, 2, 3)
+    ]
+    ids = [comment["id"] for comment in made]
+    # An id that is no open comment of the person resolves none of them.
+    batch = [(ids[0], "Done.", ["task 78"]), (max(ids) + 1, "Done.", ["task 79"])]
+    assert await store.resolve_comments("alex", batch) is None
+    assert [(await store.get_comment("alex", cid))["resolved_at"] for cid in ids] == [None] * 3
+    assert await store.resolve_comments("mia", [(ids[0], "Done.", ["task 78"])]) is None
+
+    rows, still_open = await store.resolve_comments(
+        "alex", [(cid, f"Did {cid}.", ["task 78"]) for cid in ids[:2]]
+    )
+    assert [row["id"] for row in rows] == ids[:2]
+    assert [row["resolution"] for row in rows] == [f"Did {cid}." for cid in ids[:2]]
+    assert [row["applied"] for row in rows] == [["task 78"]] * 2
+    assert still_open == 1
+    assert await store.resolve_comments("alex", [(ids[1], "Again.", ["task 78"])]) is None

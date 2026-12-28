@@ -1111,6 +1111,7 @@ async def test_a_guest_has_no_documents_tools(gateway, data_root, config_path, m
         "trash_document",
         "document_comments",
         "resolve_document_comment",
+        "resolve_document_comments",
     }
 
 
@@ -1604,6 +1605,113 @@ async def test_a_resolve_creates_the_repository_and_commits(gateway, data_root):
     assert git_log(docs(data_root)).splitlines() == ["resolve_document_comment: alex/p.md|Joshua"]
 
 
+@needs_git
+async def test_a_batch_resolves_every_comment_in_one_commit(gateway, data_root):
+    folder = docs(data_root) / "alex"
+    folder.mkdir(parents=True)
+    (folder / "p.md").write_text("---\ntitle: P\n---\nmilk\neggs\nbread\n")
+    rows = [_comment(n, n, line) for n, line in enumerate(("milk", "eggs", "bread"), start=1)]
+    rows.append(_comment(4, 1, "milk"))
+    (folder / "p.comments.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        res = await call(
+            app,
+            "resolve_document_comments",
+            {
+                "path": "documents/alex/p.md",
+                "resolutions": [
+                    {"id": 1, "resolution": "Bought  milk"},
+                    {"id": 2, "resolution": "Bought eggs"},
+                    {"id": 3, "resolution": "Bought bread"},
+                ],
+            },
+        )
+        left = as_json(await call(app, "document_comments", {"path": "documents/alex/p.md"}))
+    assert as_json(res) == {"path": "documents/alex/p.md", "resolved": [1, 2, 3], "open": 1}
+    done = [json.loads(line) for line in (folder / "p.comments.jsonl").read_text().splitlines()]
+    assert [row["resolved_at"] for row in done] == [STAMP, STAMP, STAMP, None]
+    assert [row["resolution"] for row in done[:3]] == ["Bought milk", "Bought eggs", "Bought bread"]
+    # A resolved comment is read: the document page says whose turn it is.
+    assert [row.get("read_at") for row in done] == [STAMP, STAMP, STAMP, None]
+    assert [c["id"] for c in left["comments"]] == [4] and left["open"] == 1
+    assert git_log(docs(data_root)).splitlines() == [
+        "resolve_document_comments: alex/p.md (3)|Joshua"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("bad", "says"),
+    [(99, "no comment 99 on this document"), (4, "comment 4 is resolved already")],
+)
+async def test_a_batch_with_one_bad_id_resolves_nothing(gateway, data_root, bad, says):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app,
+            "write_document",
+            {"path": "documents/alex/p.md", "body": "milk\neggs\n", "title": "P"},
+        )
+        comments_file = docs(data_root) / "alex" / "p.comments.jsonl"
+        rows = [
+            _comment(1, 4, "milk"),
+            _comment(2, 5, "eggs"),
+            _comment(4, 4, "milk", resolved_at=STAMP, resolution="done"),
+        ]
+        comments_file.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        res = await call(
+            app,
+            "resolve_document_comments",
+            {
+                "path": "documents/alex/p.md",
+                "resolutions": [
+                    {"id": 1, "resolution": "Bought milk"},
+                    {"id": bad, "resolution": "x"},
+                    {"id": 2, "resolution": "Bought eggs"},
+                ],
+            },
+        )
+        left = as_json(await call(app, "document_comments", {"path": "documents/alex/p.md"}))
+    assert res.is_error is True
+    assert res.content[0].text == f"nothing is resolved: {says}"
+    assert [c["id"] for c in left["comments"]] == [1, 2] and left["open"] == 2
+    assert all(
+        json.loads(line)["resolution"] in (None, "done")
+        for line in comments_file.read_text().splitlines()
+    )
+
+
+@pytest.mark.parametrize(
+    "resolutions",
+    [
+        [],
+        "x",
+        [{"resolution": "ok"}],
+        [{"id": 1}],
+        [{"id": 1, "resolution": "  "}],
+        [{"id": 1, "resolution": "x" * 301}],
+        [{"id": 1, "resolution": "ok"}, {"id": 1, "resolution": "ok"}],
+    ],
+)
+async def test_a_batch_refuses_resolutions_that_are_not_a_list_of_id_and_line(
+    gateway, data_root, resolutions
+):
+    app = gateway(both_yaml())
+    async with lifespan(app):
+        await call(
+            app, "write_document", {"path": "documents/alex/p.md", "body": "milk\n", "title": "P"}
+        )
+        comments_file = docs(data_root) / "alex" / "p.comments.jsonl"
+        comments_file.write_text(json.dumps(_comment(1, 4, "milk")) + "\n")
+        res = await call(
+            app,
+            "resolve_document_comments",
+            {"path": "documents/alex/p.md", "resolutions": resolutions},
+        )
+    assert res.is_error is True
+    assert json.loads(comments_file.read_text().splitlines()[0])["resolved_at"] is None
+
+
 async def test_a_document_with_no_comments_has_none(gateway, data_root):
     app = gateway(both_yaml())
     async with lifespan(app):
@@ -1626,7 +1734,7 @@ async def test_inventory_shows_the_documents_builtin(gateway, data_root):
     entry = resp.json()["servers"]["documents"]
     assert entry["kind"] == "builtin"
     assert entry["status"] == "connected"
-    assert len(entry["tools"]) == 10
+    assert len(entry["tools"]) == 11
 
 
 async def test_an_unknown_tool_is_refused(gateway, data_root):
@@ -1699,7 +1807,8 @@ def test_the_frontmatter_helpers():
 def test_a_resolution_keeps_every_other_line(tmp_path):
     path = tmp_path / "p.comments.jsonl"
     path.write_text('{"id": 1, "body": "a"}\nnot json\n{"id": 2, "body": "b"}\n')
-    store.set_resolution(path, 2, "done", STAMP)
+    store.set_resolution(path, {2: "done"}, STAMP)
     lines = path.read_text().split("\n")
     assert lines[0] == '{"id": 1, "body": "a"}' and lines[1] == "not json"
     assert json.loads(lines[2])["resolution"] == "done"
+    assert json.loads(lines[2])["read_at"] == STAMP
