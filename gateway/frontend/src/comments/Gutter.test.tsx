@@ -59,20 +59,26 @@ function Harness({
   comments,
   csrf = "a-token",
   person = "alex",
+  lines = LINES,
+  reload,
 }: {
   comments: DocComment[];
   csrf?: string | null;
   person?: string;
+  /** The lines of the body, which a read of the document again changes. */
+  lines?: string[];
+  reload?: () => void;
 }) {
   const [held, setHeld] = useState(comments);
   const gutter = useGutter({
     url: URL,
-    lines: LINES,
+    lines,
     comments: held,
     csrf,
     person,
     units: UNITS,
     onComments: setHeld,
+    reload,
   });
   return (
     <>
@@ -95,7 +101,13 @@ function Harness({
   );
 }
 
-function page(props: { comments: DocComment[]; csrf?: string | null; person?: string }) {
+function page(props: {
+  comments: DocComment[];
+  csrf?: string | null;
+  person?: string;
+  lines?: string[];
+  reload?: () => void;
+}) {
   return render(<Harness {...props} />);
 }
 
@@ -266,6 +278,56 @@ describe("the form of a comment", () => {
     expect(document.querySelector("form.a-comment-form")).not.toBeNull();
   });
 
+  it("moves the open form onto the line that holds its text, with what was written", async () => {
+    const sent = stubWrite();
+
+    const { rerender } = page({ comments: [] });
+    const lines = [...document.querySelectorAll("ol.a-lines button.v-plus")];
+    fireEvent.click(lines[4] as HTMLButtonElement);
+    fireEvent.change(screen.getByLabelText("Your comment on line 5"), {
+      target: { value: "Ask the baker." },
+    });
+
+    // Joshua wrote three lines at the top, and the page read the text again.
+    rerender(<Harness comments={[]} lines={["a", "b", "c", ...LINES]} />);
+
+    const form = screen.getByLabelText("Your comment on line 8") as HTMLTextAreaElement;
+    expect(form.value).toEqual("Ask the baker.");
+    expect(screen.queryByLabelText("Your comment on line 5")).toBeNull();
+
+    fireEvent.click(screen.getByText("Comment"));
+    await screen.findByTitle("Comment on line 8");
+    expect(sent).toEqual([
+      {
+        path: "/api/v1/documents/alex/party/comments",
+        body: {
+          csrf: "a-token",
+          line_no: 8,
+          line_text: "- Order the food",
+          body: "Ask the baker.",
+        },
+      },
+    ]);
+  });
+
+  it("reads the text again on a 409, and keeps the form with its text", async () => {
+    const said = "The document changed. The page reloads. Put the comment again.";
+    stubWrite(json({ error: said }, 409));
+    const reload = vi.fn();
+
+    page({ comments: [], reload });
+    const label = "Your comment on the block at line 3";
+    fireEvent.click(plus("Comment on the block at line 3"));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "Say how much food." } });
+    fireEvent.click(screen.getByText("Comment"));
+
+    await screen.findByText(said);
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect((screen.getByLabelText(label) as HTMLTextAreaElement).value).toEqual(
+      "Say how much food.",
+    );
+  });
+
   it("marks the lines of the source that hold a comment", () => {
     page({ comments: [one({ line_no: 3 })] });
 
@@ -297,7 +359,10 @@ describe("the delete of a comment", () => {
 
     await screen.findByText("0 open");
     expect(sent).toEqual([
-      { path: "/api/v1/documents/alex/party/comments/7/delete", body: { csrf: "a-token" } },
+      {
+        path: "/api/v1/documents/alex/party/comments/7/delete",
+        body: { csrf: "a-token" },
+      },
     ]);
     expect(cards(3)).toEqual([]);
   });
@@ -325,7 +390,10 @@ describe("the delete of a comment", () => {
       expect(document.querySelector("details.a-resolved")).toBeNull();
     });
     expect(sent).toEqual([
-      { path: "/api/v1/documents/alex/party/comments/7/delete", body: { csrf: "a-token" } },
+      {
+        path: "/api/v1/documents/alex/party/comments/7/delete",
+        body: { csrf: "a-token" },
+      },
     ]);
   });
 });

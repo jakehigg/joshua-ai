@@ -17,7 +17,10 @@
  * - `none`: they have no comment, and the button is disabled.
  *
  * While the turn is Joshua's, the control reads the document again every
- * `POLL_MS`, so the resolutions and the state arrive with no reload.
+ * `POLL_MS`, so the resolutions and the state arrive with no reload. With
+ * `onPoll`, the page reads the whole document itself: the lines of a write of
+ * Joshua then arrive with the comments, and the gutter moves each comment and
+ * the open form onto the line that holds its text.
  */
 
 import { useEffect, useState } from "react";
@@ -73,6 +76,7 @@ export default function TellJoshua({
   person,
   comments,
   onComments,
+  onPoll,
 }: {
   /** The route of the document: `/documents/<owner>/<slug>`. */
   url: string;
@@ -82,6 +86,8 @@ export default function TellJoshua({
   person: string;
   comments: DocComment[];
   onComments: (next: DocComment[]) => void;
+  /** Read the whole document again, in place of the read of the comments. */
+  onPoll?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -93,6 +99,10 @@ export default function TellJoshua({
       return undefined;
     }
     const timer = setInterval(() => {
+      if (onPoll !== undefined) {
+        onPoll();
+        return;
+      }
       getJson<{ comments: DocComment[] }>(url)
         .then((answer) => {
           onComments(answer.comments);
@@ -104,7 +114,7 @@ export default function TellJoshua({
     return () => {
       clearInterval(timer);
     };
-  }, [joshuas, url, onComments]);
+  }, [joshuas, url, onComments, onPoll]);
 
   if (csrf === null || person === "") {
     return null;
@@ -114,7 +124,9 @@ export default function TellJoshua({
     setBusy(true);
     setError("");
     try {
-      const answer = await postJson<SendAnswer>(`${url}/comments/send`, { csrf });
+      const answer = await postJson<SendAnswer>(`${url}/comments/send`, {
+        csrf,
+      });
       if (answer.comments !== undefined) {
         onComments(answer.comments);
       }

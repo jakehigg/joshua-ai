@@ -43,7 +43,7 @@
  * the page says what the viewer said.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { ApiError, getJson } from "../api/client";
@@ -304,11 +304,29 @@ export default function Document() {
   const [error, setError] = useState<string>("");
   const path = `/documents/${encodeURIComponent(owner)}/${encodeURIComponent(slug)}`;
 
+  const address = rev === "" ? path : `${path}?rev=${encodeURIComponent(rev)}`;
+
+  // Read the document again, its lines with its comments, and leave the page
+  // as it is while the answer comes: the poll of a turn of Joshua and a
+  // comment that the viewer refused because the document changed both ask for
+  // it. The gutter then moves each comment and the open form onto the line
+  // that holds its text.
+  const reload = useCallback(() => {
+    getJson<DocumentData>(address)
+      .then((answer) => {
+        setDoc(answer);
+        setComments(answer.comments);
+      })
+      .catch(() => {
+        // The page keeps the document it has; the next read asks again.
+      });
+  }, [address]);
+
   useEffect(() => {
     let live = true;
     setDoc(null);
     setError("");
-    getJson<DocumentData>(rev === "" ? path : `${path}?rev=${encodeURIComponent(rev)}`)
+    getJson<DocumentData>(address)
       .then((answer) => {
         if (live) {
           setDoc(answer);
@@ -323,7 +341,7 @@ export default function Document() {
     return () => {
       live = false;
     };
-  }, [path, rev]);
+  }, [address]);
 
   useEffect(() => {
     let live = true;
@@ -360,6 +378,7 @@ export default function Document() {
     person,
     units,
     onComments: setComments,
+    reload,
   });
 
   if (error !== "") {
@@ -403,6 +422,7 @@ export default function Document() {
             person={person}
             comments={comments}
             onComments={setComments}
+            onPoll={reload}
           />
           {doc.updated !== null && (
             <span className="j-meta">
