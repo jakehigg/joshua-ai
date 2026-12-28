@@ -1,8 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import Document, { type DocumentData } from "./Document";
+import Document, { source, type DocumentData } from "./Document";
 import type { ShowcaseData } from "../assignments/data";
 import type { DocComment } from "../comments/CommentCard";
 import { SEND } from "../showcase/DecisionCard";
@@ -123,8 +123,16 @@ function fold(title: string): HTMLElement {
   return summary.closest("details")?.querySelector(".a-fold-body") as HTMLElement;
 }
 
+/** A clipboard that remembers what the copy button copied. */
+function clipboard(): ReturnType<typeof vi.fn> {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  return writeText;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
 });
 
 describe("the head of a document", () => {
@@ -256,6 +264,68 @@ describe("the body of a document", () => {
     page();
 
     expect(await screen.findByText("No version history.")).toBeDefined();
+  });
+});
+
+describe("the copy button of the source", () => {
+  it("gives the source of the document as the file holds it", () => {
+    expect(source(DOC)).toEqual(
+      [
+        "---",
+        "title: Party plan",
+        "kind: plan",
+        "---",
+        "Food and music for twenty people.",
+        "",
+        "- Order the food",
+      ].join("\n"),
+    );
+  });
+
+  it("copies the whole file of a Markdown document from the head", async () => {
+    const writeText = clipboard();
+    stubDoc();
+
+    page();
+
+    await screen.findByText("Party plan");
+    const button = await screen.findByRole("button", { name: "Copy source" });
+    expect(button.closest("header.d-hero")).not.toBeNull();
+
+    fireEvent.click(button);
+
+    expect(writeText).toHaveBeenCalledWith(source(DOC));
+    expect(screen.getByRole("button", { name: "Copied" })).toBeDefined();
+  });
+
+  it("copies the source of an HTML document from the bar of its frame, once", async () => {
+    const writeText = clipboard();
+    stubDoc(json(HTML_DOC));
+
+    page("/documents/alex/mockup");
+
+    await screen.findByText("Mockup");
+    const buttons = screen.getAllByRole("button", { name: "Copy source" });
+    // One button only: the head of an HTML document gives none a second time.
+    expect(buttons.length).toEqual(1);
+    const button = buttons[0] as HTMLButtonElement;
+    expect(button.closest(".d-frame-bar")).not.toBeNull();
+
+    fireEvent.click(button);
+
+    expect(writeText).toHaveBeenCalledWith(source(HTML_DOC));
+    expect(screen.getByRole("button", { name: "Copied" })).toBeDefined();
+  });
+
+  it("shows the source in a text area where the browser has no clipboard", async () => {
+    stubDoc();
+
+    page();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Copy source" }));
+
+    const area = screen.getByLabelText("The source, to copy") as HTMLTextAreaElement;
+    expect(area.value).toEqual(source(DOC));
   });
 });
 
