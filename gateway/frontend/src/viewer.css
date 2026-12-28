@@ -771,6 +771,26 @@ ul.a-checklist > li.a-card-unit { padding-left: 24px; }
 .a-head > details.a-add > summary { position: static; opacity: 0.4; }
 .a-head:hover > details.a-add > summary { opacity: 1; }
 .a-head > details.a-add[open] { flex-basis: 100%; }
+/* The copy button of the source: in the head of a document, beside the title,
+   and in the bar of the frame of an artifact, beside the ⓘ. A browser with no
+   clipboard API gets the source in a text area of its own line, selected, so a
+   person copies it with the keyboard. */
+.j-copy-area {
+  flex: 1 0 100%;
+  width: 100%;
+  min-height: 140px;
+  max-height: 40vh;
+  margin-top: 6px;
+  padding: 8px 10px;
+  font: 0.8125rem/1.5 var(--j-mono);
+  color: var(--j-text);
+  background: var(--j-surface-2);
+  border: 1px solid var(--j-line-soft);
+  border-radius: var(--j-radius-sm);
+  resize: vertical;
+  white-space: pre;
+}
+
 /* "Tell Joshua I am done", beside the comments badge of the head */
 .d-tell { display: inline-flex; align-items: center; gap: 6px; }
 .d-tell-btn:disabled { opacity: 0.7; }
@@ -791,8 +811,10 @@ iframe.d-frame.measured { min-height: 0; max-width: none; transform-origin: 0 0;
   width: 100%; overflow: hidden;
   border: 1px solid var(--j-line-soft); border-radius: var(--j-radius-sm); background: #fff;
 }
-.d-frame-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.d-frame-bar .d-fit, .d-frame-bar .d-full { min-height: 32px; padding: 2px 10px; font-size: 0.8125rem; }
+.d-frame-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.d-frame-bar .d-fit, .d-frame-bar .d-full, .d-frame-bar .d-copy {
+  min-height: 32px; padding: 2px 10px; font-size: 0.8125rem;
+}
 /* Full screen: the frame leaves the content column and takes the viewport,
    over the sidebar (40) and the add dialog (50). The insets keep the controls
    and the document out of the rounded corners and off the home indicator of a
