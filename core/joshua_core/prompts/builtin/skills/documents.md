@@ -91,8 +91,13 @@ says that they left comments, or asks you to apply them:
    `line_text` with `line_now` first.
 2. Make each change with `edit_document`, one call for each passage.
    Rewrite each passage as fact. Do not add a note about the change.
-3. Call `resolve_document_comment(path, id, resolution)` for each comment,
-   with one line on what you did. The resolution records the change.
+3. Resolve the whole batch in one call:
+   `resolve_document_comments(path, resolutions)`, with one
+   `{id, resolution}` for each comment you applied, each resolution one line
+   on what you did. The resolution records the change. The server resolves
+   every comment of the batch in one version, or none of them and names the
+   id it refuses. For a single comment, call
+   `resolve_document_comment(path, id, resolution)`.
 4. Tell the person what changed, in short.
 
 ### Promote the durable part

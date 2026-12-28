@@ -406,7 +406,8 @@ async def assignment_comments(
     has the spec. Apply a comment on a definition with save_assignment (saved),
     update_assignment (a draft), or a new run with the changed spec. A comment
     on a report is the answer of the person to the decision on its line:
-    apply it to the result. Then call resolve_comment for each.
+    apply it to the result. Then resolve the comments you applied with one
+    call of resolve_comments.
     """
     person = _person(ctx)
     if (saved is None) == (id is None):
@@ -425,9 +426,25 @@ async def resolve_comment(
     least one reference: a document path (documents/<owner>/<slug>.md), a
     task (task 78), an issue URL, assignment N (a draft or a run whose spec
     changed), or saved <name>. With no reference, it is refused as
-    nothing_applied: make the change first."""
+    nothing_applied: make the change first. For more than one comment, call
+    resolve_comments once with all of them."""
     person = _person(ctx)
     return await get_manager().resolve_comment(person, comment_id, resolution, applied)
+
+
+@mcp.tool()
+async def resolve_comments(resolutions: list[dict[str, Any]], ctx: Context) -> dict:
+    """Mark the comments of a batch resolved, in one call, after the changes are made.
+
+    resolutions holds one object for each comment: comment_id, resolution
+    (one line on what you did), and applied (the references of what changed,
+    at least one, as resolve_comment takes them). Either every comment is
+    resolved or none is: an id that is no comment of the person, and a
+    comment that is resolved already, refuse the whole call and name each bad
+    id. The answer has the ids it resolved and how many comments are still
+    open."""
+    person = _person(ctx)
+    return await get_manager().resolve_comments(person, resolutions)
 
 
 @mcp.tool()

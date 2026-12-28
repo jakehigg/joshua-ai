@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Concatenate, Literal, Protocol
 
 from joshua_shared.log import get_logger
+from psycopg import Rollback
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -412,6 +413,10 @@ class Store(Protocol):
         resolution: str,
         applied: list[str] | None = None,
     ) -> dict[str, Any] | None: ...
+
+    async def resolve_comments(
+        self, person_id: str, items: Sequence[tuple[int, str, list[str]]]
+    ) -> tuple[list[dict[str, Any]], int] | None: ...
 
     async def open_comment_counts(
         self, person_id: str, saved_ids: Collection[int]
@@ -1006,6 +1011,44 @@ class PgStore:
             )
             row = await cur.fetchone()
         return dict(row) if row else None
+
+    @shielded
+    async def resolve_comments(
+        self, person_id: str, items: Sequence[tuple[int, str, list[str]]]
+    ) -> tuple[list[dict[str, Any]], int] | None:
+        """Mark every open comment of ``items`` resolved in one transaction.
+
+        Each item is the id of a comment, its resolution, and what the
+        resolution changed (``applied``). The answer is the resolved rows and
+        the number of comments of the person that are still open. None when
+        one of them is not an open comment of the person: then the
+        transaction rolls back and nothing is resolved.
+        """
+        rows: list[dict[str, Any]] = []
+        # The pool is in autocommit, so the block of the transaction is what
+        # makes the updates one unit. ``left`` stays None when it rolled back.
+        left: dict[str, Any] | None = None
+        async with self._pool().connection() as conn, conn.transaction() as tx:
+            for comment_id, resolution, applied in items:
+                cur = await conn.execute(
+                    "UPDATE assignments.comment SET resolved_at = now(), resolution = %s, "
+                    "applied = %s WHERE id = %s AND person_id = %s AND resolved_at IS NULL "
+                    "RETURNING *",
+                    (resolution, Jsonb(applied), comment_id, person_id),
+                )
+                row = await cur.fetchone()
+                if row is None:
+                    raise Rollback(tx)
+                rows.append(dict(row))
+            cur = await conn.execute(
+                "SELECT count(*) AS n FROM assignments.comment "
+                "WHERE person_id = %s AND resolved_at IS NULL",
+                (person_id,),
+            )
+            left = await cur.fetchone()
+        if left is None:
+            return None
+        return rows, int(left["n"])
 
     @shielded
     async def open_comment_counts(

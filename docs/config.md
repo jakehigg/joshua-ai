@@ -1131,8 +1131,11 @@ Tools:
   was.
 - `trash_document(path)`: moves the document and its comments file to
   `documents/.trash/<UTC timestamp>/<owner>/`.
-- `document_comments(path, include_resolved)` and
-  `resolve_document_comment(path, id, resolution)`.
+- `document_comments(path, include_resolved)`,
+  `resolve_document_comment(path, id, resolution)`, and
+  `resolve_document_comments(path, resolutions)`, which resolves a batch of
+  `{id, resolution}` on one document in one commit, and resolves nothing when
+  one id is unknown or resolved already.
 
 The comments of `<slug>.md` are in `<slug>.comments.jsonl` beside it, one
 JSON object per line: `id`, `line_no`, `line_text`, `body`, `author`,

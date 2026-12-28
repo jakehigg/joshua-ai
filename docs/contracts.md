@@ -992,9 +992,9 @@ and `503 {"error": "Joshua is unreachable: the comments stay unsent."}` when
 the event did not go, which leaves every comment unsent. A comment that no
 control sends goes two minutes after it was written, from the same sender.
 Each comment of `GET /api/v1/documents/{owner}/{slug}` carries `sent_at`,
-the time an event held it, and `read_at`, the time `document_comments` gave
-it to Joshua; both are `null` until then, and the page reads the state of
-the turn from the two.
+the time an event held it, and `read_at`, the time Joshua read it:
+`document_comments` gave it to Joshua, or a resolution closed it. Both are
+`null` until then, and the page reads the state of the turn from the two.
 
 ### The session routes
 
@@ -1110,7 +1110,7 @@ true and its profile runs. [assignments.md](assignments.md) has the tools.
 |---|---|---|---|
 | `GET /healthz` | open | | `{"ok": true}` |
 | `GET /readyz` | open | | `{"ok", "database", "channels", "people", "draft", "running", "waiting", "paused_limits"}`: booleans and counts only. `503` when the database does not answer. |
-| `ANY /mcp` | a bearer in `ASSIGNMENTS_TOKENS` or `ADDON_TOKEN` | MCP over streamable HTTP | the seventeen tools. `start_assignment` takes a slot at once or is refused with the reason `busy`; there is no queue. A refusal of `start_assignment` has `reason`, `message`, and `hint`, and where it applies `retry_after_s`, `running` (`{"id", "title"}`; another person's run has a null id), or `drafts`. A spec alone is refused as `drafts_open` while the person has drafts, unless `new` is true. `start_assignment(rerun=N, note)` starts a new run with the spec of the ended assignment N, with `parent_id` N; a draft is `is_a_draft`. `resolve_comment` takes `applied`, the references of what changed, and is refused as `nothing_applied` without one. `cancel_assignment` returns when the slot is free. `delete_assignment` hides a draft, and `restore_assignment` brings it back. `grant_repo` and `provide_file` answer a request of a worker for a repository or a file. `401` for a missing or wrong bearer, and for a fleet token. |
+| `ANY /mcp` | a bearer in `ASSIGNMENTS_TOKENS` or `ADDON_TOKEN` | MCP over streamable HTTP | the eighteen tools. `start_assignment` takes a slot at once or is refused with the reason `busy`; there is no queue. A refusal of `start_assignment` has `reason`, `message`, and `hint`, and where it applies `retry_after_s`, `running` (`{"id", "title"}`; another person's run has a null id), or `drafts`. A spec alone is refused as `drafts_open` while the person has drafts, unless `new` is true. `start_assignment(rerun=N, note)` starts a new run with the spec of the ended assignment N, with `parent_id` N; a draft is `is_a_draft`. `resolve_comment` takes `applied`, the references of what changed, and is refused as `nothing_applied` without one. `resolve_comments` takes a list of `{comment_id, resolution, applied}` and resolves all of them in one write, or none: an id that is no open comment of the person refuses the call and the message names it. `cancel_assignment` returns when the slot is free. `delete_assignment` hides a draft, and `restore_assignment` brings it back. `grant_repo` and `provide_file` answer a request of a worker for a repository or a file. `401` for a missing or wrong bearer, and for a fleet token. |
 | `GET /v1/assignments?person=&state=&limit=` | `assignments.read_callers` (default `viewer`) | none | `{"items": [item, ...]}`, the newest first. Each item has the counts, the state, `lede`, `next_step`, `open_question`, and `open_request` (`{"kind", "ref", "reason"}` or null). `state` is `draft`, `in_progress`, or `completed`. `limit` 1 to 200, default 50. |
 | `GET /v1/assignments/{id}?person=` | the same | none | one assignment: item plus spec, definition, comments, open_comments, plan, report, outputs, checkpoints (newest first, at most 200), summary, follow-ups, answer, error, granted_repos, inbox |
 | `GET /v1/saved?person=` | the same | none | `{"items": [saved_item, ...]}`, the newest first, each with `open_comments` |

@@ -15,6 +15,22 @@ with the images and the packaged chart, are at
   seconds after a copy. A browser with no clipboard API shows the source in a
   text area, selected. A page with no TLS has no clipboard API, so a person
   there copies the source with the keyboard.
+- **Joshua resolves a batch of comments in one call.** A turn that applied six
+  comments made six tool calls, and each call read the whole context again.
+  `resolve_document_comments(path, resolutions)` now resolves every comment of
+  a document in one call and one commit, with one `{id, resolution}` for each,
+  and the commit names how many it closed, such as
+  `resolve_document_comments: alex/party.md (3)`. The call is all or nothing:
+  an id that the document does not hold, and a comment that is resolved
+  already, refuse the whole call, name each bad id, and change no file. The
+  answer has the ids it resolved and how many comments are still open. A
+  resolved comment is marked read, so the document page says whose turn it is.
+  The assignments manager has the same batch tool for the comments on a
+  definition, a plan, or a report: `resolve_comments(resolutions)`, with one
+  `{comment_id, resolution, applied}` for each comment, in one transaction.
+  `resolve_document_comment` and `resolve_comment` stay, each for one comment.
+  See [documents.md](documents.md#the-tools-of-joshua) and
+  [assignments.md](assignments.md#the-tools).
 - **Every queued message of a chat runs with the tab closed.** A person who
   wrote several messages while a turn ran, and then left the page, found the
   last one waiting: it went as soon as the tab opened again, hours later,

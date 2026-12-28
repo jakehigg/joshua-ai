@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -334,6 +334,29 @@ class FakeStore:
             return None
         row.update(resolved_at=self.clock(), resolution=resolution, applied=copy.deepcopy(applied))
         return copy.deepcopy(row)
+
+    async def resolve_comments(
+        self, person_id: str, items: Sequence[tuple[int, str, list[str]]]
+    ) -> tuple[list[dict[str, Any]], int] | None:
+        wanted = [self.comment_rows.get(comment_id) for comment_id, _, _ in items]
+        if any(
+            row is None or row["person_id"] != person_id or row["resolved_at"] is not None
+            for row in wanted
+        ):
+            return None
+        rows = []
+        for (_, resolution, applied), row in zip(items, wanted, strict=True):
+            assert row is not None
+            row.update(
+                resolved_at=self.clock(), resolution=resolution, applied=copy.deepcopy(applied)
+            )
+            rows.append(copy.deepcopy(row))
+        left = sum(
+            1
+            for row in self.comment_rows.values()
+            if row["person_id"] == person_id and row["resolved_at"] is None
+        )
+        return rows, left
 
     async def open_comment_counts(
         self, person_id: str, saved_ids: Collection[int]
