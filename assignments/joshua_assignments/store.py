@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Any, Concatenate, Literal, Protocol
 
 from joshua_shared.log import get_logger
+from psycopg import Rollback
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
@@ -1023,8 +1024,11 @@ class PgStore:
         one of them is not an open comment of the person: then the
         transaction rolls back and nothing is resolved.
         """
-        async with self._pool().connection() as conn:
-            rows: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        # The pool is in autocommit, so the block of the transaction is what
+        # makes the updates one unit. ``left`` stays None when it rolled back.
+        left: dict[str, Any] | None = None
+        async with self._pool().connection() as conn, conn.transaction() as tx:
             for comment_id, resolution, applied in items:
                 cur = await conn.execute(
                     "UPDATE assignments.comment SET resolved_at = now(), resolution = %s, "
@@ -1034,8 +1038,7 @@ class PgStore:
                 )
                 row = await cur.fetchone()
                 if row is None:
-                    await conn.rollback()
-                    return None
+                    raise Rollback(tx)
                 rows.append(dict(row))
             cur = await conn.execute(
                 "SELECT count(*) AS n FROM assignments.comment "
@@ -1043,7 +1046,9 @@ class PgStore:
                 (person_id,),
             )
             left = await cur.fetchone()
-        return rows, int(left["n"]) if left else 0
+        if left is None:
+            return None
+        return rows, int(left["n"])
 
     @shielded
     async def open_comment_counts(
