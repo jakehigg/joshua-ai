@@ -1143,7 +1143,9 @@ JSON object per line: `id`, `line_no`, `line_text`, `body`, `author`,
 largest one in the file plus 1. `line_no` counts from 1 at the first line of
 the body, after the closing `---` of the frontmatter, so a change of the
 frontmatter never moves a comment. `line_no` 0 is the document as a whole,
-and its `line_text` is the `title:` line. `document_comments` adds
+and its `line_text` is the `title:` line. `write_document` and
+`edit_document` move every open comment of the document onto the line that
+holds its `line_text`, in the commit of the write. `document_comments` adds
 `line_now`, the line at `line_no` now (the `title:` line for 0), and `stale`,
 which is true when `line_now` is not `line_text`. The viewer writes a new
 comment and the server writes the resolution. Each write is one commit, and

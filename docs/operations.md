@@ -1175,9 +1175,10 @@ the field or the block that holds its line, with its age, an `Edit` button
 and a `Delete` button. When its line is not the first line of the block, the
 comment also shows that line. Only the comments that you wrote have the two
 buttons. `Edit` opens the comment with the text you wrote: write it again
-and click `Save`, and the comment keeps its place and its line and says
-`edited`. When the line changed after you wrote the comment, the comment has
-a `line changed` mark and shows the line as it was. A resolved comment moves
+and click `Save`, and the comment goes on the line that holds its text and
+says `edited`. Each write of Joshua moves your open comments onto the lines
+that hold their text. When no line holds the text of a comment any more, the
+comment has a `line changed` mark and shows the line as it was. A resolved comment moves
 to the `resolved` group under the definition, with the line from Joshua; it
 takes no edit, and `Delete` on it removes the resolution with it. The head of
 the definition gives the count of open comments, such as
@@ -1296,8 +1297,11 @@ comments file beside the document, `<slug>.comments.jsonl`, with you as its
 `viewer: comment documents/<owner>/<slug>.md`. A comment names one line of
 the body, from 1 at the first line after the frontmatter, so a change of the
 frontmatter never moves a comment. Line 0 is the document as a whole, and
-its `line_text` is the `title:` line. `Edit` writes the body of your own open
-comment again, which keeps its id, its line and its `line_text`, sets
+its `line_text` is the `title:` line. A comment holds to the text of its
+line: each write of Joshua moves every open comment onto the line that holds
+its `line_text`, in the commit of the write. `Edit` writes the body of your
+own open comment again, which keeps its id and its `line_text`, puts the
+comment on the line that holds that text, sets
 `edited_at`, and commits one
 `viewer: edit comment documents/<owner>/<slug>.md`. `Delete` removes your own
 comment, open or resolved, from the file, with one more commit; a resolved
