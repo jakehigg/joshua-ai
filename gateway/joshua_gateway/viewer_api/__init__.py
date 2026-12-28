@@ -123,6 +123,11 @@ def routes() -> list[BaseRoute]:
             methods=["POST"],
         ),
         Route(
+            api_path("documents/{owner}/{slug}/comments/live"),
+            _require_auth(documents.set_live),
+            methods=["POST"],
+        ),
+        Route(
             api_path("documents/{owner}/{slug}/comments/{cid}/edit"),
             _require_auth(documents.edit_comment),
             methods=["POST"],
@@ -155,6 +160,16 @@ def routes() -> list[BaseRoute]:
         Route(
             api_path("assignments/{id:int}/comments"),
             _require_auth(assignments.add_comment),
+            methods=["POST"],
+        ),
+        Route(
+            api_path("assignments/{id:int}/comments/live"),
+            _require_auth(assignments.set_live),
+            methods=["POST"],
+        ),
+        Route(
+            api_path("assignments/{id:int}/comments/send"),
+            _require_auth(assignments.send_comments),
             methods=["POST"],
         ),
         Route(

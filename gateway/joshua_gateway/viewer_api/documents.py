@@ -13,8 +13,12 @@
 - ``POST /api/v1/documents/{owner}/{slug}/comments/{cid}/delete`` removes
   their own comment, open or resolved.
 - ``POST /api/v1/documents/{owner}/{slug}/comments/send`` is the control
-  "Tell Joshua I am done": it sends the comments of the person that no event
-  holds, as one event, at once (``viewer_doc_events``).
+  "Tell Joshua I am done", and with "Joshua edits live" off "Send my comments
+  to Joshua": it sends the comments of the person that no event holds, as one
+  event, at once (``viewer_doc_events``).
+- ``POST /api/v1/documents/{owner}/{slug}/comments/live`` keeps the checkbox
+  "Joshua edits live" of the person on this document (``viewer_live``). With
+  it off, the two-minute timer sends nothing, and the control alone sends.
 
 A member reads their own folder and ``shared/``, and no other member's
 folder; a guest gets no documents at all. ``viewer._document`` calls
@@ -63,6 +67,7 @@ from joshua_gateway import viewer_comments as comments_mod
 from joshua_gateway import viewer_doc_events as doc_events
 from joshua_gateway import viewer_docstore as docstore
 from joshua_gateway import viewer_documents as documents_mod
+from joshua_gateway import viewer_live as live_mod
 from joshua_gateway.viewer_api import assignments as assignments_api
 from joshua_gateway.viewer_api.edit import (
     NOT_JSON,
@@ -81,6 +86,9 @@ logger = get_logger("viewer")
 # The refusal of a comment whose line text is on no line of the document any
 # more: the page reads the document again and keeps the text in the box.
 CHANGED = "The document changed. The page reloads. Put the comment again."
+
+# What the person reads when the setting of the checkbox could not be kept.
+NOT_KEPT = "The setting was not saved. Try it again."
 
 
 def comments_scope(url: str) -> str:
@@ -244,6 +252,9 @@ async def document(request: Request, person: Person) -> JSONResponse:
     with no comment and no token, so the page offers no "+". A document of
     another member, one that is not there, and a ``rev`` that is no version
     of the file are each 404.
+
+    ``live`` is the checkbox "Joshua edits live" of the person on this
+    document: it is true while the two-minute timer sends their comments.
     """
     from joshua_gateway import viewer  # ``viewer`` imports this package
 
@@ -283,6 +294,7 @@ async def document(request: Request, person: Person) -> JSONResponse:
             "lines": shown.body_lines,
             "preamble": shown.lines[: shown.offset],
             "comments": [] if old else _comments(doc),
+            "live": live_mod.is_live(doc.owner, doc.slug, person.id),
             "versions": [{"sha": v.sha, "when": v.when, "message": v.subject} for v in versions],
             "version": None if version is None else {"sha": version.sha, "when": version.when},
             "csrf": None if old else _csrf_token(person.id, comments_scope(doc.url)),
@@ -447,9 +459,43 @@ async def delete_comment(request: Request, person: Person) -> JSONResponse:
     return _answer({"ok": True, "comments": _comments(doc)})
 
 
+async def set_live(request: Request, person: Person) -> JSONResponse:
+    """The checkbox "Joshua edits live" of the person on this document.
+
+    The checks are those of every write. The body is ``{csrf, live}``, and a
+    ``live`` that is not true or false is 400. With ``live`` false the
+    two-minute timer sends no comment of this person on this document, and
+    the control sends them. With ``live`` true again, the comments that no
+    event holds start the wait of their event. A setting that could not be
+    written is 503 with the line the page shows.
+    """
+    from joshua_gateway import viewer  # ``viewer`` imports this package
+
+    doc = viewer._document(request, person)
+    if doc is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    if not _csrf_valid(person.id, comments_scope(doc.url), _field(fields, "csrf")):
+        return _refused(403)
+    if not _origin_ok(request):
+        return _refused(403)
+    value = fields.get("live")
+    if not isinstance(value, bool):
+        return _bad("live is true or false.")
+    if not live_mod.set_live(doc.owner, doc.slug, person.id, value):
+        return _answer({"error": NOT_KEPT}, 503)
+    if value and docstore.unsent_comments(doc, person.id):
+        doc_events.schedule(doc.owner, doc.slug, person.id)
+    logger.info({"message": "viewer comment", "kind": "document", "write": "live", "live": value})
+    return _answer({"ok": True, "live": value, "comments": _comments(doc)})
+
+
 async def send_comments(request: Request, person: Person) -> JSONResponse:
-    """The control "Tell Joshua I am done": send the comments of the person
-    that no event holds, as one event, at once.
+    """The control "Tell Joshua I am done", and "Send my comments to Joshua"
+    with "Joshua edits live" off: send the comments of the person that no
+    event holds, as one event, at once.
 
     The checks are those of every write. The open wait of the document is
     cancelled, so the comments of that wait go in this one event and no

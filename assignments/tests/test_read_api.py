@@ -54,6 +54,7 @@ DETAIL_KEYS = ITEM_KEYS | {
     "open_comments",
     "granted_repos",
     "inbox",
+    "live",
 }
 SAVED_KEYS = {
     "id",

@@ -647,6 +647,12 @@ mcp.custom_route(f"{READ_PREFIX}saved/{{saved_id:int}}", methods=["GET"])(_read_
 mcp.custom_route(
     f"{READ_PREFIX}assignments/{{assignment_id:int}}/comments", methods=["GET", "POST"]
 )(_read_route("assignment_comments"))
+mcp.custom_route(f"{READ_PREFIX}assignments/{{assignment_id:int}}/comments/live", methods=["POST"])(
+    _read_route("comments_live")
+)
+mcp.custom_route(f"{READ_PREFIX}assignments/{{assignment_id:int}}/comments/send", methods=["POST"])(
+    _read_route("comments_send")
+)
 mcp.custom_route(
     f"{READ_PREFIX}assignments/{{assignment_id:int}}/comments/{{comment_id:int}}",
     methods=["PATCH", "DELETE"],

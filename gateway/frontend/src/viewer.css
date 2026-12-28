@@ -791,9 +791,21 @@ ul.a-checklist > li.a-card-unit { padding-left: 24px; }
   white-space: pre;
 }
 
-/* "Tell Joshua I am done", beside the comments badge of the head */
+/* The controls of the comments, beside the comments badge of the head:
+   the checkbox "Joshua edits live", how many comments are unsent, and the
+   button that sends them */
 .d-tell { display: inline-flex; align-items: center; gap: 6px; }
 .d-tell-btn:disabled { opacity: 0.7; }
+.d-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--j-text-sm);
+  color: var(--j-faint);
+  white-space: nowrap;
+}
+.d-live input { margin: 0; }
+.d-unsent { font-size: var(--j-text-sm); color: var(--j-faint); white-space: nowrap; }
 .d-unit { position: relative; }
 .d-unit > details.a-add > summary { left: 6px; top: 8px; }
 .d-unit:hover > details.a-add > summary { opacity: 1; }

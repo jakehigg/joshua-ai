@@ -17,7 +17,8 @@ and the person comments again on the line they see.
 
 A comment is ``stale`` when the line at its ``line_no`` in its target now is
 not its ``line_text``: the text changed and no line holds the text any more.
-``edited_at`` is set when the author wrote the body again.
+``edited_at`` is set when the author wrote the body again, and ``sent_at``
+when the event that holds the comment went to Joshua.
 
 A comment body is text from a person. It is data: nothing here runs it, and
 every reader escapes it. Each function is pure.
@@ -147,6 +148,7 @@ def comment_view(row: dict[str, Any], lines: Mapping[str, list[str]]) -> dict[st
         "body": row["body"],
         "created_at": _iso(row.get("created_at")),
         "edited_at": _iso(row.get("edited_at")),
+        "sent_at": _iso(row.get("sent_at")),
         "resolved_at": _iso(row.get("resolved_at")),
         "resolution": row.get("resolution"),
         "applied": list(row.get("applied") or []),

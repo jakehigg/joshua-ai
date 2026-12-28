@@ -229,6 +229,16 @@ CREATE INDEX IF NOT EXISTS idx_comment_saved
 CREATE INDEX IF NOT EXISTS idx_comment_assignment
     ON assignments.comment (assignment_id, id) WHERE assignment_id IS NOT NULL;
 
+-- "Joshua edits live" of one person on one run: whether the container sends
+-- their comments two minutes after each one. On is the default, so a row is
+-- here only once the person set the checkbox.
+CREATE TABLE IF NOT EXISTS assignments.comment_live (
+    assignment_id BIGINT NOT NULL REFERENCES assignments.assignment(id) ON DELETE CASCADE,
+    person_id     TEXT NOT NULL,
+    live          BOOLEAN NOT NULL,
+    PRIMARY KEY (assignment_id, person_id)
+);
+
 CREATE TABLE IF NOT EXISTS assignments.checkpoint (
     id            BIGSERIAL PRIMARY KEY,
     assignment_id BIGINT NOT NULL REFERENCES assignments.assignment(id) ON DELETE CASCADE,
@@ -438,6 +448,10 @@ class Store(Protocol):
     async def unsent_comments(self, assignment_id: int | None = None) -> list[dict[str, Any]]: ...
 
     async def mark_comments_sent(self, comment_ids: Collection[int]) -> None: ...
+
+    async def comments_live(self, assignment_id: int, person_id: str) -> bool: ...
+
+    async def set_comments_live(self, assignment_id: int, person_id: str, live: bool) -> None: ...
 
     async def counts(self) -> dict[str, int]: ...
 
@@ -1224,6 +1238,31 @@ class PgStore:
             await conn.execute(
                 "UPDATE assignments.comment SET sent_at = now() WHERE id = ANY(%s)",
                 (list(comment_ids),),
+            )
+
+    @shielded
+    async def comments_live(self, assignment_id: int, person_id: str) -> bool:
+        """True while Joshua edits live for ``person_id`` on this run.
+
+        On is the default, so a run that the person never set is live."""
+        async with self._pool().connection() as conn:
+            cur = await conn.execute(
+                "SELECT live FROM assignments.comment_live "
+                "WHERE assignment_id = %s AND person_id = %s",
+                (assignment_id, person_id),
+            )
+            row = await cur.fetchone()
+        return True if row is None else bool(row["live"])
+
+    @shielded
+    async def set_comments_live(self, assignment_id: int, person_id: str, live: bool) -> None:
+        """Keep the setting of ``person_id`` on this run, in its one row."""
+        async with self._pool().connection() as conn:
+            await conn.execute(
+                "INSERT INTO assignments.comment_live (assignment_id, person_id, live) "
+                "VALUES (%s, %s, %s) ON CONFLICT (assignment_id, person_id) "
+                "DO UPDATE SET live = EXCLUDED.live",
+                (assignment_id, person_id, live),
             )
 
     @shielded

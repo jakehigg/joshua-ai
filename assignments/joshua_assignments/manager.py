@@ -519,10 +519,23 @@ class Manager:
 
         A comment on the plan or the report of a run that ended starts the
         wait of its event, unless a wait of the run is open: then the event
-        of that wait holds it."""
+        of that wait holds it. With "Joshua edits live" off for the person on
+        this run, no wait starts: :meth:`send_comments` sends when the person
+        asks for it."""
         if comment.get("target") not in EVENT_TARGETS or state(row["status"]) != "completed":
             return
+        if not await self.store.comments_live(int(row["id"]), str(row["person_id"])):
+            return
         self._batch_comments(int(row["id"]))
+
+    async def set_comments_live(self, assignment_id: int, person: str, live: bool) -> None:
+        """Keep the setting "Joshua edits live" of ``person`` on this run.
+
+        With it on again, the comments that no event holds start the wait of
+        their event, so they go two minutes later."""
+        await self.store.set_comments_live(assignment_id, person, live)
+        if live and await self.store.unsent_comments(assignment_id):
+            self._batch_comments(assignment_id)
 
     def _batch_comments(self, assignment_id: int) -> None:
         task = self._comment_tasks.get(assignment_id)
@@ -533,9 +546,19 @@ class Manager:
         )
 
     async def _comments_later(self, assignment_id: int) -> None:
+        """Wait, then send. A person who turned "Joshua edits live" off inside
+        the wait sends nothing: their comments wait for the control."""
         try:
             await asyncio.sleep(self.comment_batch_s)
-            del self._comment_tasks[assignment_id]
+            self._comment_tasks.pop(assignment_id, None)
+            if not await self._edits_live(assignment_id):
+                logger.info(
+                    {
+                        "message": "comments not sent: Joshua does not edit live",
+                        "assignment_id": assignment_id,
+                    }
+                )
+                return
             await self.send_comments(assignment_id)
         except asyncio.CancelledError:
             raise
@@ -548,24 +571,38 @@ class Manager:
                 }
             )
 
-    async def send_comments(self, assignment_id: int) -> bool:
+    async def _edits_live(self, assignment_id: int) -> bool:
+        """True while the timer of this run sends: "Joshua edits live" is on
+        for the person of the run. A run that is gone sends nothing."""
+        row = await self.store.get(assignment_id)
+        if row is None:
+            return False
+        return await self.store.comments_live(assignment_id, str(row["person_id"]))
+
+    async def send_comments(self, assignment_id: int) -> int:
         """Send the comments of the run that no event holds, as one event.
 
-        Only a run that ended and that is not deleted sends. Each comment
-        that channels accepted gets ``sent_at``; a comment of an event that
-        failed goes with the next one, or at the next start. Returns True
-        when channels accepted the event."""
+        This is the control "Send my comments to Joshua": it sends whether
+        Joshua edits live or not, and the open wait of the run is cancelled,
+        so the comments of that wait go in this one event. Only a run that
+        ended and that is not deleted sends. Each comment that channels
+        accepted gets ``sent_at``; a comment of an event that failed goes
+        with the next one, or at the next start. Returns how many comments
+        the event held, and 0 when nothing went."""
+        wait = self._comment_tasks.pop(assignment_id, None)
+        if wait is not None and not wait.done():
+            wait.cancel()
         row = await self.store.get(assignment_id)
         if row is None or row.get("deleted_at") is not None:
-            return False
+            return 0
         if state(row["status"]) != "completed":
-            return False
+            return 0
         person = row["person_id"]
         comments = [
             c for c in await self.store.unsent_comments(assignment_id) if c["person_id"] == person
         ]
         if not comments:
-            return False
+            return 0
         found = self.section.people.get(person)
         destination = found.notify if found else None
         workspace = notify.workspace_of(row)
@@ -573,13 +610,13 @@ class Manager:
             logger.info(
                 {"message": "comments not sent: no destination", "assignment_id": assignment_id}
             )
-            return False
+            return 0
         shown = comments[: notify.MAX_EVENT_COMMENTS]
         text = notify.comments_text(row, shown, len(comments) - len(shown))
         if not await notify.send_event(self.settings, destination, text, assignment_id, workspace):
-            return False
+            return 0
         await self.store.mark_comments_sent([int(c["id"]) for c in comments])
-        return True
+        return len(comments)
 
     # --- the tools --------------------------------------------------------
 

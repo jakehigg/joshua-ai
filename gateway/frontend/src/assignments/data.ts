@@ -285,6 +285,8 @@ export interface AssignmentData {
   plan: PlanData | null;
   report: ReportData | null;
   comments: CommentSet;
+  /** "Joshua edits live" of the person on this run. */
+  live: boolean;
   csrf: string | null;
   refresh_seconds: number | null;
   timezone: string;

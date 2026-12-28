@@ -14,6 +14,11 @@ manager as the person who signed in (``POST /v1/assignments/{id}/comments``
 or ``POST /v1/saved/{id}/comments``). The author edits their open comment
 (``PATCH``), and deletes their comment, open or resolved (``DELETE``).
 Joshua reads the comments, changes the spec, and resolves them.
+Two more writes carry the controls of the comments of a run:
+``POST /v1/assignments/{id}/comments/live`` keeps the checkbox "Joshua edits
+live" of the person on that run, and
+``POST /v1/assignments/{id}/comments/send`` sends the comments that no event
+holds as one event, at once.
 The line numbers count the lines of the ``definition``, ``plan`` or
 ``report`` text of the manager, so a comment shows under the field or the
 block that holds its line.
@@ -195,6 +200,9 @@ class Comment(_Model):
     body: str = ""
     created_at: str | None = None
     edited_at: str | None = None
+    # When the event that holds the comment went to Joshua, or None while it
+    # is unsent.
+    sent_at: str | None = None
     resolved_at: str | None = None
     resolution: str | None = None
     applied: list[str] = Field(default_factory=list)
@@ -218,6 +226,8 @@ class Detail(Item):
     error: str | None = None
     rerun_of: RunRef | None = None
     lineage: list[LineageRun] = Field(default_factory=list)
+    # The checkbox "Joshua edits live" of the person who reads.
+    live: bool = True
 
 
 class ItemList(_Model):
@@ -413,6 +423,21 @@ class AssignmentsClient:
         return await self._write(
             "DELETE", f"{KINDS[kind]}/{parent_id}/comments/{comment_id}", person
         )
+
+    async def set_comments_live(
+        self, person: str, assignment_id: int, live: bool
+    ) -> Written | None:
+        """Keep the checkbox "Joshua edits live" of ``person`` on this run.
+        With it false the manager's two-minute timer sends no comment of the
+        run, and :meth:`send_comments` alone sends them."""
+        return await self._write(
+            "POST", f"{LIST_PATH}/{assignment_id}/comments/live", person, {"live": live}
+        )
+
+    async def send_comments(self, person: str, assignment_id: int) -> Written | None:
+        """Send the comments of ``person`` on this run that no event holds, as
+        one event, at once."""
+        return await self._write("POST", f"{LIST_PATH}/{assignment_id}/comments/send", person, {})
 
     async def saved(self, person: str) -> SavedList | None:
         """The saved assignments of ``person``."""
