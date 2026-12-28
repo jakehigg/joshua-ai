@@ -38,6 +38,7 @@ already at the new path stays where it is. See [Migration](#migration).
 /data/documents/<person_id>/<slug>.html          an HTML document (an artifact)
 /data/documents/<person_id>/<slug>.comments.jsonl  the comments on that document
 /data/documents/shared/<slug>.md                 a document for every member
+/data/documents/.viewer/live.json                the documents each person turned "Joshua edits live" off for
 /data/documents/.trash/<UTC timestamp>/<owner>/  removed documents and their comments
 /data/documents/.git/                            the documents' own git repository
 ```
@@ -180,6 +181,12 @@ line, in the same repository. `trash_document` moves both to
 `.trash/<UTC timestamp>/<owner>/`, which the repository ignores, so git
 records the removal only. [config.md](config.md#the-documents-mcp) has the
 frontmatter and the comment fields.
+
+`.viewer/live.json` holds the checkbox `Joshua edits live` of each person:
+for each person, the documents they turned it off for. On is the default, so
+a person who leaves it on has no entry. The viewer writes the file, and no
+commit holds it. [documents.md](documents.md#joshua-edits-live) says what the
+box does.
 
 `ws-<slug>-notes.md` is the notes of a workspace, the one document core
 writes. It is a document like any other: the agent reads it and resolves its

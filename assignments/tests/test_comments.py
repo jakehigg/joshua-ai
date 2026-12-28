@@ -79,6 +79,7 @@ async def test_a_comment_round_trip(app, parents, kind) -> None:
         "body",
         "created_at",
         "edited_at",
+        "sent_at",
         "resolved_at",
         "resolution",
         "applied",

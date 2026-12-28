@@ -7,7 +7,11 @@ comments, add one, edit one, and delete one: the only writes here. A comment
 of a run has a ``target``: its definition, its plan, or its report. A saved
 assignment has a definition only. A new comment on the plan or the report of
 a run that ended goes to the person's conversation as an event
-(:meth:`Manager.comment_added`). A
+(:meth:`Manager.comment_added`), two minutes after it was written.
+``POST /v1/assignments/{id}/comments/live`` is the checkbox "Joshua edits
+live" of the person on that run: with it false the timer sends nothing, and
+``POST /v1/assignments/{id}/comments/send`` sends the comments that no event
+holds as one event, at once. A
 comment is written as the person that ``person`` names, on a row of that
 person only, and only its author changes it: an edit while it is open
 (``PATCH .../comments/{comment_id}``, which keeps the text of the line and
@@ -157,16 +161,19 @@ def detail(
     checkpoints: list[dict[str, Any]],
     comments: list[dict[str, Any]] | None = None,
     lineage: list[dict[str, Any]] | None = None,
+    live: bool = True,
 ) -> dict[str, Any]:
     """The whole view of one assignment. ``checkpoints`` are the newest first,
     ``comments`` the oldest first. ``lineage`` holds the runs that share the
-    root with ``row``, the oldest first, as :func:`lineage_item` gives them."""
+    root with ``row``, the oldest first, as :func:`lineage_item` gives them.
+    ``live`` is the checkbox "Joshua edits live" of the person who reads."""
     runs = lineage or []
     parent = next((run for run in runs if run["id"] == row.get("parent_id")), None)
     return {
         **item(row, names),
         "rerun_of": {"id": parent["id"], "title": parent["title"]} if parent else None,
         "lineage": runs,
+        "live": live,
         **comments_part(row, comments or []),
         "spec": row.get("spec") or {},
         "plan": row.get("plan"),
@@ -276,7 +283,10 @@ class ReadApi:
             for run in await store.lineage(int(row["id"]))
             if _visible(run, person)
         ]
-        return JSONResponse(detail(row, await self._names([row]), checkpoints, comments, lineage))
+        live = await store.comments_live(int(row["id"]), person)
+        return JSONResponse(
+            detail(row, await self._names([row]), checkpoints, comments, lineage, live)
+        )
 
     async def saved_list(self, request: Request) -> Response:
         person = _person(request)
@@ -421,6 +431,59 @@ class ReadApi:
             return _not_found()
         logger.info({"message": "comment deleted", "comment_id": comment_id, "person": person})
         return Response(status_code=204)
+
+    async def _live_body(self, request: Request) -> bool | JSONResponse:
+        try:
+            raw = await request.json()
+        except ValueError:
+            return _error(400, "the body is JSON")
+        value = raw.get("live") if isinstance(raw, dict) else None
+        if not isinstance(value, bool):
+            return _error(400, "live is true or false")
+        return value
+
+    async def comments_live(self, request: Request) -> Response:
+        """``POST .../comments/live``: the checkbox "Joshua edits live" of the
+        person on this run.
+
+        The body is ``{"live": true|false}``. With it false the two-minute
+        timer sends no comment of this run, and ``comments/send`` alone sends
+        them. With it true again, the comments that no event holds start the
+        wait of their event."""
+        found = await self._parent(request, "assignment", write=True)
+        if isinstance(found, JSONResponse):
+            return found
+        person, parent, _row = found
+        value = await self._live_body(request)
+        if isinstance(value, JSONResponse):
+            return value
+        await self.manager.set_comments_live(parent.id, person, value)
+        logger.info(
+            {
+                "message": "comments live",
+                "assignment_id": parent.id,
+                "person": person,
+                "live": value,
+            }
+        )
+        return JSONResponse({"ok": True, "live": value})
+
+    async def comments_send(self, request: Request) -> Response:
+        """``POST .../comments/send``: the control "Send my comments to
+        Joshua".
+
+        It sends the comments of the run that no event holds as one event, at
+        once, whether Joshua edits live or not. ``sent`` is how many comments
+        the event held, and 0 when nothing went."""
+        found = await self._parent(request, "assignment", write=True)
+        if isinstance(found, JSONResponse):
+            return found
+        person, parent, _row = found
+        sent = await self.manager.send_comments(parent.id)
+        logger.info(
+            {"message": "comments sent", "assignment_id": parent.id, "person": person, "sent": sent}
+        )
+        return JSONResponse({"ok": True, "sent": sent})
 
     async def assignment_comments(self, request: Request) -> Response:
         return await self._comments(request, "assignment")

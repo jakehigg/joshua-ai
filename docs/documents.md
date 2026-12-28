@@ -214,6 +214,24 @@ two minutes sends nothing. The control sends the same comments as the
 timer, so a click inside the two minutes sends once, and a comment is never
 sent twice.
 
+### Joshua edits live
+
+The checkbox `Joshua edits live`, at the head of the page, is on. Joshua
+then writes the document while you comment, as above.
+
+Turn the box off to write every comment first. The timer sends nothing of
+yours on that document, your comments stay open and unsent, and the head of
+the page says how many are unsent. The button then reads
+`Send my comments to Joshua`. One click sends every unsent comment of yours
+as one event, the same event as the timer, and the state of the turn comes
+back as it does now. Turn the box on again and the comments that no event
+holds go two minutes later.
+
+The box is yours on that one document. Another person on the same document
+keeps their own box, and their comments go as their box says. The gateway
+keeps each box in `documents/.viewer/live.json`, because the timer is on the
+server.
+
 One event carries 20 comments and names how many more there are; Joshua
 reads the rest on the document itself.
 

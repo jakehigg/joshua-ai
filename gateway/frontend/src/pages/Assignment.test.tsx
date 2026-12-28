@@ -133,6 +133,7 @@ const DATA: AssignmentData = {
     plan: [],
     report: [],
   },
+  live: true,
   csrf: "a-token",
   refresh_seconds: 20,
   timezone: "UTC",

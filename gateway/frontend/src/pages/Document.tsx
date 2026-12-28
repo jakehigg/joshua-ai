@@ -4,8 +4,8 @@
  *
  * The head gives the title, the marks of the document, the properties of its
  * frontmatter, the button that copies the source of the document
- * (`ui/CopySource`), the control "Tell Joshua I am done"
- * (`comments/TellJoshua`), which sends the comments that no event holds, and
+ * (`ui/CopySource`), the checkbox "Joshua edits live" with the control that
+ * sends the comments that no event holds (`comments/TellJoshua`), and
  * the "+" of line 0, the document as a whole. A Markdown
  * document shows as blocks, each one a unit of the comment gutter. The
  * `Source` fold gives the frontmatter with no "+" and each line of the body
@@ -99,6 +99,8 @@ export interface DocumentData {
   lines: string[];
   preamble: string[];
   comments: DocComment[];
+  /** "Joshua edits live" of the person on this document. */
+  live: boolean;
   versions: DocVersion[];
   version: { sha: string; when: string } | null;
   csrf: string | null;
@@ -311,6 +313,11 @@ export default function Document() {
   // comment that the viewer refused because the document changed both ask for
   // it. The gutter then moves each comment and the open form onto the line
   // that holds its text.
+  // The checkbox "Joshua edits live", as the server kept it.
+  const keepLive = useCallback((next: boolean) => {
+    setDoc((old) => (old === null ? old : { ...old, live: next }));
+  }, []);
+
   const reload = useCallback(() => {
     getJson<DocumentData>(address)
       .then((answer) => {
@@ -421,6 +428,8 @@ export default function Document() {
             csrf={doc.csrf}
             person={person}
             comments={comments}
+            live={doc.live}
+            onLive={keepLive}
             onComments={setComments}
             onPoll={reload}
           />

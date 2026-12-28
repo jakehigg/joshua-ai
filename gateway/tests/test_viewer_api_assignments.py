@@ -5,7 +5,10 @@ in, one state at a time. ``GET /api/v1/assignments/{id}`` gives one
 assignment: its numbers, its definition as properties and blocks, its plan
 with the progress of its task boxes, its report as the showcase reads it, and
 the comments on each text. The three comment routes write one comment, write
-the body of one again, and remove one.
+the body of one again, and remove one. Two more routes hold the controls of
+the person: the checkbox "Joshua edits live" of this run
+(``POST .../comments/live``) and "Send my comments to Joshua"
+(``POST .../comments/send``).
 
 A MockTransport stands in for the assignments manager, so no network is
 needed, and the clock is fixed. With ``ASSIGNMENTS_URL`` or
@@ -893,4 +896,78 @@ def test_a_delete_needs_the_token_and_the_manager(data, monkeypatch) -> None:
         "/api/v1/assignments/7/comments/11/delete", json={"csrf": "nope"}, auth=ALEX
     )
     assert response.status_code == 403
+    assert manager.requests == []
+
+
+# -- the two controls of the person -----------------------------------------
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_the_checkbox_goes_to_the_manager(data, monkeypatch, live) -> None:
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    response = client().post(
+        "/api/v1/assignments/7/comments/live", json={"csrf": _token(), "live": live}, auth=ALEX
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "anchor": "", "live": live}
+    [sent] = [r for r in manager.requests if r.method == "POST"]
+    assert sent.url.path == "/v1/assignments/7/comments/live"
+    assert sent.url.params["person"] == "alex"
+    assert json.loads(sent.content) == {"live": live}
+
+
+@pytest.mark.parametrize("live", ["no", 1, None])
+def test_a_checkbox_that_is_not_true_or_false_is_refused(data, monkeypatch, live) -> None:
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    response = client().post(
+        "/api/v1/assignments/7/comments/live", json={"csrf": _token(), "live": live}, auth=ALEX
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == api.BAD_LIVE
+    assert manager.requests == []
+
+
+def test_the_send_control_goes_to_the_manager(data, monkeypatch) -> None:
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    response = client().post(
+        "/api/v1/assignments/7/comments/send", json={"csrf": _token()}, auth=ALEX
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "anchor": ""}
+    [sent] = [r for r in manager.requests if r.method == "POST"]
+    assert sent.url.path == "/v1/assignments/7/comments/send"
+    assert sent.url.params["person"] == "alex"
+
+
+def test_a_control_of_another_person_is_404(data, monkeypatch) -> None:
+    _with(monkeypatch, FakeManager({}, write=404, error="not found"))
+    for path, body in (
+        ("/api/v1/assignments/7/comments/live", {"csrf": _token(), "live": False}),
+        ("/api/v1/assignments/7/comments/send", {"csrf": _token()}),
+    ):
+        assert client().post(path, json=body, auth=ALEX).status_code == 404
+
+
+CONTROLS = (
+    ("/api/v1/assignments/7/comments/live", {"live": False}),
+    ("/api/v1/assignments/7/comments/send", {}),
+)
+
+
+def test_the_controls_need_a_sign_in_and_the_manager(data) -> None:
+    for path, fields in CONTROLS:
+        body = {"csrf": _token(), **fields}
+        assert client().post(path, json=body).status_code == 401
+        assert client().post(path, json=body, auth=ALEX).status_code == 404
+
+
+def test_the_controls_need_the_token_and_the_same_site(data, monkeypatch) -> None:
+    manager = _with(monkeypatch, FakeManager({}, write=200))
+    for path, fields in CONTROLS:
+        body = {"csrf": _token(), **fields}
+        assert client().post(path, json={**body, "csrf": "nope"}, auth=ALEX).status_code == 403
+        refused = client().post(
+            path, json=body, headers={"Origin": "https://elsewhere.example"}, auth=ALEX
+        )
+        assert refused.status_code == 403
     assert manager.requests == []

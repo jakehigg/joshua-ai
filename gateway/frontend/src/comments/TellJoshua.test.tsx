@@ -34,18 +34,21 @@ function json(body: unknown, status = 200): Response {
 }
 
 /** The control, with the comments of the document and a record of the writes. */
-function control(comments: DocComment[], csrf: string | null = "a-token") {
+function control(comments: DocComment[], csrf: string | null = "a-token", live = true) {
   const seen: DocComment[][] = [];
+  const kept: boolean[] = [];
   const view = render(
     <TellJoshua
       url="/documents/alex/party"
       csrf={csrf}
       person="alex"
       comments={comments}
+      live={live}
+      onLive={(next) => kept.push(next)}
       onComments={(next) => seen.push(next)}
     />,
   );
-  return { seen, view };
+  return { seen, kept, view };
 }
 
 afterEach(() => {
@@ -137,6 +140,62 @@ describe("the control", () => {
     control([COMMENT], null);
 
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the checkbox on the server", async () => {
+    const posted: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", (path: string, init: RequestInit) => {
+      posted.push({ path, body: JSON.parse(String(init.body)) });
+      return Promise.resolve(json({ ok: true, live: false, comments: [COMMENT] }));
+    });
+    const { kept } = control([COMMENT]);
+
+    const box = screen.getByRole("checkbox", { name: "Joshua edits live" });
+    expect((box as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(box);
+
+    await waitFor(() => {
+      expect(kept).toEqual([false]);
+    });
+    expect(posted).toEqual([
+      {
+        path: "/api/v1/documents/alex/party/comments/live",
+        body: { csrf: "a-token", live: false },
+      },
+    ]);
+  });
+
+  it("sends every unsent comment with the box off, and says how many", async () => {
+    const posted: string[] = [];
+    vi.stubGlobal("fetch", (path: string) => {
+      posted.push(path);
+      return Promise.resolve(json({ ok: true, sent: 2, comments: [] }));
+    });
+    const mine = [COMMENT, comment({ id: "2" }), comment({ id: "3", author: "mia" })];
+    control(mine, "a-token", false);
+
+    expect(screen.getByText("2 unsent")).toBeDefined();
+    const button = screen.getByRole("button");
+    expect(button.textContent).toEqual("Send my comments to Joshua");
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(posted).toEqual(["/api/v1/documents/alex/party/comments/send"]);
+    });
+  });
+
+  it("reads the state of the turn with the box off too", () => {
+    const states: [DocComment[], string][] = [
+      [[comment({ sent_at: SENT })], "It is Joshua's turn"],
+      [[comment({ sent_at: SENT, read_at: SENT })], "Joshua is reading"],
+      [[comment({ sent_at: SENT, resolved_at: SENT, resolution: "done" })], "Joshua is done"],
+    ];
+    for (const [comments, label] of states) {
+      const { view } = control(comments, "a-token", false);
+      expect(screen.getByRole("button").textContent).toEqual(label);
+      expect(screen.queryByText(/unsent/)).toBeNull();
+      view.unmount();
+    }
   });
 
   it("reads the document again while the turn is Joshua's", async () => {

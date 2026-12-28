@@ -3,7 +3,8 @@
 A comment on a document reaches Joshua on its own. Two paths send it, and
 both end in :func:`send`, so a comment goes once and only once:
 
-- **The control.** "Tell Joshua I am done" on the document page posts
+- **The control.** "Tell Joshua I am done", and with the setting off "Send my
+  comments to Joshua", on the document page posts
   ``POST /api/v1/documents/{owner}/{slug}/comments/send``. The event goes at
   once, with every comment of that document that no event holds.
 - **The wait.** A new comment starts a wait of :data:`COMMENT_BATCH_S`
@@ -11,6 +12,11 @@ both end in :func:`send`, so a comment goes once and only once:
   so five comments in a row are one event and not five. A comment that the
   person deletes inside the wait is not in the file any more, so it sends
   nothing. A click inside the wait cancels the timer and sends once.
+
+The wait is the setting "Joshua edits live" of that person on that document
+(``viewer_live``). With the setting off, a comment starts no wait, and a wait
+that is already open sends nothing: the control alone sends. With the setting
+on again, the comments that no event holds start a wait of their own.
 
 Each comment that an event holds gets ``sent_at`` in the comments file, and a
 comment with ``sent_at`` is in no other event. One event carries at most
@@ -41,6 +47,7 @@ from joshua_shared.http import FleetClient
 from joshua_shared.log import get_logger
 
 from joshua_gateway import viewer_docstore as docstore
+from joshua_gateway import viewer_live as live_mod
 
 logger = get_logger("viewer.documents")
 
@@ -239,9 +246,13 @@ def schedule(owner: str, slug: str, person: str) -> None:
     """Start the wait before the event of this document, unless one is open.
 
     The open wait holds the new comment, so a person who writes five comments
-    in a row gets one event. With no running loop, as in a test of the route
-    alone, nothing is scheduled."""
+    in a row gets one event. With "Joshua edits live" off for this person on
+    this document, no wait starts: the control sends. With no running loop, as
+    in a test of the route alone, nothing is scheduled."""
     key = (owner, slug, person)
+    if not live_mod.is_live(owner, slug, person):
+        logger.debug({"message": "document comment: Joshua does not edit live, no wait"})
+        return
     wait = _waits.get(key)
     if wait is not None and not wait.done():
         return
@@ -255,10 +266,15 @@ async def _later(key: Key) -> None:
     """Wait, then send. A failed event never raises into the loop.
 
     The send is shielded: a click that cancels the wait after the wait ended
-    never stops an event in flight, so no comment is sent twice."""
+    never stops an event in flight, so no comment is sent twice. A person who
+    turned "Joshua edits live" off inside the wait sends nothing: their
+    comments wait for the control."""
     try:
         await asyncio.sleep(COMMENT_BATCH_S)
         _waits.pop(key, None)
+        if not live_mod.is_live(*key):
+            logger.info({"message": "document comment: Joshua does not edit live, nothing sent"})
+            return
         await asyncio.shield(send(*key))
     except asyncio.CancelledError:
         raise

@@ -1,6 +1,8 @@
 """Comments on the plan and the report of a run: the routes with ``target``,
-stale detection against the right text, and the event to the person's
-conversation, sent once for the comments of the batch time."""
+stale detection against the right text, the event to the person's
+conversation, sent once for the comments of the batch time, and the two
+controls of the person: "Joshua edits live" and "Send my comments to
+Joshua"."""
 
 from __future__ import annotations
 
@@ -8,6 +10,7 @@ import asyncio
 
 import httpx
 import pytest
+from conftest import build, make_config
 from fakes import FakeStore
 from joshua_assignments import notify
 from joshua_assignments.manager import Manager
@@ -23,6 +26,10 @@ REPORT = (
     "2. **Move the FAQ?** It is long.\n"
 )
 PLAN = "# Plan\n- [x] Read the docs\n- [ ] Fix the links\n"
+# A plan with a line for each of five comments.
+LONG_PLAN = "# Plan\n- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n- [ ] Five\n"
+# Mia gets a destination too, for the test of two people on two runs.
+MIA_NOTIFY = "    mia:\n      notify: telegram:dm:mia\n"
 
 
 async def request(app, method: str, path: str, json=None, person: str = "alex") -> httpx.Response:
@@ -249,6 +256,133 @@ async def test_a_comment_deleted_in_the_batch_time_is_not_sent(app, store, chann
     ).json()
     assert (await request(app, "DELETE", f"{base}/{created['id']}")).status_code == 204
     await settle(manager)
+    assert channels.bodies == []
+
+
+async def _say(
+    app, assignment_id: int, line_no: int, line_text: str, body: str, person: str = "alex"
+) -> dict:
+    created = await request(
+        app,
+        "POST",
+        f"/v1/assignments/{assignment_id}/comments",
+        comment("plan", line_no, line_text, body),
+        person=person,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+async def test_no_event_for_a_comment_with_the_box_off(app, store, channels, quick) -> None:
+    """With "Joshua edits live" off, the timer of the run sends nothing, and
+    the comment stays open and unsent."""
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    off = await request(app, "POST", f"{base}/comments/live", {"live": False})
+    assert off.status_code == 200
+    assert off.json() == {"ok": True, "live": False}
+    await _say(app, row["id"], 3, "- [ ] Fix the links", "Do it now.")
+    await settle(quick)
+    assert channels.bodies == []
+    detail = (await request(app, "GET", base)).json()
+    assert detail["live"] is False
+    assert [(c["sent_at"], c["resolved_at"]) for c in detail["comments"]] == [(None, None)]
+
+
+async def test_the_box_off_inside_the_wait_sends_nothing(app, store, channels) -> None:
+    """The person wrote a comment with the box on and turned the box off
+    before the wait ended: the wait sends nothing."""
+    manager = get_manager()
+    manager.comment_batch_s = 0.05
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    await _say(app, row["id"], 3, "- [ ] Fix the links", "Do it now.")
+    assert (await request(app, "POST", f"{base}/comments/live", {"live": False})).status_code == 200
+    await settle(manager)
+    assert channels.bodies == []
+    assert all(r["sent_at"] is None for r in store.comment_rows.values())
+
+
+async def test_the_control_sends_every_unsent_comment_as_one_event(
+    app, store, channels, quick
+) -> None:
+    """Five comments with the box off give no event. One click of "Send my
+    comments to Joshua" gives one event with the five, and a second click
+    sends nothing."""
+    row = await run(store)
+    store.rows[row["id"]]["plan"] = LONG_PLAN
+    base = f"/v1/assignments/{row['id']}"
+    await request(app, "POST", f"{base}/comments/live", {"live": False})
+    lines = LONG_PLAN.rstrip("\n").split("\n")[1:]
+    for line_no, text in enumerate(lines, 2):
+        await _say(app, row["id"], line_no, text, f"Answer for {text}.")
+        await settle(quick)
+    assert channels.bodies == []
+    sent = await request(app, "POST", f"{base}/comments/send")
+    assert sent.status_code == 200
+    assert sent.json() == {"ok": True, "sent": 5}
+    [event] = channels.bodies
+    for text in lines:
+        assert f"Answer for {text}." in event["text"]
+    assert all(r["sent_at"] is not None for r in store.comment_rows.values())
+    again = await request(app, "POST", f"{base}/comments/send")
+    assert again.json() == {"ok": True, "sent": 0}
+    assert len(channels.bodies) == 1
+
+
+async def test_the_box_on_again_sends_the_unsent_comments_after_the_wait(
+    app, store, channels, quick
+) -> None:
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    await request(app, "POST", f"{base}/comments/live", {"live": False})
+    await _say(app, row["id"], 3, "- [ ] Fix the links", "Do it now.")
+    await settle(quick)
+    assert channels.bodies == []
+    on = await request(app, "POST", f"{base}/comments/live", {"live": True})
+    assert on.json() == {"ok": True, "live": True}
+    await settle(quick)
+    [event] = channels.bodies
+    assert "Do it now." in event["text"]
+    assert all(r["sent_at"] is not None for r in store.comment_rows.values())
+
+
+async def test_the_box_off_of_one_person_leaves_the_timer_of_another(
+    settings, store, channels
+) -> None:
+    """Two runs, one of each person: the box off on one of them stops the
+    timer of that one alone."""
+    app = build(settings, store, make_config(MIA_NOTIFY))
+    manager = get_manager()
+    manager.comment_batch_s = 0.01
+    await manager.open()
+    mine = await run(store)
+    theirs = await run(store, person="mia")
+    await request(app, "POST", f"/v1/assignments/{mine['id']}/comments/live", {"live": False})
+    await _say(app, mine["id"], 3, "- [ ] Fix the links", "Mine waits.")
+    await _say(app, theirs["id"], 3, "- [ ] Fix the links", "Theirs goes.", person="mia")
+    await settle(manager)
+    [event] = channels.bodies
+    assert event["destination"] == "telegram:dm:mia"
+    assert "Theirs goes." in event["text"]
+    assert "Mine waits." not in event["text"]
+
+
+@pytest.mark.parametrize("body", [{}, {"live": "no"}, {"live": 1}])
+async def test_a_bad_live_body_is_400(app, store, body) -> None:
+    row = await run(store)
+    response = await request(app, "POST", f"/v1/assignments/{row['id']}/comments/live", body)
+    assert response.status_code == 400
+    assert "live is true or false" in response.json()["error"]
+
+
+async def test_another_person_sets_no_box_and_sends_no_comment(app, store, channels) -> None:
+    row = await run(store)
+    base = f"/v1/assignments/{row['id']}"
+    off = await request(app, "POST", f"{base}/comments/live", {"live": False}, person="mia")
+    assert off.status_code == 404
+    sent = await request(app, "POST", f"{base}/comments/send", person="mia")
+    assert sent.status_code == 404
     assert channels.bodies == []
 
 

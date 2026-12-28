@@ -3,7 +3,9 @@
 Channels and core are a ``httpx.MockTransport``, so no container is reached.
 The tests cover the text of the event, the destination rule, the stamp of each
 comment that an event holds, the wait that batches the comments of one window,
-the click that cancels it, and that no comment is ever sent twice.
+the click that cancels it, and that no comment is ever sent twice. The last
+section covers the setting "Joshua edits live" of one person on one document
+(``viewer_live``): with it off no wait sends, and the control alone does.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import pytest
 from joshua_gateway import viewer
 from joshua_gateway import viewer_doc_events as events
 from joshua_gateway import viewer_docstore as ds
+from joshua_gateway import viewer_live as live
 from joshua_shared import config
 
 NOW = datetime(2026, 11, 9, 15, 0, tzinfo=UTC)
@@ -316,3 +319,116 @@ def test_outside_a_loop_nothing_is_scheduled(fleet, tmp_path) -> None:
     _add(tmp_path, _comment(1, "one"))
     events.schedule("alex", "party", "alex")
     assert events._waits == {}
+
+
+# -- Joshua edits live ------------------------------------------------------
+
+
+def _shared(tmp_path: Path) -> None:
+    """A plan in ``shared/``, which every member comments on."""
+    path = tmp_path / "data/documents/shared/party.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(PLAN, encoding="utf-8")
+
+
+def _shared_comments(tmp_path: Path, *lines: dict) -> None:
+    path = tmp_path / "data/documents/shared/party.comments.jsonl"
+    with path.open("a", encoding="utf-8") as handle:
+        for line in lines:
+            handle.write(json.dumps({"resolved_at": None, **line}) + "\n")
+
+
+def test_with_the_box_off_a_comment_starts_no_wait_and_sends_nothing(
+    fleet, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(events, "COMMENT_BATCH_S", 0.05)
+    assert live.set_live("alex", "party", "alex", False)
+
+    async def run() -> None:
+        _add(tmp_path, _comment(1, "one"))
+        events.schedule("alex", "party", "alex")
+        assert events._waits == {}
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
+    assert fleet.events == []
+    assert _comments(tmp_path)[0].get("sent_at") is None
+
+
+def test_the_box_turned_off_inside_the_wait_sends_nothing(fleet, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(events, "COMMENT_BATCH_S", 0.05)
+
+    async def run() -> None:
+        _add(tmp_path, _comment(1, "one"))
+        events.schedule("alex", "party", "alex")
+        assert live.set_live("alex", "party", "alex", False)
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
+    assert fleet.events == []
+    assert _comments(tmp_path)[0].get("sent_at") is None
+
+
+def test_with_the_box_off_the_control_sends_every_unsent_comment_once(
+    fleet, tmp_path, monkeypatch
+) -> None:
+    """Five comments over the time of five waits, then one click: one event."""
+    monkeypatch.setattr(events, "COMMENT_BATCH_S", 0.05)
+    assert live.set_live("alex", "party", "alex", False)
+
+    async def run() -> None:
+        for n in range(1, 6):
+            _add(tmp_path, _comment(n, f"change {n}"))
+            events.schedule("alex", "party", "alex")
+            await asyncio.sleep(0.06)
+        assert fleet.events == []
+        assert await events.send_now("alex", "party", "alex") == events.Sent(5)
+
+    asyncio.run(run())
+    (body,) = fleet.events
+    assert all(f"change {n}" in body["text"] for n in range(1, 6))
+    assert [row["sent_at"] for row in _comments(tmp_path)] == [NOW.isoformat()] * 5
+
+
+def test_the_box_on_again_sends_the_unsent_comments_after_the_wait(
+    fleet, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(events, "COMMENT_BATCH_S", 0.05)
+
+    async def run() -> None:
+        assert live.set_live("alex", "party", "alex", False)
+        _add(tmp_path, _comment(1, "one"))
+        events.schedule("alex", "party", "alex")
+        await asyncio.sleep(0.1)
+        assert fleet.events == []
+        # The box on again starts the wait of the comments that no event holds.
+        assert live.set_live("alex", "party", "alex", True)
+        events.schedule("alex", "party", "alex")
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
+    assert len(fleet.events) == 1
+    assert "one" in fleet.events[0]["text"]
+    assert _comments(tmp_path)[0]["sent_at"] == NOW.isoformat()
+
+
+def test_the_setting_of_one_person_leaves_the_other_persons_timer_alone(
+    fleet, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(events, "COMMENT_BATCH_S", 0.05)
+    _shared(tmp_path)
+    assert live.set_live("shared", "party", "alex", False)
+    assert not live.is_live("shared", "party", "alex")
+    assert live.is_live("shared", "party", "mia")
+
+    async def run() -> None:
+        _shared_comments(tmp_path, _comment(1, "of alex"), _comment(2, "of mia", author="mia"))
+        events.schedule("shared", "party", "alex")
+        events.schedule("shared", "party", "mia")
+        assert len(events._waits) == 1
+        await asyncio.sleep(0.2)
+
+    asyncio.run(run())
+    (body,) = fleet.events
+    assert body["person"] == "mia"
+    assert "of mia" in body["text"] and "of alex" not in body["text"]

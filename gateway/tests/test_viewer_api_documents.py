@@ -5,7 +5,9 @@ the shared ones, one status at a time.
 ``GET /api/v1/documents/{owner}/{slug}`` gives one document as data: its
 frontmatter, its blocks, every line of its body, its comments and its
 versions. The three comment routes write one comment, write the body of one
-again, and remove one.
+again, and remove one. Two more carry the controls of the comments: the
+checkbox "Joshua edits live" and the send of the comments that no event
+holds.
 
 A member reads their own folder and ``shared/``; another member's document is
 404, never 403, and a guest gets 404 on every route.
@@ -876,3 +878,81 @@ def test_the_control_on_another_members_document_is_404(docs, sender) -> None:
     assert _send("mia", "secret").status_code == 404
     assert _send("shared", "meals", auth=GUEST).status_code == 404
     assert sender.calls == []
+
+
+# -- the checkbox "Joshua edits live" ---------------------------------------
+
+
+def _live(owner: str, slug: str, value: Any, *, auth=ALEX, c: TestClient | None = None) -> Any:
+    return (c or client()).post(
+        f"/api/v1/documents/{owner}/{slug}/comments/live",
+        json={"csrf": _token(owner, slug, auth.person), "live": value},
+        auth=auth,
+    )
+
+
+def test_the_document_edits_live_until_the_person_turns_it_off(docs) -> None:
+    c = client()
+    assert c.get("/api/v1/documents/alex/party", auth=ALEX).json()["live"] is True
+
+    off = _live("alex", "party", False, c=c)
+    assert off.status_code == 200
+    assert off.json()["ok"] is True and off.json()["live"] is False
+    assert c.get("/api/v1/documents/alex/party", auth=ALEX).json()["live"] is False
+    # Another document of the person keeps the setting of its own.
+    assert c.get("/api/v1/documents/shared/meals", auth=ALEX).json()["live"] is True
+
+    on = _live("alex", "party", True, c=c)
+    assert on.status_code == 200 and on.json()["live"] is True
+    assert c.get("/api/v1/documents/alex/party", auth=ALEX).json()["live"] is True
+
+
+def test_the_setting_is_of_one_person_on_one_document(docs) -> None:
+    c = client()
+    assert _live("shared", "meals", False, c=c).status_code == 200
+    assert c.get("/api/v1/documents/shared/meals", auth=ALEX).json()["live"] is False
+    # The second member on the same shared document keeps their own setting.
+    assert c.get("/api/v1/documents/shared/meals", auth=MIA).json()["live"] is True
+
+
+def test_the_box_on_again_starts_the_wait_of_the_unsent_comments(docs, monkeypatch) -> None:
+    waits: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        api.doc_events, "schedule", lambda owner, slug, person: waits.append((owner, slug, person))
+    )
+    _write(
+        docs / "alex/party.comments.jsonl", json.dumps(_comment_line(1, "Say twenty-five")) + "\n"
+    )
+    c = client()
+    assert _live("alex", "party", False, c=c).status_code == 200
+    # Nothing is scheduled while the box is off.
+    assert waits == []
+    assert _live("alex", "party", True, c=c).status_code == 200
+    assert waits == [("alex", "party", "alex")]
+
+
+def test_a_live_that_is_not_true_or_false_is_400(docs) -> None:
+    response = _live("alex", "party", "yes")
+    assert response.status_code == 400
+    assert response.json()["error"] == "live is true or false."
+
+
+def test_the_checkbox_needs_the_token_of_its_own_page_and_the_origin(docs) -> None:
+    c = client()
+    path = "/api/v1/documents/alex/party/comments/live"
+    assert c.post(path, json={"live": False}, auth=ALEX).status_code == 403
+    assert c.post(path, json={"csrf": "stale", "live": False}, auth=ALEX).status_code == 403
+    evil = c.post(
+        path,
+        json={"csrf": _token("alex", "party"), "live": False},
+        auth=ALEX,
+        headers={"Origin": "https://evil.example.com"},
+    )
+    assert evil.status_code == 403
+    assert c.post(path).status_code == 401
+    assert c.get("/api/v1/documents/alex/party", auth=ALEX).json()["live"] is True
+
+
+def test_the_checkbox_on_another_members_document_is_404(docs) -> None:
+    assert _live("mia", "secret", False).status_code == 404
+    assert _live("shared", "meals", False, auth=GUEST).status_code == 404

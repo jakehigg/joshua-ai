@@ -29,6 +29,8 @@ class FakeStore:
         self.saved: dict[int, dict[str, Any]] = {}
         self._next_saved = 1
         self.comment_rows: dict[int, dict[str, Any]] = {}
+        # "Joshua edits live" of one person on one run, when they set it.
+        self.live_rows: dict[tuple[int, str], bool] = {}
         # The SHA-256 of each session secret of the git proxy, to its assignment.
         self.git_grants: dict[str, int] = {}
         self._next_comment = 1
@@ -443,6 +445,12 @@ class FakeStore:
         for comment_id in comment_ids:
             if comment_id in self.comment_rows:
                 self.comment_rows[comment_id]["sent_at"] = self.clock()
+
+    async def comments_live(self, assignment_id: int, person_id: str) -> bool:
+        return self.live_rows.get((assignment_id, person_id), True)
+
+    async def set_comments_live(self, assignment_id: int, person_id: str, live: bool) -> None:
+        self.live_rows[(assignment_id, person_id)] = live
 
     async def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}

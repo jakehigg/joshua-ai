@@ -17,6 +17,11 @@
  * manager, which stores it; the viewer keeps nothing. The manager sends no
  * comment back in the answer of a write, so the page reads itself again.
  *
+ * The head of a run that ended carries the two controls of its comments
+ * (`comments/TellJoshua`): the checkbox "Joshua edits live", which the
+ * manager keeps for this person on this run, and the button that sends the
+ * comments on the plan and the report that no event holds.
+ *
  * While the assignment is in progress the server sends `refresh_seconds` and
  * the page reads itself again that often. The answer of a finished
  * assignment sends none, so the polling stops.
@@ -24,7 +29,7 @@
  * A row of another person is 404, and the page says what the viewer said.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 
 import { ApiError, getJson } from "../api/client";
@@ -40,6 +45,7 @@ import {
 } from "../assignments/data";
 import type { DocComment } from "../comments/CommentCard";
 import { Orphans, Resolved, useGutter } from "../comments/Gutter";
+import TellJoshua from "../comments/TellJoshua";
 import HeroHead from "../showcase/Hero";
 import Showcase, { decisions, outputs, showcaseSpans } from "../showcase/Showcase";
 import type { TileData } from "../showcase/Tiles";
@@ -67,15 +73,18 @@ function tiles(item: AssignmentItem, report: ReportData | null): TileData[] {
   ];
 }
 
-/** The head of the page: the marks, the title, and the numbers. */
+/** The head of the page: the marks, the title, the numbers, and the controls
+ * of the comments of a run that ended. */
 function Hero({
   item,
   open,
   report,
+  control,
 }: {
   item: AssignmentItem;
   open: number;
   report: ReportData | null;
+  control: ReactNode;
 }) {
   return (
     <HeroHead
@@ -96,6 +105,7 @@ function Hero({
             </a>
           )}
           <CommentsBadge open={open} />
+          {control}
           {item.when !== "" && <span className="j-meta">{item.when}</span>}
         </>
       }
@@ -209,6 +219,18 @@ export default function Assignment() {
     setReads((n) => n + 1);
   }, []);
 
+  // The checkbox "Joshua edits live", as the manager kept it.
+  const keepLive = useCallback((next: boolean) => {
+    setData((old) => (old === null ? old : { ...old, live: next }));
+  }, []);
+
+  // The comments that become an event: those on the plan and on the report.
+  // A comment on the definition of a run reaches Joshua with the next run.
+  const eventComments = useMemo(
+    () => [...comments.plan, ...comments.report],
+    [comments.plan, comments.report],
+  );
+
   /** Keep the comments of one text, when a route ever sends them back. */
   function took(target: keyof CommentSet): (next: DocComment[]) => void {
     return (next) => {
@@ -263,7 +285,25 @@ export default function Assignment() {
       <nav className="j-crumbs">
         <Link to="/assignments">assignments</Link>
       </nav>
-      <Hero item={item} open={item.open_comments} report={report} />
+      <Hero
+        item={item}
+        open={item.open_comments}
+        report={report}
+        control={
+          item.state === "completed" && (
+            <TellJoshua
+              url={path}
+              csrf={data.csrf}
+              person={person}
+              comments={eventComments}
+              live={data.live}
+              onLive={keepLive}
+              onComments={reload}
+              onPoll={reload}
+            />
+          )
+        }
+      />
       <Notice notice={item.notice} />
       <Definition
         url={path}

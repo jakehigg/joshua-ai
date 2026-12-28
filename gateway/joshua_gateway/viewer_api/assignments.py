@@ -14,6 +14,12 @@
   their own open comment again, on the same line.
 - ``POST /api/v1/assignments/{id}/comments/{cid}/delete`` removes their own
   comment, open or resolved.
+- ``POST /api/v1/assignments/{id}/comments/live`` keeps the checkbox "Joshua
+  edits live" of the person on this run. With it off, the two-minute timer of
+  the manager sends nothing, and the control alone sends.
+- ``POST /api/v1/assignments/{id}/comments/send`` is the control "Send my
+  comments to Joshua": it sends the comments of the person that no event
+  holds, as one event, at once.
 - ``GET /api/v1/assignments/saved`` gives the saved assignments of the
   person, and ``GET /api/v1/assignments/saved/{id}`` one of them: its
   definition, its runs, and its comments.
@@ -90,6 +96,9 @@ TARGET_SECTION = {"definition": "definition", "plan": "plan", "report": "report"
 
 # What a comment on a target that is not one of the three says.
 BAD_TARGET = "a bad target"
+
+# What a checkbox that is not true or false says.
+BAD_LIVE = "live is true or false."
 
 # With no ``state``, the list takes the first of these that holds a row.
 PICK_ORDER = ("in_progress", "draft", "completed")
@@ -225,6 +234,7 @@ def _comment(comment: am.Comment, person_id: str) -> dict[str, Any]:
         "edited_at": comment.edited_at,
         "resolved_at": comment.resolved_at,
         "resolution": comment.resolution,
+        "sent_at": comment.sent_at,
     }
 
 
@@ -610,6 +620,7 @@ def _blank(configured: bool, *, timezone: str, now: datetime, **more: Any) -> di
         "plan": None,
         "report": None,
         "comments": {target: [] for target in COMMENT_TARGETS},
+        "live": True,
         "csrf": None,
         "refresh_seconds": None,
         "timezone": timezone,
@@ -647,6 +658,7 @@ async def assignment(request: Request, person: Person) -> JSONResponse:
             "plan": _plan(item, now=now),
             "report": _report(item, now=now),
             "comments": _comments(item, person.id),
+            "live": item.live,
             "csrf": csrf,
             "refresh_seconds": am.REFRESH_S if item.state == "in_progress" else None,
             "timezone": timezone,
@@ -670,30 +682,45 @@ def _line_no(fields: dict[str, Any]) -> int:
         return 0
 
 
-def _checked(request: Request, person: Person, fields: dict[str, Any]) -> JSONResponse | str:
-    """The target of a write, or the refusal of the checks of every write."""
+def _write_ok(request: Request, person: Person, fields: dict[str, Any]) -> JSONResponse | None:
+    """The refusal of the checks of every write, or None when they pass."""
     assignment_id = int(request.path_params["id"])
     if not _csrf_valid(person.id, comments_scope(assignment_id), _field(fields, "csrf")):
         return _refused(403)
     if not _origin_ok(request):
         return _refused(403)
+    return None
+
+
+def _checked(request: Request, person: Person, fields: dict[str, Any]) -> JSONResponse | str:
+    """The target of a write, or the refusal of the checks of every write."""
+    refused = _write_ok(request, person, fields)
+    if refused is not None:
+        return refused
     target = _field(fields, "target") or "definition"
     return target if target in COMMENT_TARGETS else _bad(BAD_TARGET)
 
 
 def _written(
-    written: am.Written | None, *, anchor: str, write: str, kind: str = "assignment"
+    written: am.Written | None,
+    *,
+    anchor: str,
+    write: str,
+    kind: str = "assignment",
+    **more: Any,
 ) -> JSONResponse:
     """The answer of the manager, as the page reads it. ``write`` is what the
-    person did: ``add``, ``edit``, or ``delete``. A row of another person is
-    404, and a refusal is 400 with what the manager said."""
+    person did: ``add``, ``edit``, ``delete``, ``live``, or ``send``. A row of
+    another person is 404, and a refusal is 400 with what the manager said.
+    ``more`` holds the fields of one write, such as the value of the
+    checkbox."""
     if written is not None and written.status == 404:
         return _not_found()
     if written is None or not written.ok:
         reason = written.error if written is not None else "the manager did not answer"
         return _bad(reason or "The manager refused the comment.")
     logger.info({"message": "viewer comment", "kind": kind, "write": write})
-    return _answer({"ok": True, "anchor": anchor})
+    return _answer({"ok": True, "anchor": anchor, **more})
 
 
 async def add_comment(request: Request, person: Person) -> JSONResponse:
@@ -769,6 +796,51 @@ async def delete_comment(request: Request, person: Person) -> JSONResponse:
         int(request.path_params["cid"]),
     )
     return _written(written, anchor=TARGET_SECTION[target], write="delete")
+
+
+async def set_live(request: Request, person: Person) -> JSONResponse:
+    """The checkbox "Joshua edits live" of the person on this run.
+
+    The checks are those of every write. The body is ``{csrf, live}``, and a
+    ``live`` that is not true or false is 400. With ``live`` false the
+    two-minute timer of the manager sends no comment of this run, and
+    :func:`send_comments` sends them. With ``live`` true again, the comments
+    that no event holds start the wait of their event."""
+    client = am.from_env(os.environ)
+    if client is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    refused = _write_ok(request, person, fields)
+    if refused is not None:
+        return refused
+    value = fields.get("live")
+    if not isinstance(value, bool):
+        return _bad(BAD_LIVE)
+    written = await client.set_comments_live(person.id, int(request.path_params["id"]), value)
+    return _written(written, anchor="", write="live", live=value)
+
+
+async def send_comments(request: Request, person: Person) -> JSONResponse:
+    """The control "Send my comments to Joshua": send the comments of the
+    person on this run that no event holds, as one event, at once.
+
+    The checks are those of every write. The open wait of the run is
+    cancelled, so the comments of that wait go in this one event and no
+    comment goes twice. The page reads itself again for the answer of
+    Joshua."""
+    client = am.from_env(os.environ)
+    if client is None:
+        return _not_found()
+    fields = await _fields(request)
+    if fields is None:
+        return _bad(NOT_JSON)
+    refused = _write_ok(request, person, fields)
+    if refused is not None:
+        return refused
+    written = await client.send_comments(person.id, int(request.path_params["id"]))
+    return _written(written, anchor="", write="send")
 
 
 # -- the saved assignments --------------------------------------------------

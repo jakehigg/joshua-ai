@@ -65,6 +65,7 @@ const DOC: DocumentData = {
   lines: ["Food and music for twenty people.", "", "- Order the food"],
   preamble: ["---", "title: Party plan", "kind: plan", "---"],
   comments: [COMMENT],
+  live: true,
   versions: [
     { sha: "aaaaaaaabbbb", when: "2026-11-09T15:00:00+00:00", message: "write_document: party" },
     { sha: "ccccccccdddd", when: "2026-11-08T15:00:00+00:00", message: "write_document: party" },

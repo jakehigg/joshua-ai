@@ -991,6 +991,18 @@ the person does not read, `403` for a wrong token or a cross-site origin,
 and `503 {"error": "Joshua is unreachable: the comments stay unsent."}` when
 the event did not go, which leaves every comment unsent. A comment that no
 control sends goes two minutes after it was written, from the same sender.
+`POST /api/v1/documents/{owner}/{slug}/comments/live` is the checkbox
+`Joshua edits live` of the signed-in person on that document: the body is
+`{"csrf", "live"}`, and the answer is
+`{"ok": true, "live": bool, "comments": [...]}`. A `live` that is not true
+or false is `400 {"error": "live is true or false."}`. With `live` false the
+two-minute timer sends no comment of that person on that document, and the
+control above sends them. With `live` true again, the comments that no event
+holds go two minutes later. The gateway keeps the box in
+`documents/.viewer/live.json`, and a file it could not write is
+`503 {"error": "The setting was not saved. Try it again."}`.
+`GET /api/v1/documents/{owner}/{slug}` carries the box as `live`.
+
 Each comment of `GET /api/v1/documents/{owner}/{slug}` carries `sent_at`,
 the time an event held it, and `read_at`, the time Joshua read it:
 `document_comments` gave it to Joshua, or a resolution closed it. Both are
@@ -1112,13 +1124,15 @@ true and its profile runs. [assignments.md](assignments.md) has the tools.
 | `GET /readyz` | open | | `{"ok", "database", "channels", "people", "draft", "running", "waiting", "paused_limits"}`: booleans and counts only. `503` when the database does not answer. |
 | `ANY /mcp` | a bearer in `ASSIGNMENTS_TOKENS` or `ADDON_TOKEN` | MCP over streamable HTTP | the eighteen tools. `start_assignment` takes a slot at once or is refused with the reason `busy`; there is no queue. A refusal of `start_assignment` has `reason`, `message`, and `hint`, and where it applies `retry_after_s`, `running` (`{"id", "title"}`; another person's run has a null id), or `drafts`. A spec alone is refused as `drafts_open` while the person has drafts, unless `new` is true. `start_assignment(rerun=N, note)` starts a new run with the spec of the ended assignment N, with `parent_id` N; a draft is `is_a_draft`. `resolve_comment` takes `applied`, the references of what changed, and is refused as `nothing_applied` without one. `resolve_comments` takes a list of `{comment_id, resolution, applied}` and resolves all of them in one write, or none: an id that is no open comment of the person refuses the call and the message names it. `cancel_assignment` returns when the slot is free. `delete_assignment` hides a draft, and `restore_assignment` brings it back. `grant_repo` and `provide_file` answer a request of a worker for a repository or a file. `401` for a missing or wrong bearer, and for a fleet token. |
 | `GET /v1/assignments?person=&state=&limit=` | `assignments.read_callers` (default `viewer`) | none | `{"items": [item, ...]}`, the newest first. Each item has the counts, the state, `lede`, `next_step`, `open_question`, and `open_request` (`{"kind", "ref", "reason"}` or null). `state` is `draft`, `in_progress`, or `completed`. `limit` 1 to 200, default 50. |
-| `GET /v1/assignments/{id}?person=` | the same | none | one assignment: item plus spec, definition, comments, open_comments, plan, report, outputs, checkpoints (newest first, at most 200), summary, follow-ups, answer, error, granted_repos, inbox |
+| `GET /v1/assignments/{id}?person=` | the same | none | one assignment: item plus spec, definition, comments, open_comments, live (the checkbox `Joshua edits live` of `person` on that run), plan, report, outputs, checkpoints (newest first, at most 200), summary, follow-ups, answer, error, granted_repos, inbox |
 | `GET /v1/saved?person=` | the same | none | `{"items": [saved_item, ...]}`, the newest first, each with `open_comments` |
 | `GET /v1/saved/{id}?person=` | the same | none | one saved assignment plus `definition`, `comments`, and `runs_list` (newest first, at most 50; a draft is not a run) |
-| `GET /v1/assignments/{id}/comments?person=`, `GET /v1/saved/{id}/comments?person=` | the same | none | `{"items": [comment, ...]}`, the oldest first. Each comment has `target`, `line_now`, and `stale`, computed against the text of its target. |
+| `GET /v1/assignments/{id}/comments?person=`, `GET /v1/saved/{id}/comments?person=` | the same | none | `{"items": [comment, ...]}`, the oldest first. Each comment has `target`, `line_now`, and `stale`, computed against the text of its target, and `sent_at`, the time an event held it, or null. |
 | `POST /v1/assignments/{id}/comments?person=`, `POST /v1/saved/{id}/comments?person=` | the same | `{"line_no", "line_text", "body"}`, and `target` (`definition`, the default, `plan`, or `report`; a saved assignment takes `definition` only) | `201` and the comment, written as `person`, on the line nearest to `line_no` that holds `line_text`. `400` for a bad value or target, `409` past 200 open comments and `409` when no line holds `line_text` any more. A comment on the plan or the report of a completed assignment goes to channels `POST /v1/events` as one event for the comments of two minutes. |
 | `PATCH /v1/assignments/{id}/comments/{comment_id}?person=`, `PATCH /v1/saved/{id}/comments/{comment_id}?person=` | the same | `{"body"}` | `200` and the comment, with the body written again and `edited_at` set. It keeps its id, its target, and its `line_text`, and goes on the line that holds that text. `400` for a bad body, `409` for a resolved comment and when no line holds `line_text` any more. |
 | `DELETE /v1/assignments/{id}/comments/{comment_id}?person=`, `DELETE /v1/saved/{id}/comments/{comment_id}?person=` | the same | none | `204`. A resolved comment goes with its resolution. Only a comment of `person`: another person's is `404`. |
+| `POST /v1/assignments/{id}/comments/live?person=` | the same | `{"live"}` | `{"ok": true, "live": bool}`: the checkbox `Joshua edits live` of `person` on that run, in `assignments.comment_live`. With it false the two-minute timer sends no comment of the run. With it true again, the comments that no event holds go two minutes later. `400` for a `live` that is not true or false, `403` for a run of another person's workspace, `404` for another person's run. |
+| `POST /v1/assignments/{id}/comments/send?person=` | the same | empty | `{"ok": true, "sent": n}`: one event with the comments of the run that no event holds, at once, whether Joshua edits live or not. The open wait of the run is cancelled, so no comment goes twice. `sent` is how many comments the event held, and `0` when nothing went. |
 
 The read API takes only the fleet token of an identity in
 `assignments.read_callers`, compared with its `JOSHUA_TOKEN_<NAME>`. A

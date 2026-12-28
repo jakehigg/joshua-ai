@@ -6,6 +6,24 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **You choose whether Joshua edits a document while you comment.** Two
+  minutes after each comment, the comments of a document went to Joshua, so
+  Joshua wrote the document while you were still commenting. The head of a
+  document page now has the checkbox `Joshua edits live`. It is on, and on is
+  what Joshua does today. Turn it off to write every comment first: the timer
+  sends nothing of yours on that document, your comments stay open and
+  unsent, the page says how many are unsent, and the button reads
+  `Send my comments to Joshua`. One click sends every unsent comment of yours
+  as one event. Turn the box on again and the comments that no event holds go
+  two minutes later. The box is yours on that one document: another person on
+  the same document keeps their own. The state of the turn reads as it does
+  now: `It is Joshua's turn`, `Joshua is reading`, `Joshua is done`. The page
+  of a run of an assignment has the same two controls, for the comments on its
+  plan and its report. The gateway keeps each box of a document in
+  `documents/.viewer/live.json`, and the assignments container keeps each box
+  of a run in the new table `assignments.comment_live`, which it makes at
+  start. See [documents.md](documents.md#joshua-edits-live) and
+  [assignments.md](assignments.md#comments-on-a-plan-or-a-report).
 - **A comment stays on the line you picked.** A comment held the number of its
   line, so a write of Joshua that added or removed lines above it left it on
   another line, with a `line changed` mark. A comment now holds the text of
