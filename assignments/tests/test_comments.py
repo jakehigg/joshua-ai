@@ -397,6 +397,131 @@ async def test_assignment_comments_and_resolve_comment(app, store, parents) -> N
     assert store.comment_rows[first["id"]]["resolution"] == "Renamed it."
 
 
+async def _three(app, base: str, lines: list[str]) -> list[int]:
+    """Three open comments of alex on the first line of ``base``."""
+    return [(await post(app, base, 1, lines[0], f"Change {n}.")).json()["id"] for n in (1, 2, 3)]
+
+
+async def test_resolve_comments_resolves_a_batch_in_one_call(app, store, parents) -> None:
+    base, lines = parents["saved"]
+    ids = await _three(app, base, lines)
+    later = (await post(app, base, 1, lines[0], "Later.")).json()["id"]
+    async with mcp_session(app) as session:
+        done = payload(
+            await session.call_tool(
+                "resolve_comments",
+                {
+                    "resolutions": [
+                        {
+                            "comment_id": cid,
+                            "resolution": f"Did  {cid}.",
+                            "applied": ["saved docs"],
+                        }
+                        for cid in ids
+                    ]
+                },
+            )
+        )
+        left = payload(await session.call_tool("assignment_comments", {"saved": "docs"}))
+    assert done["resolved"] == ids and done["open"] == 1
+    assert done["status"] == "resolved" and done["message"] == "3 comments are resolved."
+    assert [c["id"] for c in left["comments"]] == [later]
+    assert [store.comment_rows[cid]["resolution"] for cid in ids] == [f"Did {cid}." for cid in ids]
+    assert [store.comment_rows[cid]["applied"] for cid in ids] == [["saved docs"]] * 3
+    assert "resolve_comments([{comment_id, resolution, applied}])" in left["message"]
+
+
+@pytest.mark.parametrize(
+    ("bad", "reason", "says"),
+    [
+        ("unknown", "not_found", "there is no comment {id}"),
+        ("done", "resolved", "comment {id} is already resolved"),
+    ],
+)
+async def test_a_batch_with_one_bad_id_resolves_nothing(
+    app, store, parents, bad, reason, says
+) -> None:
+    base, lines = parents["saved"]
+    ids = await _three(app, base, lines)
+    if bad == "unknown":
+        bad_id = max(store.comment_rows) + 10
+    else:
+        bad_id = ids[1]
+        await get_manager().resolve_comment("alex", bad_id, "Done.", ["task 1"])
+    async with mcp_session(app) as session:
+        got = payload(
+            await session.call_tool(
+                "resolve_comments",
+                {
+                    "resolutions": [
+                        {"comment_id": cid, "resolution": "Did it.", "applied": ["saved docs"]}
+                        for cid in (ids[0], bad_id, ids[2])
+                    ]
+                },
+            )
+        )
+    assert got["reason"] == reason
+    assert got["message"] == f"nothing is resolved: {says.format(id=bad_id)}"
+    assert store.comment_rows[ids[0]]["resolved_at"] is None
+    assert store.comment_rows[ids[2]]["resolved_at"] is None
+
+
+@pytest.mark.parametrize(
+    "resolutions",
+    [
+        [],
+        [{"resolution": "Did it.", "applied": ["task 1"]}],
+        [{"comment_id": 1, "applied": ["task 1"]}],
+        [{"comment_id": 1, "resolution": "Did it."}],
+        [{"comment_id": 1, "resolution": "Did it.", "applied": []}],
+        [{"comment_id": 1, "resolution": "Did it.", "applied": ["nothing"]}],
+    ],
+)
+async def test_a_batch_refuses_resolutions_that_are_not_a_list_of_id_and_line(
+    app, store, parents, resolutions
+) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    items = [{**item, "comment_id": cid} if "comment_id" in item else item for item in resolutions]
+    async with mcp_session(app) as session:
+        got = payload(await session.call_tool("resolve_comments", {"resolutions": items}))
+    assert got["status"] == "rejected"
+    assert got["reason"] in ("invalid_arguments", "nothing_applied")
+    # The tool schema refuses resolutions that are no list at all.
+    not_a_list = await get_manager().resolve_comments("alex", "x")
+    assert not_a_list["reason"] == "invalid_arguments"
+    assert store.comment_rows[cid]["resolved_at"] is None
+
+
+async def test_a_batch_names_a_comment_once(app, store, parents) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    twice = [{"comment_id": cid, "resolution": "Did it.", "applied": ["saved docs"]}] * 2
+    async with mcp_session(app) as session:
+        got = payload(await session.call_tool("resolve_comments", {"resolutions": twice}))
+    assert got["reason"] == "invalid_arguments"
+    assert got["message"] == f"comment {cid} is in resolutions two times"
+    assert store.comment_rows[cid]["resolved_at"] is None
+
+
+async def test_a_batch_does_not_reach_the_comments_of_another_person(app, store, parents) -> None:
+    base, lines = parents["saved"]
+    cid = (await post(app, base, 1, lines[0])).json()["id"]
+    async with mcp_session(app, token=MIA) as session:
+        got = payload(
+            await session.call_tool(
+                "resolve_comments",
+                {
+                    "resolutions": [
+                        {"comment_id": cid, "resolution": "Did it.", "applied": ["saved docs"]}
+                    ]
+                },
+            )
+        )
+    assert got["reason"] == "not_found"
+    assert store.comment_rows[cid]["resolved_at"] is None
+
+
 async def test_assignment_comments_of_a_run(app, store, parents) -> None:
     base, lines = parents["assignment"]
     await post(app, base, 1, lines[0])

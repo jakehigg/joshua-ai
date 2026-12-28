@@ -301,7 +301,8 @@ TOOLS = [
         name="resolve_document_comment",
         description=(
             "Resolve one comment on a document after you applied it, with one line "
-            "that says what you did."
+            "that says what you did. For more than one comment, call "
+            "resolve_document_comments once with all of them."
         ),
         input_schema={
             "type": "object",
@@ -311,6 +312,39 @@ TOOLS = [
                 "resolution": {"type": "string"},
             },
             "required": ["path", "id", "resolution"],
+        },
+    ),
+    types.Tool(
+        name="resolve_document_comments",
+        description=(
+            "Resolve every comment of a batch you applied on one document, in one call "
+            "and one version: resolutions holds one {id, resolution} for each comment, "
+            "with one line that says what you did. Either all of them are resolved or "
+            "none is: an id that is not on the document, and a comment that is resolved "
+            "already, refuse the whole call and name each bad id. Returns the ids it "
+            "resolved and how many comments are still open."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": _PATH,
+                "resolutions": {
+                    "type": "array",
+                    "description": "one {id, resolution} for each comment you applied",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "resolution": {
+                                "type": "string",
+                                "description": "one line on what you did",
+                            },
+                        },
+                        "required": ["id", "resolution"],
+                    },
+                },
+            },
+            "required": ["path", "resolutions"],
         },
     ),
 ]
@@ -906,11 +940,69 @@ def _resolve_document_comment(req: Request, args: dict[str, Any]) -> dict[str, A
     if comment.resolved_at is not None:
         raise DocumentError(f"comment {wanted} is resolved already")
     comments_file = docstore.comments_path(found)
-    store.set_resolution(comments_file, comment.id, resolution, _stamp(_now()))
+    store.set_resolution(comments_file, {comment.id: resolution}, _stamp(_now()))
     _ensure_root(req.root_dir)
     _commit(req.root_dir, [comments_file], f"resolve_document_comment: {doc.rel}")
     still_open = sum(1 for c in comments if c.resolved_at is None) - 1
     return {"path": doc.path, "id": comment.id, "open": still_open}
+
+
+def _resolutions_of(value: Any) -> dict[str, str]:
+    """The ``resolutions`` of a batch as the id of each comment to its line.
+
+    The order is the order of the call, and an id that comes two times is
+    refused: one comment, one resolution.
+    """
+    if not isinstance(value, list) or not value:
+        raise DocumentError(
+            "resolutions is a list of {id, resolution}, one for each comment you applied"
+        )
+    out: dict[str, str] = {}
+    for item in value:
+        if not isinstance(item, dict) or item.get("id") is None:
+            raise DocumentError("each item of resolutions is an object with id and resolution")
+        wanted = str(item["id"])
+        if wanted in out:
+            raise DocumentError(f"comment {wanted} is in resolutions two times")
+        line = store.one_line(
+            item.get("resolution"), "resolution", store.MAX_RESOLUTION, required=True
+        )
+        out[wanted] = line or ""
+    return out
+
+
+def _resolve_document_comments(req: Request, args: dict[str, Any]) -> dict[str, Any]:
+    """Resolve a batch of comments on one document, in one write and one commit.
+
+    Every comment of the batch is open, or nothing is resolved: the refusal
+    names each id that the document does not hold and each one that is
+    resolved already.
+    """
+    doc, found = _existing(req, args.get("path"))
+    resolutions = _resolutions_of(args.get("resolutions"))
+    comments = docstore.read_comments(found)
+    by_id = {str(c.id): c for c in comments}
+    problems = [
+        f"no comment {wanted} on this document"
+        if wanted not in by_id
+        else f"comment {wanted} is resolved already"
+        for wanted in resolutions
+        if wanted not in by_id or by_id[wanted].resolved_at is not None
+    ]
+    if problems:
+        raise DocumentError(f"nothing is resolved: {'; '.join(problems)}")
+    comments_file = docstore.comments_path(found)
+    store.set_resolution(comments_file, resolutions, _stamp(_now()))
+    _ensure_root(req.root_dir)
+    _commit(
+        req.root_dir, [comments_file], f"resolve_document_comments: {doc.rel} ({len(resolutions)})"
+    )
+    still_open = sum(1 for c in comments if c.resolved_at is None) - len(resolutions)
+    return {
+        "path": doc.path,
+        "resolved": [by_id[wanted].id for wanted in resolutions],
+        "open": still_open,
+    }
 
 
 _HANDLERS: dict[str, Callable[[Request, dict[str, Any]], Any]] = {
@@ -924,6 +1016,7 @@ _HANDLERS: dict[str, Callable[[Request, dict[str, Any]], Any]] = {
     "trash_document": _trash_document,
     "document_comments": _document_comments,
     "resolve_document_comment": _resolve_document_comment,
+    "resolve_document_comments": _resolve_document_comments,
 }
 
 

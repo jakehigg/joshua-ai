@@ -443,6 +443,7 @@ def test_the_documents_skill_says_what_a_document_is_and_how_to_keep_it() -> Non
         "the viewer, Documents, and the path",
         "`document_comments(path)`",
         "`line_now`",
+        "`resolve_document_comments(path, resolutions)`",
         "`resolve_document_comment(path, id, resolution)`",
         "`promote_document(path, wiki_path, markdown)`",
         "in one\nentry",

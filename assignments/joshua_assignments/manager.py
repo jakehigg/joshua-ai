@@ -1228,8 +1228,9 @@ class Manager:
                     "Apply each comment on the plan to the document or the tasks it concerns."
                 )
         hows.append(
-            "Then call resolve_comment(comment_id, resolution, applied) for each, with "
-            "applied the references of what you changed."
+            "Then resolve every comment you applied in one call: "
+            "resolve_comments([{comment_id, resolution, applied}]), with applied the "
+            "references of what you changed. resolve_comment resolves a single comment."
         )
         return " ".join(hows)
 
@@ -1278,6 +1279,76 @@ class Manager:
             "resolution": text,
             "applied": refs,
             "message": f"Comment {comment_id} is resolved.",
+        }
+
+    async def resolve_comments(self, person: str, resolutions: Any) -> dict[str, Any]:
+        """Mark a batch of open comments of ``person`` resolved, in one write.
+
+        ``resolutions`` is a list of ``{comment_id, resolution, applied}``,
+        one for each comment. Either every comment is resolved, or none is:
+        the refusal names each id that is no comment of the person and each
+        one that is resolved already.
+        """
+        items: list[tuple[int, str, list[str]]] = []
+        if not isinstance(resolutions, list) or not resolutions:
+            return rejected(
+                "invalid_arguments",
+                "resolutions is a list of {comment_id, resolution, applied}, one for each comment",
+            )
+        for item in resolutions:
+            if not isinstance(item, dict):
+                return rejected(
+                    "invalid_arguments",
+                    "each item of resolutions is an object with comment_id, resolution, "
+                    "and applied",
+                )
+            comment_id = item.get("comment_id")
+            if isinstance(comment_id, bool) or not isinstance(comment_id, int):
+                return rejected("invalid_arguments", "comment_id is a number")
+            if any(comment_id == done for done, _, _ in items):
+                return rejected(
+                    "invalid_arguments", f"comment {comment_id} is in resolutions two times"
+                )
+            try:
+                text = resolution_text(item.get("resolution"))
+                refs = applied_refs(item.get("applied"))
+            except NothingApplied as exc:
+                return rejected(
+                    "nothing_applied",
+                    f"comment {comment_id}: {exc}",
+                    hint="Make the changes first, then resolve the comments with what you changed.",
+                )
+            except CommentRefused as exc:
+                return rejected("invalid_arguments", f"comment {comment_id}: {exc}")
+            items.append((comment_id, text, refs))
+
+        unknown: list[str] = []
+        done: list[str] = []
+        for comment_id, _, _ in items:
+            current = await self.store.get_comment(person, comment_id)
+            if current is None:
+                unknown.append(f"there is no comment {comment_id}")
+            elif current.get("resolved_at") is not None:
+                done.append(f"comment {comment_id} is already resolved")
+        if unknown or done:
+            return rejected(
+                "not_found" if unknown else "resolved",
+                f"nothing is resolved: {'; '.join([*unknown, *done])}",
+            )
+        result = await self.store.resolve_comments(person, items)
+        if result is None:
+            return rejected(
+                "resolved", "nothing is resolved: one of the comments is already resolved"
+            )
+        rows, still_open = result
+        logger.info({"message": "comments resolved", "person": person, "comments": len(rows)})
+        count = len(rows)
+        word = "comment is" if count == 1 else "comments are"
+        return {
+            "resolved": [int(row["id"]) for row in rows],
+            "status": "resolved",
+            "open": still_open,
+            "message": f"{count} {word} resolved.",
         }
 
     async def _names(self, rows: list[dict[str, Any]]) -> dict[int, str]:

@@ -192,10 +192,11 @@ You comment on a document in the viewer, part by part:
 4. Click `Tell Joshua I am done`, at the head of the page.
 
 Joshua reads the open comments, changes the document, answers each question,
-and resolves each comment with one line that says what it did. The resolved
-comment moves to the `resolved` fold of the page, with that line. A comment
-that holds a question comes back as an answer, in the resolution and in the
-reply, and not as an edit. Joshua also tells you where to look.
+and resolves the whole batch in one call, with one line for each comment that
+says what it did. The resolved comment moves to the `resolved` fold of the
+page, with that line. A comment that holds a question comes back as an
+answer, in the resolution and in the reply, and not as an edit. Joshua also
+tells you where to look.
 
 ### Tell Joshua I am done
 
@@ -246,7 +247,9 @@ it. `/data/documents` is a git repository of its own, and each write is one
 commit by Joshua. The message of an edit says what it changed, such as
 `edit_document: alex/party.md (2 replacements)`, and the message of
 a write of the frontmatter alone names the fields, such as
-`write_document: alex/party.md (set title)`. A comment is a commit too.
+`write_document: alex/party.md (set title)`. A comment is a commit too, and
+a batch of resolutions is one commit that names how many comments it closed,
+such as `resolve_document_comments: alex/party.md (3)`.
 
 In the viewer, the `Versions` fold of a document lists its versions, the
 newest first. Click one to read the document as it was. An old version is
@@ -332,6 +335,7 @@ The `documents` server gives Joshua these tools, for a member only:
 | `trash_document` | moves a document and its comments to `documents/.trash/` |
 | `document_comments` | gives the comments on a document |
 | `resolve_document_comment` | resolves one comment, with one line on what was done |
+| `resolve_document_comments` | resolves a batch of comments on one document in one call and one version, with one line for each. It resolves all of them or none: a bad id refuses the call and the message names it. |
 
 There is no tool to read a trashed document. To get one back, the operator
 moves it back from `documents/.trash/` with a shell.
