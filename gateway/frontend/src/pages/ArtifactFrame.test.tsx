@@ -2,6 +2,9 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ArtifactFrame, fitScale } from "./ArtifactFrame";
 
+// The source of the artifact, as its file holds it, frontmatter included.
+const SOURCE = ["---", "title: Mockup", "kind: artifact", "---", "<h1>Hi</h1>"].join("\n");
+
 // The panel is `panelWidth` wide. The document inside says how big it is.
 let panelWidth = 390;
 const observers: { callback: () => void; target: Element }[] = [];
@@ -32,6 +35,7 @@ function show(
       artifactUrl="/documents/alex/mockup/artifact"
       title="Mockup"
       scripts={scripts}
+      source={SOURCE}
       fullScreen={fullScreen}
     />,
   );
@@ -56,6 +60,7 @@ describe("the frame of an HTML document", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
   });
 
   it("computes the scale from the widths, and never above 1", () => {
@@ -195,6 +200,23 @@ describe("the frame of an HTML document", () => {
     const measured = show({ width: 792, height: 272 }, false, true);
     fireEvent.load(measured.frame);
     expect(measured.box.className).not.toContain("fills");
+  });
+
+  it("copies the source of the artifact from the bar, beside the ⓘ", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    const { frame } = show({ width: 390, height: 300 });
+    const button = screen.getByRole("button", { name: "Copy source" });
+    // The frame has an opaque origin and no clipboard, so the button is in the
+    // bar of the page, not in the frame.
+    expect(button.closest(".d-frame-bar")).not.toBeNull();
+    expect(frame.contentDocument?.querySelector("button")).toBeNull();
+
+    fireEvent.click(button);
+
+    expect(writeText).toHaveBeenCalledWith(SOURCE);
+    expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
   it("puts the note on scripts in the bar as an ⓘ, and nowhere as a line", () => {

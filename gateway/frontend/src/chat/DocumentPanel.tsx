@@ -14,9 +14,11 @@
 // and no srcdoc. The embed page has no app shell, no breadcrumb and no head
 // card: it is the body, with the `+` gutter for a comment per block and
 // highlighted code (a document that is mostly one code block shows the code
-// first, with a copy button). The status, the tags, the Source fold and the
-// Versions fold are in its closed Details fold, and `?rev=<sha>` opens an
-// older version. A comment made in the frame posts with the viewer's own CSRF
+// first, with a copy button). The status, the tags, the button that copies the
+// source of the document, the Source fold and the Versions fold are in its
+// closed Details fold, and `?rev=<sha>` opens an older version. An HTML
+// artifact carries that copy button in the bar of its frame, which the embed
+// page shows, so a reader of the panel copies the source from there. A comment made in the frame posts with the viewer's own CSRF
 // token, to the viewer's own origin, so it lands on the document with no work
 // here. The frame carries no `sandbox`: a sandbox would drop the cookie and
 // the token the comment form needs.

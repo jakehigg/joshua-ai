@@ -35,10 +35,15 @@
  *
  * The note on scripts is not a line of its own: the ⓘ of the bar carries it,
  * on the full page and in the chat artifact panel, so a reader of either one
- * sees whether the artifact runs code.
+ * sees whether the artifact runs code. Beside the ⓘ stands the button that
+ * copies the source of the artifact, frontmatter included (`ui/CopySource`).
+ * The frame has an opaque origin and no clipboard of its own, so the button is
+ * in this bar, which the page gives the text to, and never inside the frame.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+
+import CopySource from "../ui/CopySource";
 
 export type FitMode = "fit" | "actual";
 
@@ -76,11 +81,20 @@ interface Props {
   artifactUrl: string;
   title: string;
   scripts: boolean;
+  /** The source of the artifact, as the file holds it, for the copy button. */
+  source: string;
   /** Offer "Full screen" (the full page, which is not in a frame itself). */
   fullScreen?: boolean;
 }
 
-export function ArtifactFrame({ url, artifactUrl, title, scripts, fullScreen = false }: Props) {
+export function ArtifactFrame({
+  url,
+  artifactUrl,
+  title,
+  scripts,
+  source,
+  fullScreen = false,
+}: Props) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const innerObserver = useRef<ResizeObserver | null>(null);
@@ -171,6 +185,7 @@ export function ArtifactFrame({ url, artifactUrl, title, scripts, fullScreen = f
         <span className="d-info" role="img" aria-label={scriptsNote(scripts)} title={scriptsNote(scripts)}>
           ⓘ
         </span>
+        <CopySource text={source} className="d-copy" />
         {wide && !scripts && (
           <button type="button" className="d-fit" onClick={toggle} aria-pressed={mode === "fit"}>
             {mode === "fit" ? "Actual size" : "Fit width"}
