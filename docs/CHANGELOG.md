@@ -6,6 +6,20 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua no longer watches the usage limits of a project run.** Joshua
+  scheduled a usage guard for a running project about every 45 minutes, called
+  `check_limits`, and paused the run itself. Those turns burned millions of
+  tokens over a couple of days. A project run now guards its own limits: a
+  window at its ceiling pauses the run, the task that runs goes on, no next
+  task starts, and the run goes active again by itself after the window resets
+  and drops under its resume level. The prompt page of the developer skill
+  says so. Joshua schedules no limits check and no usage guard for a run,
+  resumes no run that paused for its limits, and answers a pause line or a
+  resume line with one short line to you. A pause that you asked for still
+  waits for you. `check_limits` stays for your own question about the
+  subscription. A limits stop of an assignment is unchanged and still needs
+  the scheduled "continue". See
+  [developer.md](developer.md#the-limits-of-a-project-run).
 - **You choose whether Joshua edits a document while you comment.** Two
   minutes after each comment, the comments of a document went to Joshua, so
   Joshua wrote the document while you were still commenting. The head of a

@@ -416,6 +416,32 @@ def test_the_developer_skill_states_the_flow_of_a_pull_request() -> None:
         assert words in page, words
 
 
+def test_the_developer_skill_says_a_run_guards_its_own_limits() -> None:
+    """The run pauses and resumes itself, so Joshua schedules no usage guard
+    for it and resumes no limits pause."""
+    page = (
+        Path(__file__).parents[1]
+        / "joshua_core"
+        / "prompts"
+        / "builtin"
+        / "skills"
+        / "developer.md"
+    ).read_text()
+    for words in (
+        "### A project run guards its own limits",
+        "A project run watches its own usage limits.",
+        "A window at its ceiling pauses the\nrun.",
+        "The run resumes\nitself after that window resets.",
+        "Schedule no limits check and no usage guard for a run.",
+        "Never call `resume_run` for a run that paused for its limits.",
+        "A pause line and a resume line from a run each need one short line to the\n"
+        "  person. Take no other action.",
+        "A pause that the person asked for waits for the person.",
+        "`check_limits` stays for a question from a person about the subscription.",
+    ):
+        assert words in page, words
+
+
 def test_the_documents_skill_says_what_a_document_is_and_how_to_keep_it() -> None:
     page = (
         Path(__file__).parents[1]

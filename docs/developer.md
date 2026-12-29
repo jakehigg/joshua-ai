@@ -38,6 +38,25 @@ the text says nothing of the private deployment side: no internal host,
 registry, repository path, or change number. It ends with the test result and
 what a reviewer should look at.
 
+## The limits of a project run
+
+A project run of the `developer` server guards its own usage limits. A window
+at its ceiling pauses the run: the task that runs goes on, and no next task
+starts. After that window resets, and once it is under its resume level, the
+run goes active again by itself. The chat gets one line at the pause and one
+at the resume.
+
+The prompt page tells Joshua what follows from that. Joshua schedules no
+limits check and no usage guard for a run, and calls `resume_run` for no run
+that paused for its limits. A pause line and a resume line each get one short
+line to you and no other action. A pause that you asked for waits for you,
+because the run never resumes that one itself. The `check_limits` tool stays
+for your own question about the subscription.
+
+An assignment is not a project run. A limits stop of an assignment still needs
+the scheduled "continue" of
+[assignments.md](assignments.md#the-budget-and-the-stop).
+
 ## How the pull request is opened
 
 Joshua opens the pull request with the tool of the forge, through the

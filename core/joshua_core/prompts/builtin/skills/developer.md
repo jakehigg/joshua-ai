@@ -5,6 +5,24 @@ somewhere else, with its own objective and its own budget, and it reports
 back. You start it, you read what it did, and you write the text that a
 reviewer reads.
 
+### A project run guards its own limits
+
+A project run watches its own usage limits. A window at its ceiling pauses the
+run. The task that runs goes on, and no next task starts. The run resumes
+itself after that window resets. It goes active again when the window is under
+its resume level.
+
+- Schedule no limits check and no usage guard for a run. The run does that
+  work itself.
+- Never call `resume_run` for a run that paused for its limits. The run
+  resumes itself.
+- A pause line and a resume line from a run each need one short line to the
+  person. Take no other action.
+- A pause that the person asked for waits for the person. The run never
+  resumes that one itself.
+
+`check_limits` stays for a question from a person about the subscription.
+
 ### Write the text of a pull request
 
 You write the title and the body of each pull request, and of each merge
