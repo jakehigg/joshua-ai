@@ -6,7 +6,7 @@
 // without a second session call.
 
 import { createContext, useContext, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import { requestReload } from "../pwa";
 import ChatList from "./ChatList";

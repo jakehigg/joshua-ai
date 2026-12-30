@@ -1,11 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentPanelProvider, useDocumentPanelState } from "./DocumentPanel";
 import { ItemPanel } from "./ItemPanel";
 import { useKeyboardFit } from "./viewport";
-
-const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 // A window of `width` px: a media query "(min-width: N px)" is true from N.
 function width(px: number) {
@@ -24,7 +22,7 @@ function items(open: boolean, collapsed = false) {
   function Panel() {
     const state = useDocumentPanelState();
     return (
-      <MemoryRouter future={FUTURE}>
+      <MemoryRouter>
         <DocumentPanelProvider panel={state}>
           <ItemPanel workspace="w1" refreshKey={0} open={open} collapsed={collapsed} onClose={vi.fn()} />
         </DocumentPanelProvider>

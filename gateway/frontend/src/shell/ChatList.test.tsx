@@ -1,11 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Workspace } from "../api/workspaces";
 import ChatList, { ALL_KEY } from "./ChatList";
-
-const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), {
@@ -47,7 +45,7 @@ const at = (id: string, hour: number, over: Partial<Workspace> = {}) =>
 function list(rows: Workspace[], at = "/chat/alex") {
   vi.stubGlobal("fetch", vi.fn(async () => json({ workspaces: rows })));
   render(
-    <MemoryRouter initialEntries={[at]} future={FUTURE}>
+    <MemoryRouter initialEntries={[at]}>
       <ChatList chatPath="/chat/alex" />
     </MemoryRouter>,
   );

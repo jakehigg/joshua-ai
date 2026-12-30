@@ -44,7 +44,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { ApiError, getJson } from "../api/client";
 import Blocks, { span, what, type DocBlock } from "../blocks/Blocks";

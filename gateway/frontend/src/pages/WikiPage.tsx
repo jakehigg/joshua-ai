@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 
 import { ApiError, postJson } from "../api/client";
 import Markdown, { wikiRewriter } from "../md/Markdown";

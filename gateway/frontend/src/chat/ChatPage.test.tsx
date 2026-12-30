@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionContext, type Session } from "../shell/Shell";
 import { ChatPage } from "./ChatPage";
@@ -13,9 +13,6 @@ vi.mock("./draft", () => ({
   clearDraft: vi.fn(async () => undefined),
   loadDraft: vi.fn(async () => null),
 }));
-
-// The v7 behavior the app turns on in main.tsx, so the router does not warn.
-const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 type Row = { id: number; role: string; text: string; status?: string; at?: string; turnId?: string };
 
@@ -115,7 +112,7 @@ function backend(
 function open(person = "alex", session: Session | null = null) {
   return render(
     <SessionContext.Provider value={session}>
-      <MemoryRouter initialEntries={[`/chat/${person}`]} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={[`/chat/${person}`]}>
         <Routes>
           <Route path="/chat/:person" element={<ChatPage />} />
         </Routes>
@@ -436,7 +433,7 @@ describe("ChatPage workspace", () => {
   it("passes the workspace to the history call and to the turn body", async () => {
     const { fetch, historyCalls, release } = backend(() => json({ messages: [], nextBefore: null }));
     render(
-      <MemoryRouter initialEntries={["/chat/alex"]} future={ROUTER_FUTURE}>
+      <MemoryRouter initialEntries={["/chat/alex"]}>
         <Routes>
           <Route path="/chat/:person" element={<ChatPage workspace="notes" />} />
         </Routes>

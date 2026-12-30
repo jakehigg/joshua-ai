@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 
 import Icon from "./Icon";
 import { SEARCH_ICON } from "./sections";

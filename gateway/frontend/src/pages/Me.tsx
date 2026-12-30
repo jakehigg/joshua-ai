@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import { ApiError, getJson, type Person } from "../api/client";
 import { byActivity, changeWorkspace, linkOf, type Workspace } from "../api/workspaces";

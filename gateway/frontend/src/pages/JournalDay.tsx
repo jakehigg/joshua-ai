@@ -8,7 +8,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router";
 
 import { ApiError, getJson } from "../api/client";
 import Entry, { dayLabel, monthLabel, type JournalEntry } from "../journal/Entry";

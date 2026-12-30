@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import { ApiError, getJson } from "../api/client";
 import type { SavedList, SavedRow } from "../assignments/data";

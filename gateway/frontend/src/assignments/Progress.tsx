@@ -7,7 +7,7 @@
  * page of a document. Any other reference shows as code.
  */
 
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import type { Checkpoint, Notice as NoticeData, Output } from "./data";
 

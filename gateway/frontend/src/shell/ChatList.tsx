@@ -34,7 +34,7 @@
 // so the button goes to the chat with `?new=1` (ChatPage.tsx).
 
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router";
 
 import { byActivity, linkOf, refLinkOf, type Workspace } from "../api/workspaces";
 import { SharedMark } from "../chat/SharedMark";
