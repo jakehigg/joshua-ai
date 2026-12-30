@@ -6,6 +6,15 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **No scroll bar stands where nothing scrolls.** A desktop that always shows
+  its scroll bars showed four grey tracks on a workspace page: the navigation
+  at the left, the conversation, the items at the right, and the empty message
+  box. The message box grows with your text, and it shows a scroll bar only
+  past five lines, where it stops growing. Every other box shows a thin bar
+  only when its content is taller than the box, and the bar shows its thumb
+  while the pointer is over the box or the focus is in it. Each box still
+  scrolls with the wheel, the trackpad and the keyboard, and a phone is
+  unchanged.
 - **The lock holds newer `filelock`, `certifi` and `urllib3`.** The images
   build with `filelock` 4.7.0, `certifi` 2026.11.20 and `urllib3` 2.8.1. Each
   of the three reaches Joshua through another package, so nothing you do with

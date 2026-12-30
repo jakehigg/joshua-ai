@@ -208,6 +208,10 @@ export function Composer({ onSend, maxFileBytes, draft = null, onDraft }: Props)
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // The box grows with its text, so its own text never overflows: it shows
+    // no scroll bar. Only past MAX_ROWS rows, where the CSS max-height stops
+    // the growth, does the text need one.
+    el.style.overflowY = "hidden";
     // Empty: no inline height, so the CSS one-line height holds. Otherwise
     // the text height; the CSS max-height stops it at MAX_ROWS rows.
     if (text === "") {
@@ -216,6 +220,7 @@ export function Composer({ onSend, maxFileBytes, draft = null, onDraft }: Props)
     }
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    if (el.scrollHeight > el.clientHeight) el.style.overflowY = "auto";
   }, [text]);
 
   const submit = () => {

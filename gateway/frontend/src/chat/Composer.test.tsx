@@ -103,6 +103,25 @@ describe("Composer", () => {
     expect(box.style.height).toBe("");
   });
 
+  it("shows a scroll bar only once the box stops growing", () => {
+    const { box } = setup();
+    // Empty, and one line: nothing to scroll.
+    expect(box.style.overflowY).toBe("hidden");
+    // The box grew to the height of its text, so every line is in view.
+    Object.defineProperty(box, "scrollHeight", { value: 96, configurable: true });
+    Object.defineProperty(box, "clientHeight", { value: 96, configurable: true });
+    fireEvent.change(box, { target: { value: "a\nb\nc" } });
+    expect(box.style.overflowY).toBe("hidden");
+    // Past MAX_ROWS rows the max-height of the CSS stops the growth, so the
+    // text is taller than the box and the box scrolls.
+    Object.defineProperty(box, "clientHeight", { value: 88, configurable: true });
+    fireEvent.change(box, { target: { value: "a\nb\nc\nd\ne\nf" } });
+    expect(box.style.overflowY).toBe("auto");
+    // Emptied again: one line, and no bar.
+    fireEvent.change(box, { target: { value: "" } });
+    expect(box.style.overflowY).toBe("hidden");
+  });
+
   it("does not send empty or blank text", () => {
     const { onSend, box, send } = setup();
     expect(send.disabled).toBe(true);
