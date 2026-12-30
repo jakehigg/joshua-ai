@@ -1523,37 +1523,56 @@ class ConversationManager:
                         **metrics,
                     },
                 )
-                if isinstance(result.usage, dict):
-                    await record_usage(
-                        self._repo,
-                        "chat",
-                        [Usage.from_sdk(result.usage)],
-                        model=resolved.model,
-                        endpoint=resolved.endpoint,
-                        person_id=turn_person_id,
-                        conversation_id=conversation.id,
-                        ref=f"transcript:{transcript_id}" if transcript_id is not None else None,
+                # The reply is stored, so the turn is done. What follows is the
+                # bookkeeping of the turn, and a failure there never fails it:
+                # a turn whose reply is stored never gives the words of the
+                # person back as a dropped message of its thread
+                # (``turns.py`` ``_run_held``), and never ends its stream with
+                # an error under a reply the person is reading.
+                try:
+                    if isinstance(result.usage, dict):
+                        await record_usage(
+                            self._repo,
+                            "chat",
+                            [Usage.from_sdk(result.usage)],
+                            model=resolved.model,
+                            endpoint=resolved.endpoint,
+                            person_id=turn_person_id,
+                            conversation_id=conversation.id,
+                            ref=f"transcript:{transcript_id}"
+                            if transcript_id is not None
+                            else None,
+                        )
+                    logger.info(
+                        {
+                            "message": "turn done",
+                            "conversation_id": conversation.id,
+                            "status": "failed" if result.is_error else "ok",
+                            **metrics,
+                        }
                     )
-                logger.info(
-                    {
-                        "message": "turn done",
-                        "conversation_id": conversation.id,
-                        "status": "failed" if result.is_error else "ok",
-                        **metrics,
-                    }
-                )
-                if not result.is_error:
-                    for settle in ctx.after_turn:
-                        try:
-                            await settle()
-                        except Exception as e:  # noqa: BLE001 — a settle never fails a turn
-                            logger.warning({"message": "after-turn step failed", "error": str(e)})
-                # A failed turn passes the cap too: a session that is too
-                # large fails each turn after it, so it must end all the same.
-                await self._apply_context_cap(mc, channel, result)
-                await self._check_mcp_failed(mc)
-                if go_on:
-                    self._continue_later(channel, conversation, mc, turn_person_id)
+                    if not result.is_error:
+                        for settle in ctx.after_turn:
+                            try:
+                                await settle()
+                            except Exception as e:  # noqa: BLE001 — a settle never fails a turn
+                                logger.warning(
+                                    {"message": "after-turn step failed", "error": str(e)}
+                                )
+                    # A failed turn passes the cap too: a session that is too
+                    # large fails each turn after it, so it must end all the same.
+                    await self._apply_context_cap(mc, channel, result)
+                    await self._check_mcp_failed(mc)
+                    if go_on:
+                        self._continue_later(channel, conversation, mc, turn_person_id)
+                except Exception as e:  # noqa: BLE001 — the reply is already stored
+                    logger.error(
+                        {
+                            "message": "a step after the reply of a turn failed",
+                            "conversation_id": conversation.id,
+                            "error": str(e),
+                        }
+                    )
                 return result
         except _StaleSession:
             handoff = mc.handoff_task

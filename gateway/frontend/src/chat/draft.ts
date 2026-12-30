@@ -5,8 +5,12 @@
 // a send. send() in useTurn.ts saves the text and the file here before the
 // request starts, and clears them when the `accepted` frame comes (the turn
 // is then Joshua's) or when Joshua refuses the message. A draft that is still
-// here on the next open is a send that did not arrive: the chat page offers
-// to send it again, file included.
+// here on the next open is a send the browser did not see arrive: the chat
+// page offers to send it again, file included. It offers only what reached no
+// turn. A stream can end before the `accepted` frame, and core runs the turn
+// to its end all the same, so the page reads the thread first: words the
+// thread shows, holds, or runs are a send that arrived, and their draft goes
+// with no offer (store.ts `reachedTurn`).
 //
 // There is one draft for each person and workspace. The store is IndexedDB,
 // because a File is kept as it is. Every call is wrapped: a browser that has

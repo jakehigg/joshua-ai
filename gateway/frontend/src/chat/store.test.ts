@@ -10,6 +10,7 @@ import {
   fromServer,
   keepLocal,
   prependOlder,
+  reachedTurn,
   reconcile,
   updateMessage,
   type ChatMessage,
@@ -377,5 +378,37 @@ describe("the picture of a sent message", () => {
     const view = reconcile(waiting, served("the rotation"));
     expect(view.messages.find((m) => m.serverId === 9)?.preview).toBeUndefined();
     expect(view.messages.find((m) => m.id === "l1")?.file).toBe(photo);
+  });
+});
+
+describe("the words of a draft that reached a turn", () => {
+  const thread = (texts: string[]): View => ({
+    messages: texts.map((text, i) => fromServer(row(i + 1, { text }))),
+    nextBefore: null,
+    pending: null,
+    running: null,
+  });
+
+  it("are the newest message of the person", () => {
+    expect(reachedTurn("merge it", thread(["look at it", "merge it"]), [])).toBe(true);
+    // The words stand further up the thread: a send of them now was lost.
+    expect(reachedTurn("merge it", thread(["merge it", "look at it"]), [])).toBe(false);
+    expect(reachedTurn("merge it", thread(["look at it"]), [])).toBe(false);
+    expect(reachedTurn("", thread([]), [])).toBe(false);
+  });
+
+  it("are a message the hold holds for the next turn", () => {
+    const held = [{ id: "h1", text: "merge it", at: "2026-01-01T10:00:00Z" }];
+    expect(reachedTurn("merge it", thread(["look at it"]), held)).toBe(true);
+    expect(reachedTurn("ship it", thread(["look at it"]), held)).toBe(false);
+  });
+
+  it("are the message of the turn in flight", () => {
+    const view: View = {
+      ...thread([]),
+      pending: { turnId: "t-1", state: "running", since: "2026-01-01T10:00:00Z", text: "merge it" },
+    };
+    expect(reachedTurn("merge it", view, [])).toBe(true);
+    expect(reachedTurn("ship it", view, [])).toBe(false);
   });
 });

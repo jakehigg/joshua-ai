@@ -6,6 +6,20 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **"Your last message didn't finish sending" only names a message that was
+  not sent.** The chat kept the banner, with Retry and Discard, under the
+  finished reply of a message that did reach Joshua, and Retry would have sent
+  those words a second time. The browser keeps the words of a send until it
+  sees that Joshua has the turn, and a stream that ends before that frame —
+  a phone that sleeps, a proxy that drops the connection — left the words
+  behind although core ran the turn to its end. The chat now reads the thread
+  first: words that stand as your newest message, that wait in the queue of
+  the thread, or that the turn in flight is running are a send that arrived,
+  so their words go and no banner shows. A send that really did not arrive
+  still offers Retry and Discard, and Retry sends it once. A turn whose reply
+  is stored also never gives the words of the person back to the thread as a
+  message that was not sent: once the reply is there, a step after it never
+  fails the turn.
 - **Joshua no longer watches the usage limits of a project run.** Joshua
   scheduled a usage guard for a running project about every 45 minutes, called
   `check_limits`, and paused the run itself. Those turns burned millions of

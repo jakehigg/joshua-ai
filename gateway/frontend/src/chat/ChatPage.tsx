@@ -29,7 +29,11 @@
 // a laptop shows the answer to a message sent from a phone, and how this
 // screen finds the answer of a stream that broke. A send that never reached
 // Joshua leaves its draft in the browser (draft.ts); the next open offers to
-// send it again, and a send with a file shows a progress toast.
+// send it again, and a send with a file shows a progress toast. The offer
+// stands only while the words of that draft reached no turn: a stream can end
+// before the page sees the turn, and the thread then shows the message, holds
+// it, or runs it (store.ts `reachedTurn`). The draft of such a send goes with
+// no banner, so one message is never sent twice.
 //
 // A long job of a workspace that the person waits on shows one charm while it
 // runs: the line the workspace gave it, at the bottom of the thread and beside
@@ -136,6 +140,7 @@ import {
   applyReady,
   applyStatus,
   EMPTY_VIEW,
+  reachedTurn,
   type ChatMessage,
   type View,
 } from "./store";
@@ -362,6 +367,16 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
   useEffect(() => {
     if (turn.running) setDraft(null);
   }, [turn.running]);
+  // A draft whose words reached a turn after all is no failed send: the
+  // thread shows the message, the hold holds it for the turn core runs next,
+  // or the turn in flight is that message (store.ts `reachedTurn`). The banner
+  // goes and the store is cleared, so Retry never sends those words twice.
+  const { held: heldNow } = turn;
+  useEffect(() => {
+    if (draft === null || !reachedTurn(draft.text, view, heldNow)) return;
+    setDraft(null);
+    void clearDraft(person, workspaceKey);
+  }, [draft, view, heldNow, person, workspaceKey]);
 
   // Only one sheet at a time: a panel that opens closes the lists.
   const { close: closePanel } = panel;
