@@ -227,6 +227,28 @@ export function applyReady(messages: ChatMessage[], event: LiveEvent): ChatMessa
   return updateMessage(messages, found.id, { attachments: next });
 }
 
+/**
+ * Whether the words of a saved draft reached a turn after all.
+ *
+ * A draft is a send the browser did not see arrive (draft.ts). The send may
+ * have arrived all the same: the stream can end before the page sees the
+ * `accepted` frame, and core then runs the turn to its end whoever is
+ * connected. The thread says so in one of three ways: the newest message of
+ * the person is those words, a message of the hold holds them, or the turn in
+ * flight runs them. A send that no turn ever took matches none of the three.
+ *
+ * Only the newest message of the person counts, so the same words further up
+ * the thread never answer for a send that was lost.
+ */
+export function reachedTurn(text: string, view: View, held: HeldMessage[]): boolean {
+  const words = text.trim();
+  if (!words) return false;
+  if (held.some((m) => m.text.trim() === words)) return true;
+  if (view.pending !== null && view.pending.text.trim() === words) return true;
+  const last = view.messages.filter((m) => m.role === "person").at(-1);
+  return last !== undefined && last.text.trim() === words;
+}
+
 // The text the backend gives a file that was sent with no caption of its own
 // (shared/attachments.py). The row of the transcript carries it, so a local
 // message with no text matches the row of itself by it.

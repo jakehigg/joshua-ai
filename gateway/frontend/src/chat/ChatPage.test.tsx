@@ -684,6 +684,87 @@ describe("ChatPage pending turn", () => {
     expect(screen.queryByText(/didn't finish uploading/)).toBeNull();
   });
 
+  // The stream of a send can end before the page sees the `accepted` frame,
+  // and core runs the turn to its end all the same. The words are then in the
+  // thread, so the draft of that send is no failed send.
+  it("drops a draft whose words reached a turn, and shows no banner", async () => {
+    vi.mocked(draft.loadDraft).mockResolvedValueOnce({
+      person: "alex",
+      workspace: "",
+      text: "merge it",
+      file: null,
+      savedAt: 1,
+    });
+    backend(() =>
+      json({
+        messages: rows([
+          { id: 1, role: "person", text: "merge it" },
+          { id: 2, role: "joshua", text: "Merged, and the branch is gone." },
+        ]),
+        nextBefore: null,
+        pending: null,
+      }),
+    );
+    open();
+    await advance(0);
+    expect(screen.getByText("Merged, and the branch is gone.")).toBeTruthy();
+    expect(screen.queryByText(/didn't finish sending/)).toBeNull();
+    expect(draft.clearDraft).toHaveBeenCalledWith("alex", "");
+  });
+
+  // The hold has the words: core takes them for a turn of its own, so the send
+  // arrived and the banner would offer to send them a second time.
+  it("drops a draft whose words wait in the hold", async () => {
+    vi.mocked(draft.loadDraft).mockResolvedValueOnce({
+      person: "alex",
+      workspace: "",
+      text: "merge it",
+      file: null,
+      savedAt: 1,
+    });
+    backend(
+      () =>
+        json({
+          messages: [],
+          nextBefore: null,
+          pending: { turnId: "t-1", state: "running", since: SINCE, text: "look again" },
+        }),
+      "the answer",
+      ["merge it"],
+    );
+    open();
+    await advance(0);
+    expect(screen.getByText("Waiting to go as the next turn")).toBeTruthy();
+    expect(screen.queryByText(/didn't finish sending/)).toBeNull();
+    expect(draft.clearDraft).toHaveBeenCalledWith("alex", "");
+  });
+
+  // A send that really did not arrive still offers its words: the thread shows
+  // them nowhere.
+  it("keeps the banner when the thread shows the words of no turn", async () => {
+    vi.mocked(draft.loadDraft).mockResolvedValueOnce({
+      person: "alex",
+      workspace: "",
+      text: "merge it",
+      file: null,
+      savedAt: 1,
+    });
+    backend(() =>
+      json({
+        messages: rows([
+          { id: 1, role: "person", text: "look at the diff" },
+          { id: 2, role: "joshua", text: "It reads well." },
+        ]),
+        nextBefore: null,
+        pending: null,
+      }),
+    );
+    open();
+    await advance(0);
+    expect(screen.getByText("Your last message didn't finish sending.")).toBeTruthy();
+    expect(draft.clearDraft).not.toHaveBeenCalled();
+  });
+
   it("drops a draft on Discard", async () => {
     vi.mocked(draft.loadDraft).mockResolvedValueOnce({
       person: "alex",

@@ -91,6 +91,27 @@ async def test_turn_writes_in_and_out_rows_with_turn_id(tmp_path):
     assert (tmp_path / "inbox" / "sessions" / "c1").is_dir()
 
 
+async def test_a_step_after_the_reply_does_not_fail_the_turn(tmp_path, monkeypatch):
+    # The reply is stored and then the bookkeeping of the turn breaks. The turn
+    # is done all the same: the caller reads the reply, so a drained turn never
+    # gives the words of the person back as a message that was not sent.
+    repo = FakeRepo()
+    manager = make_manager(repo, tmp_path)
+    channel, conversation = make_channel(), make_conversation()
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("the cap of the context did not run")
+
+    monkeypatch.setattr(manager, "_apply_context_cap", broken)
+
+    result = await manager.run_turn(channel, conversation, "merge it")
+
+    assert result.text.startswith("(stub)")
+    out_row = repo.transcripts[-1]
+    assert out_row["direction"] == "out"
+    assert out_row["status"] == "ok"
+
+
 async def test_second_turn_reuses_pooled_session(tmp_path):
     repo = FakeRepo()
     manager = make_manager(repo, tmp_path)
