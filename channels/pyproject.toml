@@ -13,7 +13,7 @@ dependencies = [
     "cachetools>=5.3",
     "pillow>=13.0.0",
     "pillow-heif>=0.18",
-    "pypdf>=6.21.4",
+    "pypdf>=7.2.0",
 ]
 
 [tool.uv.sources]
