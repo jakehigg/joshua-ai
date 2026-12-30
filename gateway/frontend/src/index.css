@@ -13,6 +13,45 @@
    stylesheets ship with. */
 html { font-size: calc(93.75% * var(--j-text-scale, 1)); }
 
+/* The scroll bars, for the whole app and in one place. Every box that scrolls
+   uses `overflow-y: auto`, so a browser gives it a bar only where its content
+   overflows. These rules make that bar thin and keep its thumb invisible at
+   rest, so a desktop that is set to always show its scroll bars shows no
+   track in the sidebar, the message list, the item column or a dialog. The
+   thumb takes a colour while the pointer is over the box or the focus is
+   inside it, and a stronger one while the pointer is on the thumb itself; the
+   colours are the --j-* tokens of the master stylesheet, so the bar follows
+   the look of the interface. Firefox reads `scrollbar-width` and
+   `scrollbar-color`, Chromium and Safari the `::-webkit-scrollbar` rules.
+   Only a device with a pointer gets them: a touch screen has a bar of its
+   own, which shows while a finger scrolls and then fades. */
+@media (hover: hover) and (pointer: fine) {
+  html { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  *:hover,
+  *:focus-within { scrollbar-color: var(--j-faint) transparent; }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner { background: transparent; }
+  /* The thumb keeps a transparent border, so it reads as a thin bar in a
+     track wide enough for the pointer to catch it. */
+  ::-webkit-scrollbar-thumb {
+    background: transparent;
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: var(--j-radius-pill);
+  }
+  *:hover::-webkit-scrollbar-thumb,
+  *:focus-within::-webkit-scrollbar-thumb {
+    background: var(--j-faint);
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--j-muted);
+    background-clip: padding-box;
+  }
+}
+
 /* A code block of a page, with the button that copies its text. The button
    shows on hover and on focus, so it never covers the first line. */
 .v-code { position: relative; }
@@ -887,7 +926,10 @@ li.a-line:hover > .v-plus, .v-plus:focus-visible { opacity: 1; }
   line-height: 1.5;
   /* 8 rows of 1.5em, plus the padding and the border. */
   max-height: calc(8 * 1.5em + 18px);
-  overflow-y: auto;
+  /* The box grows with its text (Composer.tsx), so it has nothing to scroll
+     and shows no bar. At the max-height the auto-grow stops and Composer.tsx
+     sets `overflow-y: auto` on the box itself. */
+  overflow-y: hidden;
 }
 .chat-screen .send {
   min-height: 42px;

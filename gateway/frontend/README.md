@@ -37,6 +37,14 @@ npm run build
 which is never edited in a copy, and `src/viewer.css`, which holds what only
 the viewer needs. The images of the look are in `public/`.
 
+Every box that scrolls asks for it with `overflow-y: auto`, so a browser
+gives it a bar only where its content overflows, and `src/index.css` styles
+the bars once for the whole app: thin, with a thumb that is invisible at rest
+and takes a colour while the pointer is over the box or the focus is in it. A
+device with no pointer keeps the bar of its own system. The message box of the
+composer grows with its text, and it turns its own `overflow-y` to `auto` only
+at the maximum height, where it stops growing (`src/chat/Composer.tsx`).
+
 Every text size in those stylesheets is a rem of the root font, so the one
 rule on `html` in `src/index.css` sizes the whole app. `src/textSize.ts`
 holds the size of this device: the Profile page writes the choice to
