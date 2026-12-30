@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 
 import { ApiError, getJson, postJson, type Person } from "../api/client";
 import ErrorLine from "../ui/ErrorLine";

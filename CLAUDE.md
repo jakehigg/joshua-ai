@@ -382,7 +382,7 @@ server-rendered page: `joshua_gateway/viewer.py` holds the probes, the JSON
 API (`viewer_api.routes()`), the two document routes the chat calls, and the
 mount of the build.
 
-- React 18 and `react-router-dom` 6. TypeScript in strict mode. No UI
+- React 18 and `react-router` 7. TypeScript in strict mode. No UI
   framework and no component library.
 - The router has no `basename`: the app is served at the root of the host.
 - `src/shell/sections.ts` is the one source of the navigation.

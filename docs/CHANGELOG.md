@@ -227,6 +227,10 @@ with the images and the packaged chart, are at
   description of the file, the note that the text is the first part only, and
   the page count of a PDF stay at the top of the result.
   See [config.md](config.md#the-files-mcp).
+- The viewer runs on react-router 7. Every screen, link, breadcrumb and left
+  nav entry reads and behaves as it did: version 7 makes the behavior the app
+  already asked for the default, so the app no longer turns it on itself. The
+  one package `react-router` replaces `react-router-dom`.
 
 ## 0.5.0 - 2026-12-04
 

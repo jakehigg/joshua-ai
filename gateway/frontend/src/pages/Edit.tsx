@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router";
 
 import { ApiError, getJson, postJson } from "../api/client";
 import Shell from "../shell/Shell";

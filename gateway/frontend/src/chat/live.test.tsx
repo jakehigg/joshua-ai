@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../api/workspaces";
 import { WorkspacePage } from "./ChatPage";
@@ -9,8 +9,6 @@ import { LIVE_MS } from "./useHistory";
 // The thread of a shared workspace, where two people write: the rows of the
 // other person arrive on the chat socket, and the screen reads the history on
 // a timer only while the socket is not there.
-
-const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 type File = { name: string; mime: string; url?: string; ready?: boolean };
 type Row = {
@@ -87,7 +85,7 @@ const advance = (ms: number) =>
 
 function open() {
   render(
-    <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]} future={FUTURE}>
+    <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]}>
       <Routes>
         <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
       </Routes>

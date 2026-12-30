@@ -2,7 +2,7 @@
 // The last id is kept in localStorage and filled in.
 
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import Shell from "../shell/Shell";
 import { PERSON_ID, RESERVED_PERSON } from "./people";
 

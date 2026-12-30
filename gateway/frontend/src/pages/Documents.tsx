@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 
 import { ApiError, getJson } from "../api/client";
 import { When } from "../comments/CommentCard";

@@ -10,7 +10,7 @@
  * for an entry, so the look is the look of the viewer.
  */
 
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import Markdown from "../md/Markdown";
 

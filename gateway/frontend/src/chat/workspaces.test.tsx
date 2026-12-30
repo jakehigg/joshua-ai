@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace, WorkspaceItem } from "../api/workspaces";
 import { SessionContext, type Session } from "../shell/Shell";
@@ -9,8 +9,6 @@ import { GROUPS_KEY, ItemPanel, UNDO_MS, orderItems } from "./ItemPanel";
 import { NewWorkspace } from "./NewWorkspace";
 import { validPerson } from "./people";
 import { WorkspaceHeader } from "./WorkspaceHeader";
-
-const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -307,7 +305,7 @@ describe("the new workspace dialog", () => {
 function Panel({ refreshKey = 0, workspace = "w1" }: { refreshKey?: number; workspace?: string }) {
   const state = useDocumentPanelState();
   return (
-    <MemoryRouter future={FUTURE}>
+    <MemoryRouter>
       <DocumentPanelProvider panel={state}>
         <ItemPanel workspace={workspace} refreshKey={refreshKey} open onClose={vi.fn()} />
         <output data-testid="shown">{state.shown?.url ?? ""}</output>
@@ -397,7 +395,7 @@ describe("the item panel", () => {
     function Both() {
       const state = useDocumentPanelState();
       return (
-        <MemoryRouter future={FUTURE}>
+        <MemoryRouter>
           <DocumentPanelProvider panel={state}>
             <ItemPanel workspace="w1" refreshKey={0} open onClose={vi.fn()} />
             <output data-testid="view">{state.view?.type === "image" ? state.view.image.url : ""}</output>
@@ -790,7 +788,7 @@ describe("the routes", () => {
       "GET /api/v1/chat/alex/history": { messages: [], nextBefore: null },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/alex/solar"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/alex/solar"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
           <Route path="/chat/:person" element={<ChatPage />} />
@@ -822,7 +820,7 @@ describe("the routes", () => {
     const vv = Object.assign(new EventTarget(), { height: window.innerHeight, offsetTop: 0 });
     vi.stubGlobal("visualViewport", vv);
     render(
-      <MemoryRouter initialEntries={["/chat/w/alex/solar"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/alex/solar"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -869,7 +867,7 @@ describe("the routes", () => {
       },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -905,7 +903,7 @@ describe("the routes", () => {
       },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/alex/solar"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/alex/solar"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -941,7 +939,7 @@ describe("the routes", () => {
       "POST /api/v1/workspaces/w1/read": { last_read_turn_id: 8, unread: 0 },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/shared/thanksgiving"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -969,7 +967,7 @@ describe("the routes", () => {
       },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/alex"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/alex"]}>
         <Routes>
           <Route path="/chat/:person" element={<ChatPage />} />
         </Routes>
@@ -990,7 +988,7 @@ describe("the routes", () => {
       "GET /api/v1/chat/mia/history": { messages: [], nextBefore: null },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/thanksgiving"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/thanksgiving"]}>
         <Where />
         <Routes>
           <Route path="/chat/w/:ref" element={<WorkspaceLink />} />
@@ -1026,7 +1024,7 @@ describe("the routes", () => {
     });
     const seen: string[] = [];
     render(
-      <MemoryRouter initialEntries={["/chat/w/a"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/a"]}>
         <Trail seen={seen} />
         <Routes>
           <Route path="/chat/w/:ref" element={<WorkspaceLink />} />
@@ -1081,7 +1079,7 @@ describe("the routes", () => {
       "GET /api/v1/chat/alex/held": { held: [] },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/old"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/old"]}>
         <Routes>
           <Route path="/chat/w/:ref" element={<WorkspaceLink />} />
         </Routes>
@@ -1139,7 +1137,7 @@ describe("the routes", () => {
       "POST /api/v1/chat/alex/held": { held: [{ id: "h1", text: "one more", at: "2026-01-01T10:00:00Z" }] },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/w/alex/solar"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/alex/solar"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -1162,7 +1160,7 @@ describe("the routes", () => {
   it("says so for a workspace that does not exist", async () => {
     viewer({ "GET /api/v1/session": { person: { id: "alex", name: "Alex", role: "member" }, sections: [] } });
     render(
-      <MemoryRouter initialEntries={["/chat/w/alex/nope"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/w/alex/nope"]}>
         <Routes>
           <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         </Routes>
@@ -1183,7 +1181,7 @@ describe("the routes", () => {
       "GET /api/v1/chat/alex/history": { messages: [], nextBefore: null },
     });
     render(
-      <MemoryRouter initialEntries={["/chat/alex"]} future={FUTURE}>
+      <MemoryRouter initialEntries={["/chat/alex"]}>
         <Routes>
           <Route path="/chat/:person" element={<ChatPage />} />
           <Route path="/chat/w/:ref" element={<Where />} />

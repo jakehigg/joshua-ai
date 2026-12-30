@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 
 import { ApiError, getJson } from "../api/client";
 import Shell from "../shell/Shell";

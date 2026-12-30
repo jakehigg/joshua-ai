@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 
 import { ApiError, getJson } from "./api/client";
 import Admin, { ADMIN_SECTION } from "./pages/Admin";

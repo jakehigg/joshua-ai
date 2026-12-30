@@ -1,11 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceItem } from "../api/workspaces";
 import { reloadPanels, STORAGE_KEY } from "../shell/panels";
 import { WorkspacePage } from "./ChatPage";
-
-const FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -59,7 +57,7 @@ function backend() {
 async function open() {
   backend();
   render(
-    <MemoryRouter initialEntries={["/chat/w/alex/solar"]} future={FUTURE}>
+    <MemoryRouter initialEntries={["/chat/w/alex/solar"]}>
       <Routes>
         <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
       </Routes>

@@ -109,7 +109,7 @@
 // the "New workspace" button of the sidebar reaches the form that lives here.
 
 import { useCallback, useContext, useEffect, useRef, useState, type SetStateAction } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { ApiError, getJson } from "../api/client";
 import type { LiveEvent } from "../api/stream";
 import { getWorkspace, linkOf, markRead, type Workspace } from "../api/workspaces";
