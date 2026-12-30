@@ -6,6 +6,10 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **The lock holds newer `filelock`, `certifi` and `urllib3`.** The images
+  build with `filelock` 4.7.0, `certifi` 2026.11.20 and `urllib3` 2.8.1. Each
+  of the three reaches Joshua through another package, so nothing you do with
+  Joshua changes.
 - **"Your last message didn't finish sending" only names a message that was
   not sent.** The chat kept the banner, with Retry and Discard, under the
   finished reply of a message that did reach Joshua, and Retry would have sent
