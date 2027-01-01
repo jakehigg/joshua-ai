@@ -384,6 +384,12 @@ async def test_a_subagent_of_another_conversation_reads_its_own_space(
 
 
 def _aged(path: Path, days: int) -> None:
+    """Stamp ``path`` as written ``days`` ago, by the clock the sweep reads.
+
+    The kernel stamps a new file from the system clock, and the sweep compares
+    an mtime with ``time.time()``. A run whose clock is moved reads two clocks
+    then, so a test stamps every file it cares about, the new one too.
+    """
     when = time.time() - days * 86_400
     os.utime(path, (when, when))
 
@@ -393,6 +399,7 @@ def test_the_cleaner_deletes_a_file_past_its_expiry(tmp_path: Path) -> None:
     space.write("old.txt", "old\n")
     space.write("new.txt", "new\n")
     _aged(space.dir / "old.txt", 8)
+    _aged(space.dir / "new.txt", 0)
 
     cleaner = ScratchCleaner(make_settings(), tmp_path)
 

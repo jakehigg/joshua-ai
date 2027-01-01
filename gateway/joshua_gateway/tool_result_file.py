@@ -5,8 +5,8 @@ hundreds of kilobytes, and no reply carries that. The gateway therefore saves
 the whole result in the scratch space of the conversation that asked for it,
 under `tool-results/<server>-<tool>-<n>.txt`, and puts one note at the head of
 the result that names the file. The agent then reads the part it needs with
-`scratch_read` or finds a line in it with `scratch_search`
-(`core/joshua_core/engine/tools/scratch.py`). It needs no shell for any of it.
+`scratch_read` or finds a line in it with `scratch_search`, the scratch tools of
+core. It needs no shell for any of it.
 
 ``scratch.save_result_over_chars`` is the size from which a result is saved; 0
 saves none. The note goes in front of every other block, so it survives both

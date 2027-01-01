@@ -506,6 +506,17 @@ def test_a_listing_over_the_cap_is_cut(tmp_path: Path) -> None:
 # --- delete and expire ------------------------------------------------------
 
 
+def _aged(path: Path, days: float) -> None:
+    """Stamp ``path`` as written ``days`` ago, by the clock the sweep reads.
+
+    The kernel stamps a new file from the system clock, and the sweep compares
+    an mtime with ``time.time()``. A run whose clock is moved reads two clocks
+    then, so a test stamps every file it cares about, the new one too.
+    """
+    when = time.time() - days * 86_400
+    os.utime(path, (when, when))
+
+
 def test_remove_deletes_the_whole_folder_of_one_conversation(tmp_path: Path) -> None:
     mine = _space(tmp_path, KEY)
     theirs = _space(tmp_path, OTHER)
@@ -523,8 +534,8 @@ def test_expire_deletes_an_old_file_and_keeps_a_new_one(tmp_path: Path) -> None:
     space.write("old.txt", "old\n")
     space.write("new.txt", "new\n")
     old = space.dir / "old.txt"
-    long_ago = time.time() - 8 * 86_400
-    os.utime(old, (long_ago, long_ago))
+    _aged(old, 8)
+    _aged(space.dir / "new.txt", 0)
     assert scratch.expire(tmp_path, days=7) == 1
     assert not old.exists()
     assert (space.dir / "new.txt").exists()
@@ -533,8 +544,7 @@ def test_expire_deletes_an_old_file_and_keeps_a_new_one(tmp_path: Path) -> None:
 def test_expire_takes_the_folder_of_a_conversation_that_is_quiet(tmp_path: Path) -> None:
     space = _space(tmp_path)
     space.write("tool-results/old.txt", "old\n")
-    long_ago = time.time() - 30 * 86_400
-    os.utime(space.dir / "tool-results" / "old.txt", (long_ago, long_ago))
+    _aged(space.dir / "tool-results" / "old.txt", 30)
     assert scratch.expire(tmp_path, days=7) == 1
     assert not space.dir.exists()
     assert layout.scratch_root(tmp_path).is_dir()
@@ -552,8 +562,7 @@ def test_expire_reads_the_days_of_the_config(tmp_path: Path) -> None:
     )
     space = _space(tmp_path)
     space.write("note.txt", "one\n")
-    long_ago = time.time() - 2 * 86_400
-    os.utime(space.dir / "note.txt", (long_ago, long_ago))
+    _aged(space.dir / "note.txt", 2)
     assert scratch.expire(tmp_path, settings=settings) == 1
 
 
