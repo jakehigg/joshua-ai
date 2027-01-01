@@ -26,6 +26,8 @@ subagent, which reads it all in a session of its own and reports the conclusion
 
 from __future__ import annotations
 
+from typing import Any
+
 from joshua_shared import config
 from joshua_shared.log import get_logger
 
@@ -47,6 +49,22 @@ DROP_NOTE = (
     "[{dropped} more part(s) of this result are not here: a workspace turn takes "
     "{limit} characters of one result.]"
 )
+
+
+def block_text(block: Any) -> str | None:
+    """The text one content block of a result carries, or None for no text.
+
+    A text block carries it directly. A server that answers with a file sends
+    an embedded resource instead, and the text of the file is in its
+    ``resource``: github's ``get_file_contents`` answers that way, and that
+    text is the biggest part of such a result. An image, a binary resource,
+    and a resource link carry no text at all.
+    """
+    text = getattr(block, "text", None)
+    if isinstance(text, str):
+        return text
+    inner = getattr(getattr(block, "resource", None), "text", None)
+    return inner if isinstance(inner, str) else None
 
 
 def workspace_limit() -> int:

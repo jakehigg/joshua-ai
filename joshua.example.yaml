@@ -342,7 +342,8 @@ scratch:                        # the working files of one conversation, at
                                 # too big for one reply is saved there whole,
                                 # and Joshua reads it with `scratch_read` or
                                 # `scratch_search`. docs/scratch.md
-  save_result_over_chars: 20000 # a result longer than this is saved; 0 saves none
+  save_result_over_chars: 20000 # a result longer than this is saved whole, and the
+                                # reply keeps this much of it; 0 saves none
   max_file_mb: 50               # the size of one scratch file
   max_space_mb: 500             # the size of one conversation folder
   max_files: 1000               # the files of one conversation folder

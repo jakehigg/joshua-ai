@@ -23,14 +23,24 @@ names the file.
 
 1. The agent calls a tool through the gateway.
 2. The upstream answers with more than `scratch.save_result_over_chars`
-   characters of text.
+   characters of text. Every part of the result that carries text counts, the
+   file in an embedded resource included: that is how a server answers with a
+   file, and github's `get_file_contents` is one such server.
 3. The gateway writes the whole text to
    `scratch/<conversation id>/tool-results/<server>-<tool>-<n>.txt` and puts one
-   note in front of the result. The note names the file, the size, and the two
-   tools that read it.
-4. A workspace turn then cuts the result to `workspaces.tool_result_max_chars`,
-   as before. The note survives the cut, because it is the first block.
-5. The agent reads the file with `scratch_read` or `scratch_search`, or sends a
+   note in front of the result. The note names the file, the size, how much of
+   the text is in the reply, and the two tools that read the rest.
+4. The reply carries the note, the first `scratch.save_result_over_chars`
+   characters of the text, and every part of the result that carries no text,
+   such as an image. The runtime of a session replaces a result that is too big
+   for it, note and all, with a message about a file of its own that the agent
+   cannot read, so the reply stays this size. A saved result carries no
+   structured copy of itself either, because that copy is the same text again,
+   and a session whose results may be shortened is listed with no output
+   schema.
+5. A workspace turn then cuts the result to `workspaces.tool_result_max_chars`.
+   The note survives the cut, because it is the first block.
+6. The agent reads the file with `scratch_read` or `scratch_search`, or sends a
    subagent of that conversation to read it.
 
 ## The tools

@@ -261,12 +261,14 @@ def refusal_reason(res: Any) -> str | None:
 def cap_result(res: Any, limit: int) -> Any:
     """``res`` with its text cut to ``limit`` characters in all, or ``res``.
 
-    The limit is over the text blocks of one result together: a block that
-    crosses it is cut with :data:`tool_result_cap.CUT_NOTE`, and a block after
-    it is dropped for one note that says how many there were. A block that is
-    not text, an image or a resource link, passes through whole. A result that
-    was cut keeps no structured copy of itself, because that copy is the same
-    text again. ``tool_result_cap`` says why a workspace turn has a limit.
+    The limit is over the text of one result together, the text of a file in an
+    embedded resource included (``tool_result_cap.block_text``): a block that
+    crosses it is cut with :data:`tool_result_cap.CUT_NOTE` and becomes a text
+    block, and a block after it is dropped for one note that says how many there
+    were. A block that carries no text, an image or a resource link, passes
+    through whole. A result that was cut keeps no structured copy of itself,
+    because that copy is the same text again. ``tool_result_cap`` says why a
+    workspace turn has a limit.
 
     A limit of 0 or less cuts nothing, so the result passes through whole.
     """
@@ -275,8 +277,8 @@ def cap_result(res: Any, limit: int) -> Any:
     blocks: list[Any] = []
     budget, dropped, was_cut = limit, 0, False
     for block in getattr(res, "content", None) or []:
-        text = getattr(block, "text", None)
-        if not isinstance(text, str):
+        text = tool_result_cap.block_text(block)
+        if text is None:
             blocks.append(block)
             continue
         if budget <= 0:
@@ -296,6 +298,21 @@ def cap_result(res: Any, limit: int) -> Any:
         note = tool_result_cap.dropped_note(dropped, limit)
         blocks.append(types.TextContent(type="text", text=note))
     return res.model_copy(update={"content": blocks, "structured_content": None})
+
+
+def _results_may_be_cut() -> bool:
+    """True when a result of this request may come back shortened.
+
+    A shortened result keeps no structured copy of itself, so the tool list of
+    such a request declares no output schema either: a client that validates a
+    result against that schema would otherwise refuse the shortened one. Two
+    things shorten a result: the cut of a workspace turn
+    (``tool_result_cap``), and the head of a result that was saved in the
+    scratch space of its conversation (``tool_result_file``).
+    """
+    if workspace_ctx.get() and tool_result_cap.workspace_limit() > 0:
+        return True
+    return bool(conversation_ctx.get()) and tool_result_file.save_limit() > 0
 
 
 def build_upstream_server(
@@ -325,9 +342,9 @@ def build_upstream_server(
 
     A result whose text crosses ``scratch.save_result_over_chars`` is saved
     whole in the scratch space of the conversation of the call
-    (``tool_result_file``), and the note at its head names the file and the
-    tools that read it. The save comes before the cut, so the copy holds the
-    whole result.
+    (``tool_result_file``), and the reply holds the note that names the file
+    and the tools that read it, plus that many characters of the text. The save
+    comes before the cut, so the copy holds the whole result.
 
     A call from a workspace thread (``workspace_ctx``) is sent upstream with
     ``_meta["joshua/workspace"]`` set to the workspace id (and, for a shared
@@ -335,10 +352,10 @@ def build_upstream_server(
     succeeds is handed to ``on_workspace_result``. A call from any other chat
     carries no such key. The result of a call from a workspace is cut to
     ``workspaces.tool_result_max_chars`` characters by :func:`cap_result`,
-    after every hook has read it whole. A cut result keeps no structured copy,
-    so the tool list of a workspace session declares no output schema either: a
-    client that validates a result against that schema would otherwise refuse
-    the cut one.
+    after every hook has read it whole. A shortened result keeps no structured
+    copy, so a request whose results may be shortened is listed with no output
+    schema either (:func:`_results_may_be_cut`): a client that validates a
+    result against that schema would otherwise refuse the shortened one.
 
     ``before_workspace_call`` is asked about a call from a workspace before it
     is sent: it refuses the call, which gives a refusal result and no call at
@@ -358,7 +375,7 @@ def build_upstream_server(
         person, group = person_ctx.get(), group_ctx.get()
         result = await forward(lambda session: session.list_tools())
         tools = [t for t in result.tools if permits(link.spec, t.name, person, group)]
-        if workspace_ctx.get() and tool_result_cap.workspace_limit() > 0:
+        if _results_may_be_cut():
             tools = [t.model_copy(update={"output_schema": None}) for t in tools]
         return types.ListToolsResult(tools=tools)
 

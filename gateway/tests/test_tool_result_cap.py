@@ -18,7 +18,13 @@ from joshua_gateway.main import lifespan
 from joshua_gateway.proxy import cap_result
 from joshua_shared import config
 from mcp.server.mcpserver import MCPServer
-from mcp_types import CallToolResult, ResourceLink, TextContent
+from mcp_types import (
+    CallToolResult,
+    EmbeddedResource,
+    ResourceLink,
+    TextContent,
+    TextResourceContents,
+)
 
 WORKSPACE = "11111111-1111-4111-8111-111111111111"
 STAMPED = {
@@ -54,6 +60,18 @@ def _upstream() -> MCPServer:
                 TextContent(text="a" * 300),
                 TextContent(text="b" * 300),
                 TextContent(text="c" * 300),
+            ]
+        )
+
+    @app.tool()
+    def file_resource(size: int) -> CallToolResult:
+        """A file, in the shape a server that answers with one sends it."""
+        return CallToolResult(
+            content=[
+                TextContent(text="successfully downloaded text file"),
+                EmbeddedResource(
+                    resource=TextResourceContents(uri="repo://joshua/uv.lock", text="x" * size)
+                ),
             ]
         )
 
@@ -154,6 +172,7 @@ async def test_a_workspace_session_lists_no_output_schema(app):
     assert await _schemas(app(), STAMPED) == {
         "long_text": None,
         "three_parts": None,
+        "file_resource": None,
         "text_and_link": None,
     }
 
@@ -166,6 +185,16 @@ async def test_the_output_schema_stays_when_the_cut_is_off(app):
     assert (await _schemas(app(0), STAMPED))["long_text"] is not None
 
 
+async def test_the_text_of_a_file_in_a_resource_is_cut_as_well(app):
+    """A server that answers with a file sends the text in a resource block."""
+    result = await _call(app(), STAMPED, "file_resource", {"size": 5000})
+
+    text = _texts(result)[1]
+    assert text.startswith("x" * 100)
+    assert "Cut here: the result was 5000 characters" in text
+    assert [block for block in result.content if isinstance(block, EmbeddedResource)] == []
+
+
 async def test_a_block_that_is_not_text_stays(app):
     result = await _call(app(), STAMPED, "text_and_link")
 
@@ -175,6 +204,18 @@ async def test_a_block_that_is_not_text_stays(app):
 
 
 # ── the functions ────────────────────────────────────────────────────────────
+
+
+def test_the_text_of_a_block_is_its_own_or_the_one_of_its_resource() -> None:
+    resource = EmbeddedResource(
+        resource=TextResourceContents(uri="repo://joshua/uv.lock", text="the lock file")
+    )
+
+    assert tool_result_cap.block_text(TextContent(text="one")) == "one"
+    assert tool_result_cap.block_text(resource) == "the lock file"
+    assert tool_result_cap.block_text(ResourceLink(uri="https://example.com", name="The page")) is (
+        None
+    )
 
 
 def test_a_text_within_the_limit_is_not_cut() -> None:

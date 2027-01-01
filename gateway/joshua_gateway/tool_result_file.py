@@ -9,9 +9,11 @@ the result that names the file. The agent then reads the part it needs with
 core. It needs no shell for any of it.
 
 ``scratch.save_result_over_chars`` is the size from which a result is saved; 0
-saves none. The note goes in front of every other block, so it survives both
-the cut of a workspace turn (``tool_result_cap``) and the preview that the CLI
-keeps of a result it persists itself.
+saves none. The note goes in front of every other block, and the reply keeps
+that much of the text behind it and no more: the runtime of a session replaces
+a tool result that is too big for it, note and all, with a message about a file
+of its own that the agent cannot read. What the model gets is therefore the
+note, the head of the result, and every block that carries no text.
 
 The conversation comes from ``X-Joshua-Conversation``, which only a caller of
 ``gateway.person_header_callers`` may send, so no tool argument and no upstream
@@ -28,14 +30,18 @@ import mcp_types as types
 from joshua_shared import config, scratch
 from joshua_shared.log import get_logger
 
+from joshua_gateway import tool_result_cap
+
 logger = get_logger("gateway.tool_result_file")
 
 # The note the model reads at the head of a result that was saved. It names the
-# file, the size, and the two tools that read it.
+# file, the size, how much of the text is in the reply, and the two tools that
+# read the rest.
 SAVED_NOTE = (
     "[This result is {size} characters, which is too much for one reply, so the whole of it is "
-    "in the scratch space of this conversation as {path}. Read a window of it with "
-    "`scratch_read`, or find the lines you need with `scratch_search`. Do not ask for a shell.]"
+    "in the scratch space of this conversation as {path} and only the first {kept} characters "
+    "are below. Read a window of the file with `scratch_read`, or find the lines you need with "
+    "`scratch_search`. Do not ask for a shell.]"
 )
 
 
@@ -53,22 +59,32 @@ def save_limit() -> int:
 
 
 def result_text(res: Any) -> str:
-    """The text blocks of ``res``, joined as the saved file holds them."""
+    """The text of ``res``, joined as the saved file holds it.
+
+    Every block that carries text counts, a file in an embedded resource
+    included (``tool_result_cap.block_text``): such a resource is how a server
+    answers with a file, and it is the biggest part of the results this module
+    is for.
+    """
     texts = [
-        block.text
-        for block in (getattr(res, "content", None) or [])
-        if isinstance(getattr(block, "text", None), str)
+        text
+        for text in (
+            tool_result_cap.block_text(block) for block in (getattr(res, "content", None) or [])
+        )
+        if text is not None
     ]
     return "\n\n".join(texts)
 
 
 def keep(res: Any, conversation: str | None, server: str, tool: str) -> Any:
-    """``res`` with the note of its saved copy, or ``res`` as it is.
+    """``res`` with the note of its saved copy and the head of its text, or
+    ``res`` as it is.
 
     The result is saved when a conversation is known and its text crosses
-    ``scratch.save_result_over_chars``. Nothing of the result is dropped here:
-    the note is one block more, and the cut of a workspace turn is the only
-    thing that shortens a result.
+    ``scratch.save_result_over_chars``. The reply then holds the note, that
+    many characters of the text, and every block that carries no text; the
+    structured copy goes, because it is the same text again. The whole of it is
+    in the file, which is what the scratch tools read.
     """
     limit = save_limit()
     if not conversation or limit <= 0:
@@ -97,6 +113,13 @@ def keep(res: Any, conversation: str | None, server: str, tool: str) -> Any:
             "size": entry.size,
         }
     )
-    note = types.TextContent(type="text", text=SAVED_NOTE.format(size=len(text), path=entry.path))
-    blocks = [note, *(getattr(res, "content", None) or [])]
-    return res.model_copy(update={"content": blocks})
+    note = types.TextContent(
+        type="text", text=SAVED_NOTE.format(size=len(text), path=entry.path, kept=limit)
+    )
+    head = types.TextContent(type="text", text=text[:limit])
+    rest = [
+        block
+        for block in (getattr(res, "content", None) or [])
+        if tool_result_cap.block_text(block) is None
+    ]
+    return res.model_copy(update={"content": [note, head, *rest], "structured_content": None})
