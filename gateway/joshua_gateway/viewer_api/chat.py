@@ -59,6 +59,9 @@ name of the person who wrote it.
 
 The hold is the messages the person wrote while a turn of the thread was
 still running. It lives in core, so a reload or a closed tab never loses one.
+Core also decides whether a message waits at all: one added for a thread with
+no turn running starts its turn at once, so a screen that held it for work that
+is no turn of the thread never leaves it waiting.
 
 The answer of a workspace thread also carries ``running``: ``{label, since}``
 while a long job of that workspace has not ended, and ``null`` otherwise. It

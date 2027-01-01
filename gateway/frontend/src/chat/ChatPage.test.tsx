@@ -962,6 +962,58 @@ describe("ChatPage held messages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
   }
 
+  it("sends a message at once when no turn runs", async () => {
+    const { hold, turnBodies } = backend(() => json({ messages: [], nextBefore: null, pending: null }));
+    open();
+    await advance(0);
+    write("the first thing");
+    await advance(0);
+    // Nothing waits for anything: the message is the turn, and the hold of the
+    // thread stays empty.
+    expect(turnBodies()).toEqual([{ text: "the first thing" }]);
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(hold.texts()).toEqual([]);
+  });
+
+  it("sends a message at once after a turn Joshua started on his own ended", async () => {
+    // A background event — a developer task that ended — gave Joshua a turn of
+    // this thread, which the history names as pending while it runs.
+    let pending: unknown = { turnId: "t-1", state: "running", since: SINCE, text: "" };
+    const { hold, turnBodies } = backend(() => json({ messages: [], nextBefore: null, pending }));
+    open();
+    await advance(0);
+    pending = null;
+    await advance(POLL_MS);
+    write("and now this");
+    await advance(0);
+    // That turn has ended, so the message starts a turn and does not wait.
+    expect(turnBodies()).toEqual([{ text: "and now this" }]);
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(hold.texts()).toEqual([]);
+  });
+
+  it("sends a message at once while the charm of a long job is on", async () => {
+    // The workspace said `job_started` and no `job_ended` yet: the charm stands
+    // in the thread, and it is not a turn.
+    const { hold, turnBodies } = backend(() =>
+      json({
+        messages: [],
+        nextBefore: null,
+        pending: null,
+        running: { label: "still working", since: SINCE },
+      }),
+    );
+    open();
+    await advance(0);
+    expect(screen.getByText("still working")).toBeTruthy();
+    write("how is it going");
+    await advance(0);
+    // The charm never holds a message: the send starts a turn.
+    expect(turnBodies()).toEqual([{ text: "how is it going" }]);
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(hold.texts()).toEqual([]);
+  });
+
   it("takes each message written while a turn runs, and leaves them to core", async () => {
     let pending: unknown = null;
     const { hold, turnBodies, release } = backend(() => json({ messages: [], nextBefore: null, pending }));

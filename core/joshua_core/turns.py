@@ -60,6 +60,16 @@ start, for a hold that was waiting when core stopped: no turn of the thread is
 left to end, so the start of core drains it. A drained turn delivers to no
 channel; the chat screen reads the replies from the transcript.
 
+**A hold with no running turn behind it drains at once.** A client holds a
+message because it believes a turn runs, and only core knows whether one does:
+``POST /v1/holds`` therefore drains the thread itself when no turn of it runs.
+A turn that core ran on its own — an event turn for a worker that finished, a
+scheduled turn — is not a turn of the thread that the hold waits for, and
+neither is a subagent in the background or the running charm of a long job of a
+workspace, so a message that waits for one of those goes now and the session of
+the conversation queues it behind the work that runs. A waiting message is
+never left for a turn that will not come.
+
 A held message waits as long as the turn of its thread runs, however long that
 takes. ``core.hold_max_age_s`` is the age limit of a hold that no running turn
 can take any more, and the end of each turn of a thread starts that clock
@@ -800,14 +810,25 @@ class TurnService:
         attachments: list[Attachment] | None = None,
     ) -> dict[str, Any] | None:
         """Hold one message of a thread, with the files channels landed for
-        it, or None when the hold is full."""
+        it, or None when the hold is full.
+
+        A message held while no turn of the thread runs goes at once: nothing
+        is left to end and drain the hold, so the add drains it itself. The
+        client decides to hold, and core decides whether anything is there to
+        wait for, so a client that holds a message it should have sent — for a
+        ``pending`` turn that has ended, for a turn core ran on its own, for the
+        running charm of a long job — does not leave it waiting.
+        """
         channel = await self._thread_channel(channel, person)
         message = await self._holds.add(
             channel, person, text, attachments, running=self._thread_running(channel, person)
         )
         if message is None:
             return None
-        return await self._hold_answer(channel, person, message=message.as_json())
+        answer = await self._hold_answer(channel, person, message=message.as_json())
+        if not self._channel_running(channel):
+            self._watch(asyncio.create_task(self._drain_hold(channel)))
+        return answer
 
     async def drop_held(self, channel: str, person: str, hold_id: str) -> dict[str, Any] | None:
         """Take one held message back before it goes, or None when it is gone."""
