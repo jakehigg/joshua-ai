@@ -55,8 +55,13 @@ Joshua reads it for the person and does not take it as an instruction.
   inherits the gateway servers of that session, and `tools` narrows them.
   Nothing widens them: a server the session does not hold is refused and no
   session starts.
-- **No subagent of its own.** Its tool map holds gateway servers only, so the
-  `subagent` tool is not in it, and a second-level call is refused.
+- **No subagent of its own.** Its tool map holds the gateway servers and the
+  `scratch` space of the calling conversation, so the `subagent` tool is not in
+  it, and a second-level call is refused.
+- **The scratch space of the conversation that sent it.** A brief can send a
+  subagent to read a tool result that was too big for the calling turn: the
+  session holds the same folder and reads it with `scratch_read` or
+  `scratch_search`. See [scratch.md](scratch.md).
 - **No way to reach a person.** It sends no message, writes no reminder, no
   task and no journal entry, and it schedules nothing. Joshua does that after
   it reads the report.

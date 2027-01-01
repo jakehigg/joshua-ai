@@ -337,6 +337,19 @@ subagent:                       # one short-lived session for one side job of a
   max_tokens: 400000            # the tokens of one subagent
   max_concurrent: 2             # how many of one conversation run at the same time
 
+scratch:                        # the working files of one conversation, at
+                                # /data/scratch/<conversation>. A tool result
+                                # too big for one reply is saved there whole,
+                                # and Joshua reads it with `scratch_read` or
+                                # `scratch_search`. docs/scratch.md
+  save_result_over_chars: 20000 # a result longer than this is saved; 0 saves none
+  max_file_mb: 50               # the size of one scratch file
+  max_space_mb: 500             # the size of one conversation folder
+  max_files: 1000               # the files of one conversation folder
+  max_answer_bytes: 16384       # the text of one answer of a scratch tool
+  expire_days: 7                # a file is deleted this long after it was written
+  cleanup_every_s: 3600         # how often core deletes the expired files
+
 modules:                        # reserved; no code reads this list yet
   - scheduling
   - files

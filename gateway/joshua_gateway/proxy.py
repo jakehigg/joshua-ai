@@ -33,9 +33,10 @@ from mcp.shared._httpx_utils import create_mcp_http_client
 from mcp.shared.exceptions import MCPError
 from pydantic import ValidationError
 
-from joshua_gateway import tool_result_cap
+from joshua_gateway import tool_result_cap, tool_result_file
 from joshua_gateway.catalog import ServerSpec, permits
 from joshua_gateway.observability import (
+    conversation_ctx,
     group_ctx,
     person_ctx,
     workspace_ctx,
@@ -322,6 +323,12 @@ def build_upstream_server(
     ``"error"`` or ``"denied"``. ``on_refusal`` is invoked with ``(tool,
     reason)`` for a result that is a refusal (:func:`refusal_reason`).
 
+    A result whose text crosses ``scratch.save_result_over_chars`` is saved
+    whole in the scratch space of the conversation of the call
+    (``tool_result_file``), and the note at its head names the file and the
+    tools that read it. The save comes before the cut, so the copy holds the
+    whole result.
+
     A call from a workspace thread (``workspace_ctx``) is sent upstream with
     ``_meta["joshua/workspace"]`` set to the workspace id (and, for a shared
     workspace, ``_meta["joshua/workspace_people"]`` set to its people), and a call that
@@ -410,6 +417,10 @@ def build_upstream_server(
                 on_workspace_result(tool, params.arguments or {}, res, workspace)
             except Exception as exc:  # noqa: BLE001 — recording never fails a tool call
                 log.warning({"message": "workspace items hook failed", "error": type(exc).__name__})
+        # A result too big for one reply is saved whole in the scratch space of
+        # this conversation, and the note in front of it says how to read it.
+        # This comes before the cut, so the copy holds the whole result.
+        res = tool_result_file.keep(res, conversation_ctx.get(), link.label, tool)
         if not workspace:
             return res
         # The cut comes after the call log, the refusal check, and the items of

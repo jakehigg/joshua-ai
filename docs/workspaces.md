@@ -430,9 +430,13 @@ send a reading job there and to keep the conclusion, not the source.
 
 **One tool result has a size.** The gateway cuts a result of a workspace turn
 to `workspaces.tool_result_max_chars` (20000) characters, counted over the
-text blocks of one result together, and adds a note. The agent has no file
-tool, so it cannot read on from a cut: the note tells it to call the tool again
-for a smaller part, or to give the whole reading to a subagent. The cut is the
+text blocks of one result together, and adds a note. A result over
+`scratch.save_result_over_chars` (20000) is first saved whole in the scratch
+space of the thread, and the note at the head of the result names the file, so
+the agent reads the part it needs with `scratch_read` or `scratch_search`
+([scratch.md](scratch.md)). It can also call the tool again for a smaller part,
+or give the whole reading to a subagent, which holds the same scratch space.
+The cut is the
 last step of the call, so the call log, the refusal check, and the items of the
 workspace all read the whole result; a cut result keeps no structured copy of
 itself, because that copy is the same text again, so the tool list of a
@@ -1116,6 +1120,7 @@ session.
 | `workspaces.auto_continue_max` | `3` | The turns in a row that core starts after a wrap-up that asked to go on. `0` turns it off. |
 | `workspaces.tool_search_max_servers` | `3` | Servers up to which a workspace runs with tool search off. |
 | `workspaces.tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead. `0` turns the cut off. |
+| `scratch.save_result_over_chars` | `20000` | The characters over which the gateway saves a whole tool result in the scratch space of the thread. `0` saves none. |
 | `workspaces.repo_check` | `true` | Check a `develop` or `rework` call from a workspace against the `repo` items of that workspace. `false` lets every call through. |
 | `files.read_default_lines` | `500` | The lines one `read_file` with no `limit` gives back, in a workspace and everywhere else. `0` turns the window off. |
 | `workspaces.viewer_url` | none | The public address of the viewer, for the link in `send_to_normal_chat`. |

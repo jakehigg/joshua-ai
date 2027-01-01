@@ -34,6 +34,8 @@ already at the new path stays where it is. See [Migration](#migration).
 /data/people/<person_id>/cli/outbox.jsonl        (the terminal channel's outbox)
 /data/shared/attachments/<group>/YYYY/MM/<file>  (files from a group chat)
 /data/inbox/                                     (channels scratch, short-lived)
+/data/scratch/<conversation_id>/tool-results/<server>-<tool>-<n>.txt  a tool result too big for one reply
+/data/scratch/<conversation_id>/**.txt           the notes the agent writes itself
 /data/documents/<person_id>/<slug>.md            a document of one member; gateway writes it
 /data/documents/<person_id>/<slug>.html          an HTML document (an artifact)
 /data/documents/<person_id>/<slug>.comments.jsonl  the comments on that document
@@ -74,10 +76,16 @@ may write comes from their role, never from the path. See `security.md`.
 
 - gateway (documents MCP) writes `documents/` for a member: their own
   folder and `shared/`.
+- gateway writes `scratch/<conversation_id>/tool-results/` when a tool result
+  is too big for one reply, and core writes the rest of
+  `scratch/<conversation_id>/` through the `scratch` tools of that
+  conversation. Core deletes a file there after `scratch.expire_days`. See
+  [scratch.md](scratch.md).
 
 Nobody else writes. `/data/wiki/**` and `/data/shared/**` are readable by
 everyone. `/data/documents/<id>/` is readable by that member only, and
 `/data/documents/shared/` by every member.
+`/data/scratch/<conversation_id>/` is readable by that conversation only.
 
 ## The wiki
 

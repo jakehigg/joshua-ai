@@ -41,6 +41,7 @@ from joshua_core.engine.tools import (
     recall,
     registration,
     scheduling,
+    scratch,
 )
 from joshua_core.engine.tools import limits as limits_tool
 from joshua_core.engine.tools import subagent as subagent_tool
@@ -67,6 +68,7 @@ from joshua_core.model_forwarder import ModelForwarder
 from joshua_core.profile_api import build_profile_router
 from joshua_core.push_api import build_push_router
 from joshua_core.scheduler import Scheduler
+from joshua_core.scratch_cleanup import ScratchCleaner
 from joshua_core.search_api import build_search_router
 from joshua_core.settings_api import build_settings_router
 from joshua_core.snapshots import SnapshotRunner, build_runner
@@ -256,9 +258,13 @@ async def lifespan(app: FastAPI):
     # The backstop of the running charm: a long job whose end never arrived
     # would hold the charm of its workspace chat for ever.
     job_sweeper = workspace_jobs.JobSweeper(repo)
+    # The scratch spaces of the conversations: a big tool result lives there for
+    # a few days, and this deletes it afterwards.
+    scratch_cleaner = ScratchCleaner(settings, data_dir)
 
     await scheduler.start()
     await job_sweeper.start()
+    await scratch_cleaner.start()
     # A chat thread that held messages when core stopped has no turn left to
     # end, so the start of core drains its hold.
     await turns.resume_holds()
@@ -284,6 +290,7 @@ async def lifespan(app: FastAPI):
             await app.state.ctx.snapshots.stop()
         await indexer_loop.stop()
         await job_sweeper.stop()
+        await scratch_cleaner.stop()
         await scheduler.stop()
         # The subagents first: one that finishes sends an event turn, and
         # draining the turns then waits for that turn too.
@@ -374,7 +381,8 @@ def _build_manager(
 
     The gateway url and the core fleet token route the agent's MCP servers
     through the gateway. The ``registration``, ``scheduling``, ``history``,
-    ``limits``, ``subagent``, and ``workspace`` builtins register here.
+    ``limits``, ``scratch``, ``subagent``, and ``workspace`` builtins register
+    here.
     ``limits`` goes only to the jobs that ``limits.chat_tool`` and
     ``limits.voice_tool`` name. The ``subagent`` builtin gets the gateway
     address of its own sessions, because their tool calls go through the
@@ -410,6 +418,7 @@ def _build_manager(
     scheduling.register(manager)
     history.register(manager)
     limits_tool.register(manager, limits_tracker, settings)
+    scratch.register(manager, settings, data_dir)
     # The manager keeps the subagents: the running state of a thread feeds the
     # indicator of the chat, and the lifespan gives them the skill registry and
     # the event service.

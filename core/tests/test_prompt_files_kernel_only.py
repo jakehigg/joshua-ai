@@ -41,7 +41,10 @@ _LINE_BUDGET = 80
 # tool) added three lines, the file types a message may carry five, and the
 # two calls that write a page (``edit_file`` for a change to one that exists,
 # ``write_file`` for a new page) five.
-_BUDGETS = {"people.md": 111}
+# workspace.md carries the reading rules of a workspace thread, which is where
+# a big tool result lands. The scratch space added two lines: where the whole
+# result is, and which tool reads it.
+_BUDGETS = {"people.md": 111, "workspace.md": 82}
 
 
 @pytest.mark.parametrize("path", _FILES, ids=lambda p: p.name)

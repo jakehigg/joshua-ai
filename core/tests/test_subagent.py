@@ -139,7 +139,13 @@ async def test_the_default_tool_set_is_every_server_of_the_calling_session() -> 
     result = await _run(model)
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "files", "internet", "weather"]
+    assert sorted(model.calls[0]["mcp_servers"]) == [
+        "documents",
+        "files",
+        "internet",
+        "scratch",
+        "weather",
+    ]
 
 
 async def test_the_tools_of_a_call_narrow_the_inherited_set() -> None:
@@ -148,7 +154,7 @@ async def test_the_tools_of_a_call_narrow_the_inherited_set() -> None:
     result = await _run(model, tools=["internet", "documents"])
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "internet"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "internet", "scratch"]
 
 
 async def test_a_subagent_of_a_person_inherits_only_that_person_s_servers() -> None:
@@ -158,7 +164,7 @@ async def test_a_subagent_of_a_person_inherits_only_that_person_s_servers() -> N
     result = await _runner(model).run(_deps(person_id="sam"), brief="b")
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "files", "weather"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["documents", "files", "scratch", "weather"]
 
 
 async def test_each_server_points_at_the_gateway_as_the_person_of_the_turn() -> None:
@@ -196,7 +202,7 @@ async def test_a_server_the_person_may_not_use_is_refused() -> None:
 
 
 async def test_the_subagent_has_no_subagent_tool_of_its_own() -> None:
-    """Its map holds gateway servers only, so there is no in-process tool in it."""
+    """Its map holds the gateway servers and the scratch space, and nothing else."""
     model = StubModel()
 
     await _run(model, tools=["internet", "documents"])
@@ -204,7 +210,8 @@ async def test_the_subagent_has_no_subagent_tool_of_its_own() -> None:
     servers = model.calls[0]["mcp_servers"]
     assert subagents.DOCUMENTS_SERVER in servers
     assert "subagent" not in servers
-    assert all(entry["type"] == "http" for entry in servers.values())
+    upstreams = {name: entry for name, entry in servers.items() if name != "scratch"}
+    assert all(entry["type"] == "http" for entry in upstreams.values())
 
 
 # ── the brief is the whole context ───────────────────────────────────────────
@@ -798,7 +805,7 @@ async def test_a_skill_widens_no_tool_set() -> None:
 
     await runner.run(_deps(), brief="b", skill="kettle-research", tools=["internet"])
 
-    assert sorted(model.calls[0]["mcp_servers"]) == ["internet"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["internet", "scratch"]
 
 
 def test_a_skill_name_names_one_page_of_the_skills_folder() -> None:

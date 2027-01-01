@@ -40,8 +40,10 @@ read again after every reset. So:
 - Read what you need yourself: one file, one window of lines, one job. Ask
   `read_file` for the lines you want with `offset` and `limit`, and ask for a
   whole long file only when you need the whole of it.
-- A tool result that ends with a cut note is not readable on from there. Call
-  the tool again for a smaller part, or send the reading to a subagent.
+- A tool result that ends with a cut note is whole in the scratch space of this
+  thread, and the head of the result names the file: read the part you need
+  with `scratch_read`, or find it with `scratch_search`. A subagent of this
+  thread reads the same space.
 - Keep the conclusion, not the source: put what you learned in the notes or in
   a document, and name the file or the job it came from.
 

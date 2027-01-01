@@ -145,7 +145,7 @@ async def test_the_arguments_of_the_call_reach_the_session() -> None:
 
     call = model.calls[0]
     assert call["brief"] == "Find out X."
-    assert sorted(call["mcp_servers"]) == ["internet"]
+    assert sorted(call["mcp_servers"]) == ["internet", "scratch"]
     assert call["inference"].model == "claude-haiku-4-5"
     assert call["timeout_s"] == 45.0
 

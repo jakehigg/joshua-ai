@@ -35,6 +35,14 @@ def test_path_helpers(data_dir: Path) -> None:
     assert layout.home_path() == data_dir / "wiki" / "Home.md"
     assert layout.people_pages_root() == data_dir / "wiki" / "people"
     assert layout.journal_root() == data_dir / "wiki" / "journal"
+    assert layout.scratch_root() == data_dir / "scratch"
+    assert layout.scratch_dir("c1") == data_dir / "scratch" / "c1"
+
+
+@pytest.mark.parametrize("bad", ["..", "a/b", "/abs", "Alex", "a" * 65, ""])
+def test_scratch_key_rejects_anything_but_a_conversation_id(bad: str) -> None:
+    with pytest.raises(ValueError):
+        layout.scratch_key(bad)
 
 
 def test_person_dir_rejects_unknown_kind(data_dir: Path) -> None:

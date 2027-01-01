@@ -263,7 +263,8 @@ def test_the_workspace_page_sends_a_heavy_read_to_a_subagent() -> None:
     for words in (
         "Send a reading job to `subagent` with the servers of this workspace",
         "`read_file` for the lines you want with `offset` and `limit`",
-        "cut note is not readable on from there",
+        "cut note is whole in the scratch space",
+        "read the part you need\n  with `scratch_read`",
         "Keep the conclusion, not the source",
     ):
         assert words in page, words

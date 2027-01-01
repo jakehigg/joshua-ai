@@ -16,10 +16,12 @@ text again, so the tool list of a workspace session declares no output schema
 either: a client that validates a result against that schema would otherwise
 refuse the cut one.
 
-The agent has no file tool, so it cannot read on from a cut result: the note
-says what it can do instead. Ask the tool again for a smaller part, or send the
-whole reading job to a subagent, which reads it all in a session of its own and
-reports the conclusion (``docs/subagent.md``).
+The note says what a session does with the rest. The whole result is in the
+scratch space of the conversation (``tool_result_file``), so ``scratch_read``
+and ``scratch_search`` read on from where the cut falls. Asking the tool again
+for a smaller part works too, and so does sending the whole reading job to a
+subagent, which reads it all in a session of its own and reports the conclusion
+(``docs/subagent.md``).
 """
 
 from __future__ import annotations
@@ -33,10 +35,11 @@ logger = get_logger("gateway.tool_result_cap")
 # line for every server.
 CUT_NOTE = (
     "[Cut here: the result was {size} characters and a workspace turn takes {limit}. "
-    "You cannot read on from here. Call the tool again for a smaller part (one file, one "
-    "job, one page), or give the whole reading job to a subagent with this server in its "
-    "tools: it reads it all in a session of its own and reports back in a few hundred "
-    "words.]"
+    "You cannot read on from here. Read the rest from the scratch file named at the head of "
+    "this result with `scratch_read` or `scratch_search`, call the tool again for a smaller "
+    "part (one file, one job, one page), or give the whole reading job to a subagent with "
+    "this server in its tools: it reads it all in a session of its own and reports back in a "
+    "few hundred words.]"
 )
 
 # What the note says for the text blocks a cut result has no room for.

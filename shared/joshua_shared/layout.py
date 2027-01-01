@@ -35,6 +35,11 @@ plan, a report, a spec. `documents/<id>/` is one member's folder,
 A document `<slug>.md` (or `<slug>.html`) has its comments in
 `<slug>.comments.jsonl` beside it.
 
+`<data>/scratch/<conversation id>/` is the scratch space of one conversation:
+the working files of that conversation alone, starting with the tool results
+that are too big for one reply. `joshua_shared.scratch` holds every rule of
+that folder.
+
 Production mounts the volume at `/data`. Tests override the root with the
 `JOSHUA_DATA_DIR` environment variable. A function also takes an optional `root`
 so a caller with its own data directory (the people CLI, the registration tool)
@@ -91,6 +96,11 @@ EVENTS_BUCKET = "events"
 
 # `everyone` names the shared profile page, so no person id may use it.
 SHARED_PROFILE_NAME = "everyone"
+
+# The scratch root. One folder under it per conversation, named by the id of
+# that conversation.
+SCRATCH = "scratch"
+_SCRATCH_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
 
 # The documents root, its folder for every member, and its trash.
 DOCUMENTS = "documents"
@@ -306,6 +316,34 @@ def journal_day_from_path(path: Path, root: Path | str | None = None) -> date | 
 def inbox_root(root: Path | str | None = None) -> Path:
     """`<data>/inbox`."""
     return _root(root) / "inbox"
+
+
+def scratch_root(root: Path | str | None = None) -> Path:
+    """`<data>/scratch`, one folder per conversation.
+
+    A tool result that is too big for one reply is saved here, and the agent
+    reads it with the `scratch` tools. `joshua_shared.scratch` owns what goes
+    in a folder and what comes out of it. Nothing here is indexed, and a file
+    older than `scratch.expire_days` is deleted.
+    """
+    return _root(root) / SCRATCH
+
+
+def scratch_key(key: str) -> str:
+    """Return `key` if it names a scratch folder, else raise `ValueError`.
+
+    The key is the id of a conversation, so it is a slug of lower-case words,
+    digits, and hyphens. The check blocks a segment that could escape the
+    scratch root (`..`, `/`, an absolute path).
+    """
+    if not _SCRATCH_KEY_RE.match(key or ""):
+        raise ValueError(f"invalid scratch key: {key!r}")
+    return key
+
+
+def scratch_dir(key: str, root: Path | str | None = None) -> Path:
+    """`<data>/scratch/<key>`, the scratch folder of one conversation."""
+    return scratch_root(root) / scratch_key(key)
 
 
 def person_attachments_root(pid: str, root: Path | str | None = None) -> Path:
