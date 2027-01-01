@@ -52,7 +52,8 @@ folders. A caller sets
 whose inline ``<script>`` must run, and of no other document: the server
 refuses the field, and an edit that sets it, on a Markdown document, and
 writes the key only for the value ``true``. The viewer reads it and runs the
-script in the sandbox of the frame, with an opaque origin and no network
+script in the sandbox of the frame, with an opaque origin and no network but
+the media origins of ``viewer.artifact_trusted_origins``
 (``viewer_documents.artifact_policy``).
 """
 

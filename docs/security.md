@@ -332,7 +332,7 @@ with `Host`, so the proxy must send the `Host` of the browser.
 
 Every response of the viewer carries the same headers. The only exception is
 the artifact address of an HTML document, which still sets a policy of its
-own, stricter on the network:
+own, for what an artifact may load:
 
 - `Content-Security-Policy: default-src 'none'; img-src 'self'; style-src
   'self'; script-src 'self'; connect-src 'self'; manifest-src 'self';
@@ -387,14 +387,24 @@ the frame, to fit the frame to its content. The frame loads
 with its own policy:
 
 - `default-src 'none'`, so the document loads nothing: no fetch, no font, no
-  stylesheet, and no script from a file. There is no `connect-src`, so it
-  reaches no network.
+  stylesheet, and no script from a file. With no trusted origin (below) there
+  is no `connect-src` either, so it reaches no network.
 - `style-src 'unsafe-inline'`, so a `<style>` element and a `style`
   attribute of the document render. An artifact is a thing to look at, and
   it must show its own styles.
 - `img-src 'self'`, so an image comes from the viewer only.
 - `form-action 'none'` and `frame-src 'none'`, so the document submits no
   form and opens no frame of its own.
+- The origins of `viewer.artifact_trusted_origins`, when the operator named
+  any, in `img-src` beside `'self'` and in `media-src`, `font-src` and
+  `connect-src`. So an artifact loads an image, audio, video, a font and data
+  from a site the operator trusts. Each origin is `https`, with a host and an
+  optional port and no path and no wildcard, and the loader refuses anything
+  else. The origins reach no other directive: not `script-src`, so no script
+  comes from them, not `frame-src`, so no frame does, and the `sandbox` is the
+  same with them as without. The key is empty by default, and then the
+  artifact reaches no network. The fixed policy of the viewer above never
+  carries such an origin.
 - `script-src 'unsafe-inline'` only when the frontmatter of the document says
   `scripts: true`. Without it, no script runs.
 - `sandbox allow-same-origin` with no scripts, and `sandbox allow-scripts` with

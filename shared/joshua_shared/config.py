@@ -1481,6 +1481,41 @@ class ViewerAuth(_Model):
     method: Literal["anonymous", "pin", "password"] = "anonymous"
 
 
+# A host in ``viewer.artifact_trusted_origins``: letters, digits, dots and
+# dashes, and no wildcard.
+_ARTIFACT_HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?\Z")
+
+
+def _artifact_origin(value: str) -> str:
+    """One origin of ``viewer.artifact_trusted_origins``, checked.
+
+    An origin is a scheme, a host, and an optional port, and nothing else:
+    ``https://files.example.net`` or ``https://files.example.net:8443``. A
+    path, a wildcard host, and ``http://`` are all refused, because the value
+    goes straight into the content policy of an artifact.
+    """
+    origin = value.strip()
+    try:
+        parts = urlsplit(origin)
+        port = parts.port  # a port that is not a number raises ValueError
+    except ValueError as exc:
+        msg = f"artifact_trusted_origins: {value!r} is not a valid origin: {exc}"
+        raise ValueError(msg) from exc
+    if parts.scheme != "https":
+        raise ValueError(f"artifact_trusted_origins: {value!r} must start with https://")
+    if parts.path or parts.query or parts.fragment or parts.username or parts.password:
+        raise ValueError(
+            f"artifact_trusted_origins: {value!r} must be a scheme, a host, and an optional "
+            "port, with no path"
+        )
+    host = parts.hostname or ""
+    if not _ARTIFACT_HOST_RE.match(host):
+        raise ValueError(
+            f"artifact_trusted_origins: {value!r} must name one host, with no wildcard"
+        )
+    return f"https://{host}:{port}" if port is not None else f"https://{host}"
+
+
 class Viewer(_Model):
     # The web viewer. ``users`` is retired: core holds every sign-in secret,
     # and the viewer ignores this map. It stays loadable so core's one-time
@@ -1500,6 +1535,15 @@ class Viewer(_Model):
     anonymous: bool | str = False
     # How a person signs in. See ``ViewerAuth``.
     auth: ViewerAuth = ViewerAuth()
+    # The origins an artifact may load media from: an image, audio, video, a
+    # font, a stylesheet's background image, and a fetch of data. Each entry
+    # is a scheme, a host, and an optional port, ``https`` only, such as
+    # ``https://files.example.net``. The origins go into ``img-src``,
+    # ``media-src``, ``font-src`` and ``connect-src`` of the artifact policy
+    # (``viewer_documents.artifact_policy``), and never into ``script-src``
+    # or ``frame-src``: a trusted origin serves files, never code. The
+    # default, the empty list, leaves an artifact with no network at all.
+    artifact_trusted_origins: list[str] = []
 
     @field_validator("auth", mode="before")
     @classmethod
@@ -1521,6 +1565,18 @@ class Viewer(_Model):
         if word in _FALSE_WORDS or word == "":
             return False
         return value
+
+    @field_validator("artifact_trusted_origins", mode="before")
+    @classmethod
+    def _empty_origins(cls, value: Any) -> Any:
+        # strictyaml has no ``[]``: a key with no value is the empty list, so
+        # an artifact keeps the default, no network at all.
+        return _empty_list(value)
+
+    @field_validator("artifact_trusted_origins")
+    @classmethod
+    def _check_origins(cls, value: list[str]) -> list[str]:
+        return [_artifact_origin(origin) for origin in value]
 
 
 def _check_base_url(value: str | None) -> str | None:

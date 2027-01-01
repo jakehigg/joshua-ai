@@ -130,6 +130,50 @@ def test_viewer_auth_method_words() -> None:
         config.parse(with_method("magic-link"), ENV, source="test.yaml")
 
 
+def test_viewer_artifact_trusted_origins_default_to_none() -> None:
+    """With no setting an artifact reaches no origin at all."""
+    assert config.parse(GOOD, ENV, source="test.yaml").viewer.artifact_trusted_origins == []
+    text = GOOD + "\nviewer:\n  enabled: true\n  artifact_trusted_origins:\n"
+    assert config.parse(text, ENV, source="test.yaml").viewer.artifact_trusted_origins == []
+
+
+def test_viewer_artifact_trusted_origins_take_a_host_and_a_port() -> None:
+    text = (
+        GOOD + "\nviewer:\n  enabled: true\n  artifact_trusted_origins:\n"
+        "    - https://files.example.net\n"
+        "    - https://media.example.net:8443\n"
+    )
+    cfg = config.parse(text, ENV, source="test.yaml")
+    assert cfg.viewer.artifact_trusted_origins == [
+        "https://files.example.net",
+        "https://media.example.net:8443",
+    ]
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://files.example.net",
+        "https://files.example.net/media",
+        "https://files.example.net/",
+        "https://*.example.net",
+        "*",
+        "https://*",
+        "files.example.net",
+        "https://",
+        "https://user:pw@files.example.net",
+        "https://files.example.net?a=1",
+    ],
+)
+def test_viewer_artifact_trusted_origins_refuse_anything_but_an_https_origin(origin: str) -> None:
+    """Only a scheme, a host, and an optional port: no http, no path, no
+    wildcard. The value goes into a content policy, so a loose one is a
+    refusal and never a warning."""
+    text = GOOD + f'\nviewer:\n  enabled: true\n  artifact_trusted_origins:\n    - "{origin}"\n'
+    with pytest.raises(config.ConfigError, match="artifact_trusted_origins"):
+        config.parse(text, ENV, source="test.yaml")
+
+
 def test_a_viewer_nobody_can_read_warns(tmp_path: Path, capsys) -> None:
     """The default of a fresh install: the viewer is on, it asks for no secret,
     and it is not open either, so every page refuses every request. It is a

@@ -149,6 +149,14 @@ def _get(path: str, auth=ALEX, **params):
     return client().get(path, params=params, auth=auth)
 
 
+def _trust(data: Path, *origins: str) -> None:
+    """Name the origins an artifact may load media from, in the config of the
+    ``data`` fixture, and read the config again."""
+    lines = "".join(f"    - {origin}\n" for origin in origins)
+    (data.parent / "joshua.yaml").write_text(CONFIG + "  artifact_trusted_origins:\n" + lines)
+    config.reload()
+
+
 # -- access -----------------------------------------------------------------
 
 
@@ -303,6 +311,56 @@ def test_the_artifact_policy_allows_a_script_only_with_scripts_true(docs) -> Non
     )
     assert "connect-src" not in policy
     assert "allow-same-origin" not in policy
+
+
+def test_a_trusted_origin_reaches_the_media_directives_only(docs, data) -> None:
+    """``viewer.artifact_trusted_origins`` lets an artifact load an image,
+    audio, video, a font, and data from the origins the operator named, and
+    nothing else: the script, the frame and the sandbox are the same."""
+    _write(docs / "alex/mockup.html", HTML_DOC)
+    _trust(data, "https://files.example.net")
+    policy = _get("/documents/alex/mockup/artifact").headers["content-security-policy"]
+    assert policy == (
+        "default-src 'none'; img-src 'self' https://files.example.net; "
+        "media-src https://files.example.net; font-src https://files.example.net; "
+        "connect-src https://files.example.net; style-src 'unsafe-inline'; "
+        "form-action 'none'; frame-src 'none'; frame-ancestors 'self'; sandbox allow-same-origin"
+    )
+    # The origin opens no door for code: no script from it, and no frame.
+    assert "script-src" not in policy
+    assert "frame-src 'none'" in policy
+    assert "allow-scripts" not in policy
+
+
+def test_a_trusted_origin_never_reaches_script_src(docs, data) -> None:
+    """Also with ``scripts: true``: the inline script of the artifact runs, and
+    no script of a trusted origin does."""
+    _write(docs / "alex/mockup.html", HTML_DOC.replace("status: active", "scripts: true"))
+    _trust(data, "https://files.example.net", "https://media.example.net:8443")
+    policy = _get("/documents/alex/mockup/artifact").headers["content-security-policy"]
+    origins = "https://files.example.net https://media.example.net:8443"
+    assert policy == (
+        f"default-src 'none'; img-src 'self' {origins}; media-src {origins}; "
+        f"font-src {origins}; connect-src {origins}; style-src 'unsafe-inline'; "
+        "script-src 'unsafe-inline'; form-action 'none'; frame-src 'none'; "
+        "frame-ancestors 'self'; sandbox allow-scripts"
+    )
+    assert "script-src 'unsafe-inline';" in policy
+    assert "files.example.net" not in policy.split("script-src ")[1].split(";")[0]
+    assert "allow-same-origin" not in policy
+
+
+def test_a_trusted_origin_changes_no_other_policy_of_the_viewer(docs, data) -> None:
+    """The option is the artifact policy alone: every other answer keeps the
+    fixed policy of the viewer, which loads from ``'self'`` only."""
+    _trust(data, "https://files.example.net")
+    policy = _get("/documents/alex/party.json").headers["content-security-policy"]
+    assert policy == (
+        "default-src 'none'; img-src 'self'; style-src 'self'; "
+        "script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; "
+        "frame-src 'self'; frame-ancestors 'self'"
+    )
+    assert "example.net" not in policy
 
 
 def test_the_artifact_route_has_the_rules_of_the_page(docs) -> None:
