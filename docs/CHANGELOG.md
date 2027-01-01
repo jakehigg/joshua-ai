@@ -11,10 +11,13 @@ with the images and the packaged chart, are at
   Joshua has no tool for, so the content was lost and Joshua asked for a shell
   it does not have. Each conversation, each workspace thread and each chat
   thread, now has a scratch space of its own on the data volume. The gateway
-  saves the whole result there as `tool-results/<server>-<tool>-<n>.txt`, and
-  the head of the result names the file. Joshua reads a window of it with
-  `scratch_read`, finds a line in it with `scratch_search`, lists the space
-  with `scratch_list`, and keeps a note of its own with `scratch_write`. A
+  saves the whole result there as `tool-results/<server>-<tool>-<n>.txt`, a
+  result a server sends as a file included, such as the file of a repository
+  from github. The reply then holds the note that names the file and the first
+  20000 characters of the text, which keeps it inside what the runtime of a
+  session carries. Joshua reads a window of the file with `scratch_read`,
+  finds a line in it with `scratch_search`, lists the space with
+  `scratch_list`, and keeps a note of its own with `scratch_write`. A
   subagent of the conversation reads the same space, so a big read can go to a
   session of its own. One conversation never reads the space of another, no
   tool runs a file and no tool sends one to the wiki, the journal, memory or
