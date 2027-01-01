@@ -306,6 +306,28 @@ class BlockingManager:
         return TurnResult(text=f"reply {len(self.texts)}")
 
 
+class WaitingManager:
+    """A manager whose turns wait at a gate, so a message written now is held.
+
+    The turn of a thread keeps running until a test sets ``gate``; each turn
+    after that runs at once. ``texts`` and ``files`` hold the text and the file
+    names of every turn, in order, and ``started`` is set once a turn runs.
+    """
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.texts: list[str] = []
+        self.files: list[list[str]] = []
+
+    async def run_turn(self, channel: Any, conversation: Any, text: str, **kwargs: Any):  # type: ignore[no-untyped-def]
+        self.texts.append(text)
+        self.files.append([a.name for a in kwargs.get("attachments") or []])
+        self.started.set()
+        await self.gate.wait()
+        return TurnResult(text=f"reply to {text}")
+
+
 class DrainManager:
     """A manager that records every turn and tells how many ran at once.
 
@@ -400,6 +422,17 @@ def dm_event(**overrides: Any) -> dict[str, Any]:
     }
     event.update(overrides)
     return event
+
+
+def cli_stream_event(**overrides: Any) -> dict[str, Any]:
+    """A viewer turn of the ``cli:alex`` thread, as channels posts it."""
+    return dm_event(
+        channel="cli:alex",
+        chat={"kind": "dm", "id": "alex"},
+        handle={"type": "cli", "id": "alex"},
+        message_id=None,
+        **overrides,
+    )
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -822,10 +855,32 @@ def thread_body(**overrides: Any) -> dict[str, Any]:
     return body
 
 
+async def a_turn_runs(
+    client: httpx.AsyncClient, manager: WaitingManager, event: dict[str, Any] | None = None
+) -> None:
+    """Start a turn of a thread and wait until it runs, so a message written
+    after this call waits in the hold instead of going at once."""
+    started = await client.post(
+        "/v1/turns",
+        json=event or cli_stream_event(text="the turn that runs"),
+        headers=bearer(CHANNELS_TOKEN),
+    )
+    assert started.status_code == 202
+    await manager.started.wait()
+
+
+async def let_the_turn_end(turns: TurnService, manager: WaitingManager) -> None:
+    """Open the gate of the manager and wait for every turn to finish."""
+    manager.gate.set()
+    await turns.drain()
+
+
 async def test_a_message_sent_while_a_turn_runs_is_held(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         added = await client.post(
             "/v1/holds", json=thread_body(text="  and one more  "), headers=bearer(CHANNELS_TOKEN)
         )
@@ -834,6 +889,7 @@ async def test_a_message_sent_while_a_turn_runs_is_held(tmp_path) -> None:
             params={"channel": "cli:alex", "person": "alex"},
             headers=bearer(CHANNELS_TOKEN),
         )
+        await let_the_turn_end(turns, manager)
 
     assert added.status_code == 200
     assert added.json()["message"]["text"] == "and one more"
@@ -843,10 +899,37 @@ async def test_a_message_sent_while_a_turn_runs_is_held(tmp_path) -> None:
     assert held[0]["at"]
 
 
-async def test_take_gives_the_held_messages_as_one_turn_and_empties_the_hold(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+async def test_a_message_held_while_no_turn_runs_goes_at_once(tmp_path) -> None:
+    """The client held a message for a turn that is not there: an event turn
+    that ended, the running charm of a long job, a ``pending`` row it read too
+    early. Core knows that no turn of the thread runs, so the message goes."""
+    manager = DrainManager()
+    manager.gate.set()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        added = await client.post(
+            "/v1/holds", json=thread_body(text="and one more"), headers=bearer(CHANNELS_TOKEN)
+        )
+        await turns.drain()
+        left = await client.get(
+            "/v1/holds",
+            params={"channel": "cli:alex", "person": "alex"},
+            headers=bearer(CHANNELS_TOKEN),
+        )
+
+    assert added.status_code == 200
+    assert manager.texts == ["and one more"]
+    # Nothing waits: the message ran, and it is not given back as dropped.
+    assert left.json() == {"held": [], "dropped": []}
+
+
+async def test_take_gives_the_held_messages_as_one_turn_and_empties_the_hold(tmp_path) -> None:
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
+
+    async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         for text in ("first", "second", "third"):
             await client.post(
                 "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
@@ -857,6 +940,7 @@ async def test_take_gives_the_held_messages_as_one_turn_and_empties_the_hold(tmp
         again = await client.post(
             "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
         )
+        await let_the_turn_end(turns, manager)
 
     assert taken.json()["text"] == "first\nsecond\nthird"
     assert [m["text"] for m in taken.json()["held"]] == ["first", "second", "third"]
@@ -865,9 +949,11 @@ async def test_take_gives_the_held_messages_as_one_turn_and_empties_the_hold(tmp
 
 
 async def test_a_held_message_can_be_removed_before_it_goes(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         first = await client.post(
             "/v1/holds", json=thread_body(text="keep"), headers=bearer(CHANNELS_TOKEN)
         )
@@ -885,6 +971,7 @@ async def test_a_held_message_can_be_removed_before_it_goes(tmp_path) -> None:
             params={"channel": "cli:alex", "person": "alex"},
             headers=bearer(CHANNELS_TOKEN),
         )
+        await let_the_turn_end(turns, manager)
 
     assert removed.status_code == 200
     assert [m["id"] for m in removed.json()["held"]] == [first.json()["message"]["id"]]
@@ -893,30 +980,34 @@ async def test_a_held_message_can_be_removed_before_it_goes(tmp_path) -> None:
 
 
 async def test_each_thread_holds_its_own_messages(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
+        await a_turn_runs(client, manager, dm_event())
         await client.post(
-            "/v1/holds", json=thread_body(text="main"), headers=bearer(CHANNELS_TOKEN)
+            "/v1/holds", json=thread_body(text="on the screen"), headers=bearer(CHANNELS_TOKEN)
         )
         await client.post(
             "/v1/holds",
-            json=thread_body(channel="workspace:solar", text="in the workspace"),
+            json=thread_body(channel="telegram:998877", text="on the phone"),
             headers=bearer(CHANNELS_TOKEN),
         )
-        main = await client.get(
+        screen = await client.get(
             "/v1/holds",
             params={"channel": "cli:alex", "person": "alex"},
             headers=bearer(CHANNELS_TOKEN),
         )
-        workspace = await client.get(
+        phone = await client.get(
             "/v1/holds",
-            params={"channel": "workspace:solar", "person": "alex"},
+            params={"channel": "telegram:998877", "person": "alex"},
             headers=bearer(CHANNELS_TOKEN),
         )
+        await let_the_turn_end(turns, manager)
 
-    assert [m["text"] for m in main.json()["held"]] == ["main"]
-    assert [m["text"] for m in workspace.json()["held"]] == ["in the workspace"]
+    assert [m["text"] for m in screen.json()["held"]] == ["on the screen"]
+    assert [m["text"] for m in phone.json()["held"]] == ["on the phone"]
 
 
 async def test_an_empty_message_is_not_held(tmp_path) -> None:
@@ -932,9 +1023,11 @@ async def test_an_empty_message_is_not_held(tmp_path) -> None:
 
 
 async def test_a_full_hold_refuses_the_next_message(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         for index in range(HOLD_MAX):
             ok = await client.post(
                 "/v1/holds", json=thread_body(text=f"m{index}"), headers=bearer(CHANNELS_TOKEN)
@@ -943,6 +1036,7 @@ async def test_a_full_hold_refuses_the_next_message(tmp_path) -> None:
         full = await client.post(
             "/v1/holds", json=thread_body(text="one too many"), headers=bearer(CHANNELS_TOKEN)
         )
+        await let_the_turn_end(turns, manager)
 
     assert full.status_code == 429
     assert full.json() == {"reason": "hold_full"}
@@ -998,26 +1092,30 @@ async def test_a_held_message_waits_while_the_turn_of_its_thread_runs(tmp_path) 
 
 async def test_a_restart_of_core_keeps_a_held_message(tmp_path) -> None:
     repo = TurnsFakeRepo()
-    turns = build_turns(repo, make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         await client.post(
             "/v1/holds",
             json=thread_body(text="the important thing"),
             headers=bearer(CHANNELS_TOKEN),
         )
 
-    # Core restarts: another service over the same database.
-    again = build_turns(repo, make_settings(), [], tmp_path)
-    async with core_client(again) as client:
-        listed = await client.get(
-            "/v1/holds",
-            params={"channel": "cli:alex", "person": "alex"},
-            headers=bearer(CHANNELS_TOKEN),
-        )
-        taken = await client.post(
-            "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
-        )
+        # Core restarts while the message waits: another service over the same
+        # database.
+        again = build_turns(repo, make_settings(), [], tmp_path)
+        async with core_client(again) as other:
+            listed = await other.get(
+                "/v1/holds",
+                params={"channel": "cli:alex", "person": "alex"},
+                headers=bearer(CHANNELS_TOKEN),
+            )
+            taken = await other.post(
+                "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
+            )
+        await let_the_turn_end(turns, manager)
 
     # The viewer finds the message again, and the next turn sends it.
     assert [m["text"] for m in listed.json()["held"]] == ["the important thing"]
@@ -1026,40 +1124,36 @@ async def test_a_restart_of_core_keeps_a_held_message(tmp_path) -> None:
 
 async def test_every_hold_route_gives_a_dropped_message_back_with_its_text(tmp_path) -> None:
     repo = TurnsFakeRepo()
-    settings = make_settings()
-    settings.core.hold_max_age_s = 60
-    turns = build_turns(repo, settings, [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
     params = {"channel": "cli:alex", "person": "alex"}
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
 
-        async def hold(text: str) -> str:
-            """Hold one message and answer its id."""
-            answer = await client.post(
-                "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
+        async def dropped(text: str) -> None:
+            """One message of the hold was dropped, as a turn that failed or an
+            age limit that ran out drops it."""
+            await repo.return_held_message(
+                hold_id=text.replace(" ", "-"), channel="cli:alex", person_id="alex", text=text
             )
-            return str(answer.json()["message"]["id"])
 
-        async def aged(text: str) -> None:
-            """Hold one message and let its age limit run out."""
-            await hold(text)
-            repo.age_held(minutes=5)
-
-        await aged("the get one")
+        await dropped("the get one")
         listed = await client.get("/v1/holds", params=params, headers=bearer(CHANNELS_TOKEN))
-        await aged("the post one")
+        await dropped("the post one")
         added = await client.post(
             "/v1/holds", json=thread_body(text="a new one"), headers=bearer(CHANNELS_TOKEN)
         )
         fresh = added.json()["message"]["id"]
-        repo.age_held(hold_id=await hold("the delete one"), minutes=5)
+        await dropped("the delete one")
         removed = await client.delete(
             f"/v1/holds/{fresh}", params=params, headers=bearer(CHANNELS_TOKEN)
         )
-        await aged("the take one")
+        await dropped("the take one")
         taken = await client.post(
             "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
         )
+        await let_the_turn_end(turns, manager)
 
     # Every route gives the words of the dropped message back, never a count.
     assert [m["text"] for m in listed.json()["dropped"]] == ["the get one"]
@@ -1070,35 +1164,15 @@ async def test_every_hold_route_gives_a_dropped_message_back_with_its_text(tmp_p
     assert taken.json()["text"] == ""
 
 
-class AttachmentManager:
-    """A manager that records the attachments of each turn it runs."""
-
-    def __init__(self) -> None:
-        self.files: list[list[str]] = []
-
-    async def run_turn(self, channel: Any, conversation: Any, text: str, **kwargs: Any):  # type: ignore[no-untyped-def]
-        self.files.append([a.name for a in kwargs.get("attachments") or []])
-        return TurnResult(text="ok")
-
-
 PHOTO = {"path": "attachments/2026/01/photo.png", "mime": "image/png", "name": "photo.png"}
 
 
-def cli_stream_event(**overrides: Any) -> dict[str, Any]:
-    """A viewer turn of the ``cli:alex`` thread, as channels posts it."""
-    return dm_event(
-        channel="cli:alex",
-        chat={"kind": "dm", "id": "alex"},
-        handle={"type": "cli", "id": "alex"},
-        message_id=None,
-        **overrides,
-    )
-
-
 async def test_a_held_message_keeps_its_files_and_the_take_gives_a_ticket(tmp_path) -> None:
-    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         added = await client.post(
             "/v1/holds",
             json=thread_body(text="look at this", attachments=[PHOTO]),
@@ -1115,6 +1189,7 @@ async def test_a_held_message_keeps_its_files_and_the_take_gives_a_ticket(tmp_pa
         empty = await client.post(
             "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
         )
+        await let_the_turn_end(turns, manager)
 
     # A client reads the name and the type of each file, and no stored path.
     files = [{"name": "photo.png", "mime": "image/png"}]
@@ -1127,10 +1202,11 @@ async def test_a_held_message_keeps_its_files_and_the_take_gives_a_ticket(tmp_pa
 
 
 async def test_the_ticket_of_a_take_carries_the_files_to_one_turn(tmp_path) -> None:
-    manager = AttachmentManager()
+    manager = WaitingManager()
     turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         await client.post(
             "/v1/holds",
             json=thread_body(text="look at this", attachments=[PHOTO]),
@@ -1140,6 +1216,7 @@ async def test_the_ticket_of_a_take_carries_the_files_to_one_turn(tmp_path) -> N
             "/v1/holds/take", json=thread_body(), headers=bearer(CHANNELS_TOKEN)
         )
         ticket = taken.json()["take_ticket"]
+        await let_the_turn_end(turns, manager)
         event = cli_stream_event(text="look at this", held_take=ticket)
         async with client.stream(
             "POST", "/v1/turns/stream", json=event, headers=bearer(CHANNELS_TOKEN)
@@ -1150,28 +1227,30 @@ async def test_the_ticket_of_a_take_carries_the_files_to_one_turn(tmp_path) -> N
         # The ticket is good for one turn.
         again = await client.post("/v1/turns/stream", json=event, headers=bearer(CHANNELS_TOKEN))
 
-    assert manager.files == [["photo.png"]]
+    # The turn that was running carried no file; the next one spends the ticket.
+    assert manager.files == [[], ["photo.png"]]
     assert again.status_code == 400
     assert again.json() == {"reason": "unknown_hold_take"}
 
 
 async def test_a_turn_cannot_redeem_a_ticket_of_another_thread(tmp_path) -> None:
-    manager = AttachmentManager()
+    manager = WaitingManager()
     turns = build_turns(TurnsFakeRepo(), make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager, dm_event())
         await client.post(
             "/v1/holds",
-            json=thread_body(channel="workspace:solar", text="look", attachments=[PHOTO]),
+            json=thread_body(channel="telegram:998877", text="look", attachments=[PHOTO]),
             headers=bearer(CHANNELS_TOKEN),
         )
         taken = await client.post(
             "/v1/holds/take",
-            json=thread_body(channel="workspace:solar"),
+            json=thread_body(channel="telegram:998877"),
             headers=bearer(CHANNELS_TOKEN),
         )
         ticket = taken.json()["take_ticket"]
-        # The main thread of the same person cannot spend the workspace's ticket.
+        # The main thread of the same person cannot spend the phone's ticket.
         foreign = await client.post(
             "/v1/turns/stream",
             json=cli_stream_event(text="look", held_take=ticket),
@@ -1182,12 +1261,13 @@ async def test_a_turn_cannot_redeem_a_ticket_of_another_thread(tmp_path) -> None
             json=cli_stream_event(text="look", held_take="not a ticket"),
             headers=bearer(CHANNELS_TOKEN),
         )
+        await let_the_turn_end(turns, manager)
 
     assert foreign.status_code == 400
     assert foreign.json() == {"reason": "unknown_hold_take"}
     assert unknown.status_code == 400
-    # No turn ran for either.
-    assert manager.files == []
+    # No turn ran for either: the one turn is the one that was already running.
+    assert manager.files == [[]]
 
 
 def test_a_ticket_of_a_take_is_forgotten_past_the_age_limit() -> None:
@@ -1277,28 +1357,31 @@ async def test_the_start_of_core_drains_a_hold_that_was_waiting(tmp_path) -> Non
     """Core stopped while a message waited: no turn of the thread is left to
     end, so the start of core runs what the hold still holds."""
     repo = TurnsFakeRepo()
-    turns = build_turns(repo, make_settings(), [], tmp_path)
+    manager = WaitingManager()
+    turns = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
 
     async with core_client(turns) as client:
+        await a_turn_runs(client, manager)
         for text in ("one", "two"):
             await client.post(
                 "/v1/holds", json=thread_body(text=text), headers=bearer(CHANNELS_TOKEN)
             )
 
-    # Core restarts: another service over the same database.
-    manager = DrainManager()
-    manager.gate.set()
-    again = build_turns(repo, make_settings(), [], tmp_path, manager=manager)
-    async with core_client(again) as client:
-        await again.resume_holds()
-        await again.drain()
-        left = await client.get(
-            "/v1/holds",
-            params={"channel": "cli:alex", "person": "alex"},
-            headers=bearer(CHANNELS_TOKEN),
-        )
+        # Core restarts while they wait: another service over the same database.
+        started = DrainManager()
+        started.gate.set()
+        again = build_turns(repo, make_settings(), [], tmp_path, manager=started)
+        async with core_client(again) as other:
+            await again.resume_holds()
+            await again.drain()
+            left = await other.get(
+                "/v1/holds",
+                params={"channel": "cli:alex", "person": "alex"},
+                headers=bearer(CHANNELS_TOKEN),
+            )
+        await let_the_turn_end(turns, manager)
 
-    assert manager.texts == ["one", "two"]
+    assert started.texts == ["one", "two"]
     assert left.json() == {"held": [], "dropped": []}
 
 

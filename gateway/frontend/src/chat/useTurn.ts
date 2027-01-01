@@ -54,6 +54,11 @@
 // open. The screen only reads the hold: reloadHeld() asks for it again, and a
 // row leaves the list as core takes it for its own turn. The screen sends no
 // waiting message, so a tab that comes back sends nothing twice.
+// A message held while no turn of the thread runs goes at once: core knows
+// whether a turn runs, and the hold write drains the thread itself when none
+// does. So work that this screen cannot tell from a turn — a turn Joshua
+// started on his own, a subagent of his, the running charm of a long job of a
+// workspace — never leaves a message waiting for a turn that will not come.
 // A held message can carry one photo or one PDF. The hold write goes out as
 // multipart, with the upload toast of a turn with a file, and the server lands
 // the file and names it on the waiting message. The turn core drains carries

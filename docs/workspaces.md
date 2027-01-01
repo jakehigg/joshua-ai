@@ -524,7 +524,8 @@ to give the id of the job in `ref` so its own event ends it, or to end it with
 
 A turn of the thread and a subagent that runs in the background have their own
 indicator already, and the chat draws one element for both: there is no second
-charm for either.
+charm for either. The charm is no turn, so a message a person writes while it
+stands starts a turn of its own and waits for no job to end.
 
 The thread carries the charm as it stands (`GET /v1/transcript` answers
 `running`), and the chat socket of an open screen keeps it current with a

@@ -6,6 +6,16 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A message you write when no turn runs goes at once.** In the chat a
+  message sometimes stood as "Waiting to go as the next turn", with Remove,
+  and never went. The screen holds a message while a turn of the thread runs,
+  and it read work that is no turn of that thread as one: a turn Joshua had
+  started on his own for a background event, a side job of his, and the
+  running charm of a long job of a workspace, which says "still working" until
+  the job ends. Nothing was then left to end and start the message. Core now
+  decides: a message that arrives for a thread with no turn running starts its
+  turn at once, whatever the screen believed, so your words never wait for a
+  turn that will not come. The charm of a long job holds no message either.
 - **Joshua runs on `claude-agent-sdk` 0.2.205.** The `core` and the
   `assignments` images build with the newest agent SDK, and it starts the
   Claude Code 2.1.358 it brings with it. The options of a session, the tool

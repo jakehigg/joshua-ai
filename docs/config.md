@@ -1418,7 +1418,10 @@ core's database, so a restart of core keeps it, and the end of the running
 turn starts it as the next turn of that thread, with no client in the loop;
 on every other
 channel core folds it into the next turn itself. A waiting message keeps its
-file, and the turn that runs it carries the file.
+file, and the turn that runs it carries the file. Core decides what waits: a
+message that reaches the hold while no turn of the thread runs starts its turn
+at once, so a screen that held it for work that is no turn — a turn Joshua
+started on his own, the running charm of a long job — never leaves it waiting.
 
 | Key | Default | Meaning |
 |---|---|---|

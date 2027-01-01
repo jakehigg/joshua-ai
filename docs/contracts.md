@@ -734,6 +734,16 @@ that was waiting when core stopped, because no turn of those threads is left
 to end. A client sends nothing of the hold, so a tab that comes back after
 hours, or that never comes back, costs the queue nothing.
 
+**A hold with no running turn behind it drains at once.** A client holds a
+message because it believes a turn runs, and only core knows whether one
+does, so `POST` drains the thread itself when no turn of it runs. Work that is
+no turn of the thread leaves nothing to end and drain the hold: a turn core
+ran on its own for a background event or a schedule, a subagent that runs in
+the background, the running charm of a long job of a workspace. A message that
+waits for one of those goes now, and the session of the conversation queues it
+behind the work that runs. A waiting message is never left for a turn that
+will not come.
+
 A held message waits as long as the turn of its thread runs, however long
 that turn takes. `core.hold_max_age_s` (default 86400 seconds, one day) is
 the age limit of a hold that no running turn can take any more, and the end
