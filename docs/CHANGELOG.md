@@ -6,6 +6,12 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **Joshua runs on `claude-agent-sdk` 0.2.205.** The `core` and the
+  `assignments` images build with the newest agent SDK, and it starts the
+  Claude Code 2.1.358 it brings with it. The options of a session, the tool
+  lists, the hooks and the MCP servers are the same as before. The token
+  counts and the limit windows read the same too, so nothing you do with
+  Joshua changes.
 - **A tool result that is too big is kept, and Joshua reads the part it
   needs.** A result over 20000 characters went to a file of the runtime that
   Joshua has no tool for, so the content was lost and Joshua asked for a shell
