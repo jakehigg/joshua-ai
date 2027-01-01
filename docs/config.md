@@ -1469,7 +1469,7 @@ person makes a workspace.
 | `notes_max_chars` | `16000` | The size limit of the notes document of a workspace. The tools refuse a longer text, and the route answers 422. Between 1000 and 64000. |
 | `auto_continue_max` | `3` | When a workspace turn uses all of its `max_turns` and its wrap-up asks to go on, core starts one more turn. This is the number of such turns in a row; a message of a person starts the count again. `0` turns it off. |
 | `tool_search_max_servers` | `3` | A workspace that picks this many servers or fewer runs with tool search off. More servers turn it on. |
-| `tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead: ask the tool again for a smaller part, or give the reading to a subagent. It bounds the file, the pipeline log, and the task that one call brings into the thread. The cut is for a workspace turn alone; every other chat gets the whole result. `0` turns it off. |
+| `tool_result_max_chars` | `20000` | The characters of one MCP tool result that a workspace turn takes. The gateway cuts a longer one and the note says what to do instead: read the scratch file named at the head of the result with `scratch_read` or `scratch_search` ([scratch.md](scratch.md)), ask the tool again for a smaller part, or give the reading to a subagent. It bounds the file, the pipeline log, and the task that one call brings into the thread. The cut is for a workspace turn alone; every other chat gets the whole result. `0` turns it off. |
 | `viewer_url` | none | The public address of the viewer. `send_to_normal_chat` adds the link `<viewer_url>/chat/w/<owner>/<slug>`, with `shared` for the owner of a shared workspace. Without it, the message has the path only. |
 | `hint_sim` | `0.70` | The similarity over which normal chat gets the line "May relate to workspace X", from the `workspaces` record of the index. Between 0 and 1. |
 | `tasks_url` | none | The address of the tasks addon (`http` or `https`). With it, the block of a workspace with a `tasks_project` item lists up to 3 next steps from `GET <tasks_url>/api/next-steps`, with a 2 second timeout. Without it, the section is off. |
@@ -1600,6 +1600,35 @@ A subagent inherits the servers of the session that called it, and the `tools`
 argument of a call narrows that set. So a document deliverable needs
 `mcp.documents` and a wiki deliverable needs `mcp.files`, because a server the
 person may not use is a server no subagent of theirs gets.
+
+## scratch
+
+`scratch` controls the scratch space: one folder per conversation, at
+`/data/scratch/<conversation id>/`, where a tool result too big for one reply is
+saved and where the agent writes its own notes. The agent reads it with the
+`scratch` tools, and a subagent of that conversation reads the same folder.
+[scratch.md](scratch.md) has the design.
+
+| Knob | Default | Effect |
+|---|---|---|
+| `save_result_over_chars` | `20000` | A tool result with more characters than this is saved whole in the scratch space, and a note at its head names the file. `0` saves none. |
+| `max_file_mb` | `50` | The size of one scratch file, in MB (1 to 1024). |
+| `max_space_mb` | `500` | The size of one conversation folder, in MB (1 to 10240). |
+| `max_files` | `1000` | The files of one conversation folder (1 to 100000). |
+| `max_answer_bytes` | `16384` | The text of one answer of `scratch_read`, `scratch_search`, or `scratch_list` (1024 to 262144). |
+| `expire_days` | `7` | A file is deleted this many days after it was written (1 to 365). |
+| `cleanup_every_s` | `3600` | How often core sweeps the expired files, in seconds (60 to 86400). |
+
+```yaml
+scratch:
+  save_result_over_chars: 20000
+  max_file_mb: 50
+  expire_days: 7
+```
+
+A call that crosses a cap is refused with a sentence that names the cap. The
+space of one conversation is out of reach of every other conversation, whatever
+the role of the person is, and nothing in it is indexed into memory or search.
 
 ## assignments
 

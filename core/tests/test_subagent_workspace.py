@@ -128,7 +128,7 @@ async def test_a_subagent_of_a_workspace_holds_the_servers_of_that_workspace() -
     result = await _run(model, _deps(repo), tools=["gitlab"])
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab", "scratch"]
     assert repo.asked == [WORKSPACE_ID]
 
 
@@ -140,7 +140,7 @@ async def test_a_subagent_of_a_workspace_inherits_its_servers_with_no_tools_name
     result = await _run(model, _deps(repo))
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab", "weather"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["gitlab", "scratch", "weather"]
 
 
 async def test_a_server_that_the_workspace_did_not_pick_is_still_refused() -> None:
@@ -173,7 +173,7 @@ async def test_another_chat_reads_no_workspace_row() -> None:
     result = await _run(model, _deps(repo, workspace=False))
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["files", "gitlab", "weather"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["files", "gitlab", "scratch", "weather"]
     assert repo.asked == []
 
 
@@ -195,7 +195,7 @@ async def test_a_workspace_row_that_cannot_be_read_leaves_the_usual_servers() ->
     result = await _run(model, _deps(WorkspaceRepo(fails=True)), tools=["files"])
 
     assert result.status == subagents.OK
-    assert sorted(model.calls[0]["mcp_servers"]) == ["files"]
+    assert sorted(model.calls[0]["mcp_servers"]) == ["files", "scratch"]
 
 
 # ── the two functions ────────────────────────────────────────────────────────

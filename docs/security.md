@@ -22,7 +22,10 @@ Every ability the agent has is an MCP server:
   the subscription limits, `use_internet`, which asks the internet agent
   one question, and `subagent`, which hands one side job to a session that
   holds a brief and the tools of the calling session, narrowed to what the job
-  needs. See [subagent.md](subagent.md).
+  needs. See [subagent.md](subagent.md). The `scratch` tools read the working
+  files of one conversation, which is where a tool result too big for one reply
+  is kept. They reach that one folder and nothing else on the volume. See
+  [scratch.md](scratch.md).
 - Behind `gateway`: the `files` server and every server you add in `mcp:`.
   The optional `code-execution` server runs Python that the agent writes, in
   a container of its own with no network. See
@@ -196,6 +199,7 @@ your own `joshua.yaml`, under `people[].role`.
 | Manage the roster in the viewer | yes | no | no |
 | Manage the scheduled tasks of everyone | yes | no | no |
 | MCP servers | per `allow` | per `allow` | per `allow` |
+| The scratch space of another conversation | no | no | no |
 
 **Write is the only real difference.** A guest is a person you trust for a
 while: a visitor, a friend who tries Joshua. A guest reads the whole corpus and

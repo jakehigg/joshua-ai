@@ -895,6 +895,35 @@ class Files(_Model):
     read_default_lines: int = Field(default=500, ge=0)
 
 
+class Scratch(_Model):
+    """The scratch space of one conversation, at `/data/scratch/<conversation>`.
+
+    A tool result longer than `save_result_over_chars` is saved there whole,
+    and the reply that the agent reads names the file and says to read it with
+    `scratch_read` or to find a line in it with `scratch_search`. `0` saves no
+    result. The agent writes its own notes in the same space, which is how it
+    hands a long text to a subagent. `docs/scratch.md` has the design.
+
+    The caps bound one space: `max_file_mb` is the size of one file,
+    `max_space_mb` the size of one conversation's folder, `max_files` the
+    number of files in it, and `max_answer_bytes` the size of one tool answer,
+    so a read always fits in a reply. A call over a cap is refused with a line
+    that says which cap it is.
+
+    `expire_days` is how long a file lives: the cleanup of core deletes an
+    older one every `cleanup_every_s` seconds. Closing a workspace deletes the
+    whole folder of its thread.
+    """
+
+    save_result_over_chars: int = Field(default=20_000, ge=0)
+    max_file_mb: int = Field(default=50, ge=1, le=1_024)
+    max_space_mb: int = Field(default=500, ge=1, le=10_240)
+    max_files: int = Field(default=1_000, ge=1, le=100_000)
+    max_answer_bytes: int = Field(default=16_384, ge=1_024, le=262_144)
+    expire_days: int = Field(default=7, ge=1, le=365)
+    cleanup_every_s: int = Field(default=3_600, ge=60, le=86_400)
+
+
 class Wiki(_Model):
     """Whether Joshua keeps `/data/wiki` as a git repository.
 
@@ -1666,6 +1695,7 @@ class JoshuaConfig(_Model):
     internet: Internet = Internet()
     subagent: Subagent = Subagent()
     files: Files = Files()
+    scratch: Scratch = Scratch()
     wiki: Wiki = Wiki()
     mcp: dict[str, McpServer] = {}
     modules: list[str] = []
@@ -1690,6 +1720,7 @@ class JoshuaConfig(_Model):
         "code_execution",
         "subagent",
         "files",
+        "scratch",
         mode="before",
     )
     @classmethod

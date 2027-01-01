@@ -39,7 +39,8 @@ checked before the body is read. A ``person`` that is not a member of
   longer notes are 422. ``{slug}`` may also be the id, or a two-segment ref:
   ``shared/<slug>`` for a shared workspace and ``<owner>/<slug>`` for the
   workspace of a person. A ref with a slash is taken in the path and
-  URL-encoded alike.
+  URL-encoded alike. A change of ``status`` to ``archived`` closes the
+  workspace and deletes the scratch space of its thread.
 - ``GET`` and ``POST /v1/workspaces/{slug}/items`` list and add items.
   ``DELETE /v1/workspaces/{slug}/items/{id}`` removes one and
   ``PATCH /v1/workspaces/{slug}/items/{id}`` changes ``pinned``, ``seen``, or
@@ -107,6 +108,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from joshua_shared import scratch
 from joshua_shared.config import is_member
 from joshua_shared.fleet_auth import identify_bearer, load_fleet_tokens
 from joshua_shared.gateway_mcp import allowed_gateway_servers
@@ -147,6 +149,8 @@ DEFAULT_SERVERS_SETTING = "workspaces.default_servers"
 Notify = Literal["none", "questions", "questions+finishes"]
 NotifyMode = Literal["off", "decide", "all"]
 Status = Literal["active", "paused", "archived"]
+# The status of a workspace whose work is over. Its scratch space goes with it.
+STATUS_ARCHIVED = "archived"
 Kind = Literal[
     "document",
     "artifact",
@@ -452,6 +456,20 @@ def workspace_models(settings: Any) -> list[dict[str, str]]:
         if model.model not in {each["id"] for each in models}:
             models.append({"id": model.model, "name": name})
     return models
+
+
+async def _drop_scratch(request: Request, workspace: Workspace) -> None:
+    """Delete the scratch space of a workspace that was closed.
+
+    The thread is over, so its working files are too. A space that cannot be
+    read is one log line: the close of the workspace never fails on it, and the
+    cleanup takes the files on their age anyway.
+    """
+    try:
+        conversation = await request.app.state.ctx.repo.workspace_conversation(workspace)
+        scratch.remove(conversation.id)
+    except Exception as exc:  # noqa: BLE001 — the close never fails on this
+        logger.warning({"message": "scratch space not removed", "error": type(exc).__name__})
 
 
 def _invalid(exc: ValidationError) -> JSONResponse:
@@ -1003,6 +1021,8 @@ def build_workspaces_router() -> APIRouter:
         updated = await request.app.state.ctx.repo.update_workspace(workspace.id, **fields)
         if updated is None:
             return _not_found()
+        if fields.get("status") == STATUS_ARCHIVED:
+            await _drop_scratch(request, updated)
         if "title" in fields:
             await request.app.state.ctx.repo.upsert_channel(
                 updated.channel_id,

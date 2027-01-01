@@ -6,6 +6,21 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A tool result that is too big is kept, and Joshua reads the part it
+  needs.** A result over 20000 characters went to a file of the runtime that
+  Joshua has no tool for, so the content was lost and Joshua asked for a shell
+  it does not have. Each conversation, each workspace thread and each chat
+  thread, now has a scratch space of its own on the data volume. The gateway
+  saves the whole result there as `tool-results/<server>-<tool>-<n>.txt`, and
+  the head of the result names the file. Joshua reads a window of it with
+  `scratch_read`, finds a line in it with `scratch_search`, lists the space
+  with `scratch_list`, and keeps a note of its own with `scratch_write`. A
+  subagent of the conversation reads the same space, so a big read can go to a
+  session of its own. One conversation never reads the space of another, no
+  tool runs a file and no tool sends one to the wiki, the journal, memory or
+  the network, and a file is deleted seven days after it was written. The
+  caps — 50 MB for one file, 500 MB and 1000 files for one space, 16 KB for one
+  answer — are yours in `scratch:`. See [scratch.md](scratch.md).
 - **No scroll bar stands where nothing scrolls.** A desktop that always shows
   its scroll bars showed four grey tracks on a workspace page: the navigation
   at the left, the conversation, the items at the right, and the empty message

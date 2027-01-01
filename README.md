@@ -167,6 +167,8 @@ the same host" in [docs/operations.md](docs/operations.md).
   the background. The guide is at the top.
 - [docs/subagent.md](docs/subagent.md): the short-lived session Joshua starts
   for a side job of a turn.
+- [docs/scratch.md](docs/scratch.md): the working files of one conversation,
+  where a tool result too big for one reply is kept.
 - [docs/developer.md](docs/developer.md): developer tasks, and the pull
   request Joshua opens for a branch one pushed.
 - [docs/auth.md](docs/auth.md): how a person signs in to the viewer, and how

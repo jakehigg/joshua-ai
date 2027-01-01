@@ -238,6 +238,7 @@ One volume mounts at `/data` in all three containers:
 /data/documents/<owner>/<slug>.comments.jsonl    the comments on a document
 /data/documents/<owner>/ws-<slug>-notes.md       the notes of a workspace; core writes it
 /data/documents/.git                             the documents' own git repository; gateway writes it
+/data/scratch/<conversation_id>/**.txt           the scratch space of one conversation; gateway saves a big tool result there, core and the agent write the rest
 ```
 
 Nobody else writes anything. `people/` and `shared/` are read-only through the
@@ -303,7 +304,7 @@ links the platform binary, so the install passes
 Never add `Read`, `Write`, `Edit`, `Bash`, `Glob`, `Grep`, `WebSearch`, or
 `WebFetch` to the agent's tool list. `engine/agent.py` passes `tools=[]` and
 asserts it. Every capability is an MCP server: `recall`, `history`,
-`internet`, `scheduling`, `registration`, `limits`, and `subagent` inside `core`, and `files`,
+`internet`, `scheduling`, `registration`, `limits`, `scratch`, and `subagent` inside `core`, and `files`,
 `documents`, `code-execution`, and every configured upstream behind `gateway`. If a task seems to need a
 built-in tool, the task is wrong. Open an issue.
 
