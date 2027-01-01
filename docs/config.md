@@ -1378,6 +1378,33 @@ them.
   so a person can sign in on an open viewer too, and the Admin area is the
   owner's there as everywhere else.
 
+- `viewer.artifact_trusted_origins`: empty by default. The origins an HTML
+  artifact may load media from: an image, audio, video, a font, a background
+  image of its styles, and a `fetch` of data such as JSON or a sound file. The
+  key is a list of origins, and an origin is a scheme, a host, and an optional
+  port:
+
+  ```yaml
+  viewer:
+    enabled: true
+    artifact_trusted_origins:
+      - https://files.example.net
+      - https://media.example.net:8443
+  ```
+
+  Each origin must be `https`. A path (`https://files.example.net/media`), a
+  wildcard (`https://*.example.net`), and `http://` each stop the config load
+  with an error that names `artifact_trusted_origins`.
+
+  The origins go into `img-src`, `media-src`, `font-src` and `connect-src` of
+  the artifact policy, and into nothing else: never `script-src`, never
+  `frame-src`, and the sandbox of the frame is the same with them as without.
+  So a trusted origin serves files to an artifact and never code. The rest of
+  the viewer keeps its own policy, which loads from `'self'` only. With the
+  key empty, an artifact reaches no network at all. See
+  [documents.md](documents.md#media-from-an-origin-you-trust) and
+  [security.md](security.md#the-headers-of-the-viewer).
+
 ## usage
 
 `usage` controls core's `GET /v1/usage`, which gives the tokens of the model

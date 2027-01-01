@@ -346,7 +346,9 @@ async def document_artifact(request: Request, person: Person) -> Response:
     The frame of the document page loads this address, so the document gets
     its own content policy (``documents_mod.artifact_policy``): its styles
     render, its scripts run only with ``scripts: true`` in its frontmatter,
-    and it reaches no network. The frame keeps its ``sandbox``, so the
+    and it reaches no network but the media origins of
+    ``viewer.artifact_trusted_origins``, which is empty by default. The frame
+    keeps its ``sandbox``, so the
     document also has an opaque origin and no access to the viewer. The
     sign-in and the owner rule are those of the page, so a document of
     another member and one that is not there are both 404, as is a Markdown
@@ -364,7 +366,9 @@ async def document_artifact(request: Request, person: Person) -> Response:
         doc.body,
         headers={
             **_NO_STORE,
-            "Content-Security-Policy": documents_mod.artifact_policy(doc.scripts),
+            "Content-Security-Policy": documents_mod.artifact_policy(
+                doc.scripts, config.load().viewer.artifact_trusted_origins
+            ),
         },
     )
 
@@ -466,10 +470,10 @@ class SecurityHeaders(BaseHTTPMiddleware):
     origin can frame the viewer: the value is always ``'self'``, never a
     host and never ``*``.
 
-    The artifact route of an HTML document sets its own policy, which is
-    stricter on the network and allows the styles of the document. A
-    response that carries a policy keeps it; every other response gets this
-    one.
+    The artifact route of an HTML document sets its own policy, which allows
+    the styles of the document and, on the network, nothing but the media
+    origins of ``viewer.artifact_trusted_origins``. A response that carries a
+    policy keeps it; every other response gets this one.
     """
 
     async def dispatch(self, request: Request, call_next: Any) -> Response:

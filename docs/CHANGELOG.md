@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **An artifact loads media from the origins you trust.** An HTML artifact in
+  the viewer could load no file from another site: an image, a sound, a video
+  and a font were all blocked, so every picture had to be in the file itself.
+  Name the sites you trust in `viewer.artifact_trusted_origins`, a list of
+  `https` origins such as `https://files.example.net`, and an artifact shows
+  an `<img>`, plays an `<audio>` or a `<video>`, loads a font, and fetches
+  data from them. An origin is a scheme, a host and an optional port: a path,
+  a wildcard and `http://` are refused when the config loads. A trusted origin
+  serves files and never code — it reaches neither `script-src` nor
+  `frame-src`, and the sandbox of the frame does not change — and the rest of
+  the viewer still loads from the viewer alone. The key is empty by default,
+  and then an artifact reaches no network, as before. See
+  [documents.md](documents.md#media-from-an-origin-you-trust).
 - **A message you write when no turn runs goes at once.** In the chat a
   message sometimes stood as "Waiting to go as the next turn", with Remove,
   and never went. The screen holds a message while a turn of the thread runs,

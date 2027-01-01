@@ -389,6 +389,17 @@ viewer:                         # the web interface for the wiki, a person's
   # nobody. `make validate` warns about that pair, and so does the viewer at
   # startup. A person id here warns too, because anybody who opens the page
   # then holds that person's role.
+  #
+  # The origins an HTML artifact may load media from: an image, audio, video,
+  # a font, a background image of its styles, and a fetch of data. Each entry
+  # is a scheme, a host, and an optional port, `https` only: no path, no
+  # wildcard, and no `http://`. They reach img-src, media-src, font-src and
+  # connect-src of the artifact policy, and never script-src or frame-src, so
+  # a trusted origin serves files and never code. Empty, the default, leaves
+  # an artifact with no network at all. docs/documents.md#artifacts has the
+  # rest. Uncomment to name one:
+  # artifact_trusted_origins:
+  #   - https://files.example.net
 
 usage:
   # Core's GET /v1/usage: the tokens of each day, for the chat, the nightly

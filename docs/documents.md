@@ -133,15 +133,55 @@ to read. It is Markdown or HTML.
 The frame loads the artifact from an address of its own,
 `/documents/<owner>/<slug>/artifact`, which has a content policy of its own.
 So a `<style>` element and a `style` attribute of the artifact render, and an
-image comes from the viewer. The artifact reaches no network: it loads no
-font, no stylesheet, and no script from a file, and it sends no request. It
-submits no form and opens no frame. Write the styles in the file.
+image comes from the viewer. The artifact loads no stylesheet and no script
+from a file, it submits no form, and it opens no frame. It reaches no other
+site either: write the styles in the file, or name the origins of the media in
+[`viewer.artifact_trusted_origins`](#media-from-an-origin-you-trust).
 
 The frame is as tall as the artifact, and an artifact wider than the page is
 scaled down to the width; `Actual size` and `Fit width` change that. On the
 page of the artifact, `Full screen` gives it the whole screen, with no menu
 and no reading width, which is what an artifact drawn at its own size needs
 on a tablet. The same button and `Escape` leave full screen.
+
+### Media from an origin you trust
+
+By default an artifact loads no file from another site, because the policy of
+the frame allows none. The operator opens one or more origins for media in
+`joshua.yaml`:
+
+```yaml
+viewer:
+  enabled: true
+  artifact_trusted_origins:
+    - https://files.example.net
+```
+
+An artifact then loads from those origins:
+
+- an image, in `<img src>` or as a background image of its styles;
+- audio and video, in `<audio src>` and `<video src>`;
+- a font, in `@font-face`;
+- data, with `fetch()`, such as JSON or a sound file, in an artifact with
+  `scripts: true`. The frame has an opaque origin, so such a request carries
+  `Origin: null` and the other site has to allow it; a site that sends no
+  CORS header serves the image and the video but not the `fetch`.
+
+An origin is a scheme, a host, and an optional port, `https` only:
+`https://files.example.net` or `https://media.example.net:8443`. A path, a
+wildcard host, and `http://` are refused, and the instance does not start with
+one in the file.
+
+A trusted origin serves files to an artifact, never code: it is not in
+`script-src` and not in `frame-src`, so no script and no frame comes from it,
+and the sandbox of the frame is the same with the setting as without. The
+setting is the artifact policy alone; every other page of the viewer still
+loads from the viewer itself. With no setting, which is the default, an
+artifact reaches no network at all.
+
+Name only a site you trust with what the artifact shows: the address of every
+file an artifact loads from it, and the time of each load, is known to that
+site.
 
 ### An artifact that answers a click
 
@@ -154,7 +194,9 @@ The sandbox and the policy of the frame do not change for such an artifact:
 
 - The script is inline, from the file itself. The policy is
   `script-src 'unsafe-inline'`, and nothing else: no script from an address,
-  and no `connect-src`, so the script makes no network call.
+  not even from a
+  [trusted origin](#media-from-an-origin-you-trust). The script calls no
+  address either, unless the operator named one of those origins.
 - The frame has an opaque origin (`sandbox allow-scripts`, never with
   `allow-same-origin`). So the script reaches neither the viewer nor your
   sign-in, and it opens no window, submits no form, and navigates no page
