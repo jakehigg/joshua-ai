@@ -2,7 +2,7 @@
 
 A template holds the agent, the MCP servers, the repositories, the start notes,
 the notify setting and the default title of a new workspace. A person picks one
-in the new workspace dialog and the workspace starts with that setup, so nobody
+on the new workspace page and the workspace starts with that setup, so nobody
 ticks servers or adds repositories by hand (``docs/workspaces.md``).
 
 - An admin writes a template. An admin is a person with the ``owner`` role:

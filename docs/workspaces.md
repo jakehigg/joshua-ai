@@ -653,13 +653,13 @@ them. There is no schema change.
 
 ## Templates
 
-A template holds the whole setup of a new workspace. A person picks one in the
-new workspace dialog, and the workspace starts with that setup: they tick no
+A template holds the whole setup of a new workspace. A person picks one on the
+new workspace page, and the workspace starts with that setup: they tick no
 server, pick no agent, and add no repository by hand.
 
 | Field | Meaning |
 |---|---|
-| `name` | A short name, unique over the instance. The dialog shows it, and the workspace records it. Letters, digits, spaces, dots, dashes and underscores, 60 characters at most. |
+| `name` | A short name, unique over the instance. The page shows it, and the workspace records it. Letters, digits, spaces, dots, dashes and underscores, 60 characters at most. |
 | `description` | One or two sentences, shown under the name. |
 | `agent` | The agent of the workspace, or `""` for none. |
 | `servers` | The MCP servers the workspace gets, ticked at the create. |
@@ -1010,8 +1010,9 @@ compose and on Kubernetes, and it adds no container.
   address: a closed
   workspace frees its name, so a later workspace may hold its slug, and the id
   never moves. A link of one segment that is not an id still works: it finds
-  the workspace and sends the browser to `/chat/w/<id>`. The id `w` is
-  reserved, so no person can have it.
+  the workspace and sends the browser to `/chat/w/<id>`. `/chat/new` is the
+  page that makes a workspace. The ids `w` and `new` are reserved, so no
+  person can have one of them.
 - The one list of the threads is in the app sidebar, under Chat: the normal
   chat, the workspaces, "Show all", and "+ New workspace". From 760px the
   sidebar is a column, and below it the drawer of the phone. The list holds the
@@ -1031,18 +1032,23 @@ compose and on Kubernetes, and it adds no container.
   charm of that (below). The chat marks the thread read while its newest row
   is on screen, and not while the tab is hidden, and the list asks for the
   counts again after each mark.
-- The new workspace dialog asks for a title, a goal (optional), a model, and
-  the servers. The servers start at the default set of the instance (below),
-  and a tick or an untick in the dialog wins. Above the fields stands "Start
-  from a template", the templates this person may use, with "No template"
-  first: a pick fills in the title, the agent, the servers and the notify
-  setting, and the person changes any of them before they create the workspace
-  (see [Templates](#templates)). The list is there only when the person may
-  use at least one template. "Shared" offers the other people
-  of the roster as checkboxes
-  and shows the address the workspace will take; Create waits until at least
-  one person is picked. A title whose shared slug is taken says so. The dialog
-  creates the workspace and opens it.
+- The new workspace page is at `/chat/new`, a full page of the viewer with the
+  app bar of every page, the crumbs "Chat / New workspace", and Cancel and
+  Create in a footer that stays in sight. Cancel goes back to the page the
+  person came from. The page asks for a title, a goal (optional), a model, and
+  the servers. The servers are a compact grid of boxes, each box on one line
+  with the name of its server. They start at the default set of the instance
+  (below), and a tick or an untick on the page wins. Above the fields stands
+  "Start from a template", the templates this person may use, with "No
+  template" first. Each template is one row: the name, and the line that says
+  what it is for under it. The whole row is the click target, and the picked
+  row carries a highlight. A pick fills in the title, the agent, the servers
+  and the notify setting, and the person changes any of them before they
+  create the workspace (see [Templates](#templates)). The list is there only
+  when the person may use at least one template. "Shared" offers the other
+  people of the roster as checkboxes and shows the address the workspace will
+  take. Create waits until at least one person is picked. A title whose shared
+  slug is taken says so. The page creates the workspace and opens it.
 - A workspace view has the chat in the centre, an item panel at the right, and
   a header with the title and the goal. The edit drawer changes the goal, the
   servers, the model, `notify`, and the status (pause, resume, archive), and
@@ -1211,7 +1217,7 @@ session.
 | `workspaces.tasks_url` | none | The address of the tasks addon, for "Next steps" in the block. Without it, the section is off. Kubernetes: `http://tasks:8000`. The docker compose file has no tasks service, so it sets nothing. |
 
 Each `mcp:` server can have a `description`, one line (200 characters at most)
-that the new workspace dialog shows beside the name.
+that the new workspace page shows beside the name.
 
 ### The default servers of a new workspace
 
@@ -1220,12 +1226,12 @@ Admin → Instance, as the setting `workspaces.default_servers`: the server
 names, separated by a comma. There is no per-person default, and the owner is
 the only role that writes it ([settings.md](settings.md)).
 
-The new workspace dialog starts with those servers ticked, and whatever the
-person leaves ticked is what the create sends: a change in the dialog wins.
+The new workspace page starts with those servers ticked, and whatever the
+person leaves ticked is what the create sends: a change on the page wins.
 The options route drops from the pre-pick a name that this instance does not
-declare and a server the person may not use, so the dialog never shows a
+declare and a server the person may not use, so the page never shows a
 server ticked that the create would refuse (422). For a shared workspace the
-dialog keeps the pre-pick to the servers that every person of the roster of
+page keeps the pre-pick to the servers that every person of the roster of
 the workspace may use, which is the rule the create applies, and unticks the
 rest as people are added.
 

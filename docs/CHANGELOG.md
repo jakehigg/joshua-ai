@@ -6,6 +6,19 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **The new workspace form is a full page.** The form stood in a dialog over
+  the chat, and the dialog scrolled inside itself. The template list put each
+  radio button in the middle of the dialog and broke its name over two lines,
+  and the line that says what a template is for did not show at all. A tick on
+  a server moved the place of the form, because the box took the focus and the
+  dialog brought the box that has the focus into the middle. "+ New workspace"
+  now opens the page `/chat/new`, which has the app bar and the crumbs of every
+  page of the viewer, with Cancel and Create in a footer that stays in sight.
+  Each template is one row, the name with the line under it, and the picked row
+  carries a highlight. The servers are a compact grid of boxes, each box on one
+  line with its name. A tick moves nothing. Cancel goes back to the page you
+  came from. The fields, the access rules and the create are what they were.
+  See [workspaces.md](workspaces.md#the-viewer).
 - **A workspace template holds the whole setup of a new workspace.** Each new
   workspace was set by hand: tick the servers, pick the agent, add each
   repository, write the first notes. One setting,
@@ -13,8 +26,8 @@ with the images and the packaged chart, are at
   setup existed for one kind of work. The owner now writes a template under
   Admin → Templates: a name, a line that says what it is for, the agent, the
   servers, the repositories, the start notes, the notify setting, and a default
-  title. A person picks it in the new workspace dialog, under "Start from a
-  template", and the dialog fills each field in; they change any of them before
+  title. A person picks it on the new workspace page, under "Start from a
+  template", and the page fills each field in; they change any of them before
   they create the workspace. A repository and the notes may hold `{person}`,
   which becomes the id of the person who makes the workspace, so
   `gitlab.example.net/{person}/games` is that person's own repository. A person

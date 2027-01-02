@@ -1170,6 +1170,7 @@ li.a-line:hover > .v-plus, .v-plus:focus-visible { opacity: 1; }
 .chat-screen .ws-dialog textarea,
 .chat-screen .ws-dialog select { font: inherit; color: inherit; background: var(--j-surface-2); border: 1px solid var(--j-line); border-radius: 8px; padding: 6px 8px; }
 .chat-screen .ws-servers { display: flex; flex-direction: column; gap: 4px; border: 0; padding: 0; margin: 4px 0; }
+.chat-screen .ws-server-grid { display: flex; flex-direction: column; gap: 4px; }
 .chat-screen .ws-server { display: flex; align-items: flex-start; gap: 8px; }
 .chat-screen .ws-people { display: flex; flex-direction: column; gap: 4px; border: 0; padding: 0; margin: 4px 0; }
 .chat-screen .ws-person { display: flex; align-items: flex-start; gap: 8px; }

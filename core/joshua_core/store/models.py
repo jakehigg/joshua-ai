@@ -126,7 +126,7 @@ WORKSPACE_STATUSES = ("active", "paused", "archived")
 class WorkspaceTemplate:
     """The whole setup of a new workspace, as an admin writes it.
 
-    A person picks a template in the new workspace dialog and the workspace
+    A person picks a template on the new workspace page and the workspace
     starts with this setup (``joshua_core.workspace_templates``). ``name`` is
     short and unique, and a workspace keeps it in its ``template`` column. A
     repository and the notes may hold the placeholder ``{person}``, which

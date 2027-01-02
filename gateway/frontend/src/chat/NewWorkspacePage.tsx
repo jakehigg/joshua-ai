@@ -1,58 +1,95 @@
-// The new workspace dialog: the template, the title, the goal, the model, the
-// agent, the servers, and whether the workspace is shared.
+// The new workspace page at `/chat/new`: the template, the title, the goal,
+// the model, the agent, the servers, and whether the workspace is shared.
+// "+ New workspace" in the list of the threads opens it (shell/ChatList.tsx).
+//
+// It is a full page of the viewer, with the app bar of every page, the crumbs
+// "Chat / New workspace", and a footer that holds Cancel and Create. The page
+// scrolls, and the footer stays at the bottom of the screen, so the two
+// buttons are always in sight. Cancel goes back to the page the person came
+// from, which the link carries in the state of the address.
+//
 // "Start from a template" stands above the fields and lists the templates this
 // person may use: an admin writes them (Admin → Templates), and a person sees
-// only the ones whose servers they may all use. "No template" is the first
-// entry and gives the plain dialog. A pick fills in the title, the agent, the
-// servers and the notify setting, and the person may change each one before
-// they create the workspace. The repositories and the start notes of a
-// template stay on the server: the create applies them and fills in the
-// placeholder `{person}`.
-// The agent sets how Joshua writes here, and
-// an agent that names tools keeps the thread to those servers, inside the ones
-// each person of the workspace may use. The servers start at the
-// default set of the instance, which the owner writes as
-// `workspaces.default_servers` and the options route keeps to the servers this
-// person may use; a tick or an untick in the dialog wins from then on. For a
-// shared workspace the pre-pick is kept to the servers that every person of
-// the roster may use, which is the rule the create applies.
-// Shared shows the other people of the roster: the ones
-// ticked write in the one thread of the workspace, which then lives at
-// `/chat/w/shared/<slug>`, one address for everyone. That slug is taken from
-// the title and is one for the whole instance, so a title whose slug is taken
-// is refused (409) and the dialog asks for another one. The people are set
-// here and never change. The dialog creates the workspace and hands it to
-// onCreated, which opens it. On a phone it is a
-// full-height sheet: the fields scroll in `ws-body`, and Cancel and Create
-// stay in a footer above the keyboard (index.css).
+// only the ones whose servers they may all use. Each template is one row, with
+// the name on the first line and what it is for under it; the whole row is the
+// click target and the picked row is highlighted. "No template" is the first
+// row and is picked at the start, which gives the plain form. A pick fills in
+// the title, the agent, the servers and the notify setting, and the person may
+// change each one before they create the workspace. The repositories and the
+// start notes of a template stay on the server: the create applies them and
+// fills in the placeholder `{person}`.
+//
+// The agent sets how Joshua writes here, and an agent that names tools keeps
+// the thread to those servers, inside the ones each person of the workspace
+// may use. The servers are a compact grid of boxes. They start at the default
+// set of the instance, which the owner writes as `workspaces.default_servers`
+// and the options route keeps to the servers this person may use; a tick or an
+// untick on the page wins from then on. For a shared workspace the pre-pick is
+// kept to the servers that every person of the roster may use, which is the
+// rule the create applies.
+//
+// Shared shows the other people of the roster: the ones ticked write in the one
+// thread of the workspace, which then lives at `/chat/w/shared/<slug>`, one
+// address for everyone. That slug is taken from the title and is one for the
+// whole instance, so a title whose slug is taken is refused (409) and the page
+// asks for another one. The people are set here and never change. The page
+// creates the workspace and opens it.
+//
+// A tick on a box moves nothing. This page has no focus handler that scrolls:
+// only a dialog on a phone brings the text field that has the focus into
+// sight, and a box is no text field (GrowTextarea.tsx).
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { ApiError, errorText } from "../api/client";
 import {
   createWorkspace,
   getOptions,
+  linkOf,
   listTemplates,
   SHARED,
   slugOf,
   type Notify,
   type Options,
   type Template,
-  type Workspace,
 } from "../api/workspaces";
-import { GrowTextarea, scrollFieldIntoView } from "./GrowTextarea";
+import Shell, { useSession } from "../shell/Shell";
+import { GrowTextarea } from "./GrowTextarea";
 import { ServerChecklist } from "./ServerChecklist";
+import { useWorkspaces } from "./useWorkspaces";
 import { NOTIFY } from "./WorkspaceHeader";
 
-/** The first entry of the template list: the plain dialog. */
+/** The first row of the template list: the plain form. */
 export const NO_TEMPLATE = "No template";
 
-export function NewWorkspace({
-  onClose,
-  onCreated,
+/** One row of the template list. The whole row is the click target. */
+function TemplateRow({
+  name,
+  description,
+  picked,
+  onPick,
 }: {
-  onClose: () => void;
-  onCreated: (workspace: Workspace) => void;
+  name: string;
+  description: string;
+  picked: boolean;
+  onPick: () => void;
 }) {
+  return (
+    <label className={picked ? "v-ws-pick picked" : "v-ws-pick"}>
+      <input type="radio" name="ws-template" checked={picked} onChange={onPick} />
+      <span className="v-ws-pick-text">
+        <strong>{name}</strong>
+        {description !== "" && <span className="j-list-sub">{description}</span>}
+      </span>
+    </label>
+  );
+}
+
+export function NewWorkspacePage() {
+  const navigate = useNavigate();
+  const { state } = useLocation();
+  const { session } = useSession();
+  const workspaces = useWorkspaces();
   const [options, setOptions] = useState<Options | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   // The name of the template the person picked, or "" for none.
@@ -72,12 +109,25 @@ export function NewWorkspace({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // The chat of the person, for the crumb and for Cancel with no page behind
+  // it. Until the session is there, the picker at /chat is that address.
+  const chat = session?.chat_url ?? "/chat";
+  // Where Cancel goes: the address the link carries, when it is an address of
+  // this app and not another site.
+  const from = (state as { from?: unknown } | null)?.from;
+  const inApp = typeof from === "string" && from.startsWith("/") && !from.startsWith("//");
+  const back = inApp ? (from as string) : chat;
+
+  useEffect(() => {
+    document.title = "new workspace";
+  }, []);
+
   useEffect(() => {
     let live = true;
     getOptions()
       .then((o) => live && setOptions(o))
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "no options"));
-    // A template list that does not load is no template list: the dialog then
+    // A template list that does not load is no template list: the page then
     // works as it did before templates, and says nothing of its own.
     listTemplates()
       .then((list) => live && setTemplates(list))
@@ -140,7 +190,10 @@ export function NewWorkspace({
       ...(shared ? { members } : {}),
       ...(template ? { template } : {}),
     })
-      .then(onCreated)
+      .then((created) => {
+        workspaces.reload();
+        navigate(linkOf(created));
+      })
       .catch((err: unknown) => {
         setBusy(false);
         setError(
@@ -152,38 +205,32 @@ export function NewWorkspace({
   };
 
   return (
-    <div className="ws-overlay">
-      <form className="ws-dialog" role="dialog" aria-modal="true" aria-label="New workspace" onSubmit={submit} onFocus={scrollFieldIntoView}>
-        <h2>New workspace</h2>
-        <div className="ws-body">
+    <Shell section="chat" fill={false}>
+      <nav className="j-crumbs">
+        <Link to={chat}>Chat</Link> <span aria-hidden="true">/</span> <span>New workspace</span>
+      </nav>
+      <h1 className="j-doc-title">New workspace</h1>
+      <form className="v-ws-new" aria-label="New workspace" onSubmit={submit}>
         {templates.length > 0 && (
-          <fieldset className="ws-servers">
+          <fieldset>
             <legend className="j-field-label">Start from a template</legend>
-            <label className="ws-server">
-              <input
-                type="radio"
-                name="ws-template"
-                checked={template === ""}
-                onChange={() => pickTemplate("")}
+            <div className="v-ws-grid">
+              <TemplateRow
+                name={NO_TEMPLATE}
+                description="Fill in each field yourself."
+                picked={template === ""}
+                onPick={() => pickTemplate("")}
               />
-              <span>
-                <strong>{NO_TEMPLATE}</strong>
-              </span>
-            </label>
-            {templates.map((t) => (
-              <label key={t.name} className="ws-server">
-                <input
-                  type="radio"
-                  name="ws-template"
-                  checked={template === t.name}
-                  onChange={() => pickTemplate(t.name)}
+              {templates.map((t) => (
+                <TemplateRow
+                  key={t.name}
+                  name={t.name}
+                  description={t.description}
+                  picked={template === t.name}
+                  onPick={() => pickTemplate(t.name)}
                 />
-                <span>
-                  <strong>{t.name}</strong>
-                  {t.description !== "" && <span className="j-meta"> {t.description}</span>}
-                </span>
-              </label>
-            ))}
+              ))}
+            </div>
           </fieldset>
         )}
         <label className="j-field-label" htmlFor="ws-title">
@@ -234,7 +281,7 @@ export function NewWorkspace({
             </select>
           </>
         )}
-        <label className="ws-person">
+        <label className="v-ws-check">
           <input
             type="checkbox"
             checked={shared}
@@ -246,22 +293,24 @@ export function NewWorkspace({
           <span>Shared</span>
         </label>
         {shared && (
-          <fieldset className="ws-people">
+          <fieldset>
             <legend className="j-field-label">People</legend>
             {(options?.people ?? []).length === 0 && (
-              <p className="j-meta">Nobody else to share this with.</p>
+              <p className="j-list-sub">Nobody else to share this with.</p>
             )}
-            {(options?.people ?? []).map((person) => (
-              <label key={person.id} className="ws-person">
-                <input
-                  type="checkbox"
-                  checked={members.includes(person.id)}
-                  onChange={() => toggleMember(person.id)}
-                />
-                <span>{person.name}</span>
-              </label>
-            ))}
-            <p className="ws-link j-meta">
+            <div className="v-ws-grid">
+              {(options?.people ?? []).map((person) => (
+                <label key={person.id} className="v-ws-check">
+                  <input
+                    type="checkbox"
+                    checked={members.includes(person.id)}
+                    onChange={() => toggleMember(person.id)}
+                  />
+                  <span>{person.name}</span>
+                </label>
+              ))}
+            </div>
+            <p className="j-list-sub">
               Everyone in it writes in one thread, at /chat/w/{SHARED}/{slug}
             </p>
           </fieldset>
@@ -279,16 +328,15 @@ export function NewWorkspace({
             {error}
           </p>
         )}
-        </div>
-        <div className="ws-actions">
-          <button type="button" onClick={onClose}>
+        <div className="v-ws-actions">
+          <button type="button" className="j-btn ghost" onClick={() => navigate(back)}>
             Cancel
           </button>
-          <button type="submit" className="send" disabled={!ready}>
+          <button type="submit" className="j-btn primary" disabled={!ready}>
             Create
           </button>
         </div>
       </form>
-    </div>
+    </Shell>
   );
 }

@@ -30,13 +30,20 @@
 // collapsed), so a person who opened the whole list keeps it open after a
 // reload.
 //
-// "New workspace" opens the dialog of the chat screen, which holds the form,
-// so the button goes to the chat with `?new=1` (ChatPage.tsx).
+// "New workspace" goes to `/chat/new`, the page that holds the form
+// (chat/NewWorkspacePage.tsx). The link carries the address the person is at,
+// so Cancel on that page brings them back here.
 
 import { useState } from "react";
 import { Link, useLocation } from "react-router";
 
-import { byActivity, linkOf, refLinkOf, type Workspace } from "../api/workspaces";
+import {
+  byActivity,
+  linkOf,
+  NEW_WORKSPACE_PATH,
+  refLinkOf,
+  type Workspace,
+} from "../api/workspaces";
 import { SharedMark } from "../chat/SharedMark";
 import { WorkCharm } from "../chat/WorkCharm";
 import { useWorkspaces } from "../chat/useWorkspaces";
@@ -129,7 +136,8 @@ export default function ChatList({
       )}
       <Link
         className="j-nav-item sub v-chats-new"
-        to={`${chatPath}?new=1`}
+        to={NEW_WORKSPACE_PATH}
+        state={{ from: pathname }}
         onClick={onNavigate}
       >
         + New workspace

@@ -317,7 +317,7 @@ function TemplateDialog({
  *
  * A template holds the whole setup of a new workspace: the agent, the servers,
  * the repositories, the start notes, the notify setting and a default title. A
- * person picks one in the new workspace dialog and the workspace starts with
+ * person picks one on the new workspace page and the workspace starts with
  * that setup. A person sees only the templates whose servers they may all use.
  *
  * Each row names the template, its servers, and how many workspaces were made
@@ -459,8 +459,8 @@ export default function Templates() {
         </button>
       </div>
       <p className="j-meta">
-        A template holds the whole setup of a new workspace. A person picks one in the new workspace
-        dialog, and sees only the templates whose servers they may all use.
+        A template holds the whole setup of a new workspace. A person picks one on the new
+        workspace page, and sees only the templates whose servers they may all use.
       </p>
       {error !== "" && <ErrorLine text={error} />}
       {table()}

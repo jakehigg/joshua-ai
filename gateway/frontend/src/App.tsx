@@ -2,10 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 
 import { ApiError, getJson } from "./api/client";
+import { NEW_WORKSPACE_PATH } from "./api/workspaces";
 import Admin, { ADMIN_SECTION } from "./pages/Admin";
 import Assignment from "./pages/Assignment";
 import { ChatPage, WorkspaceLink, WorkspacePage } from "./chat/ChatPage";
 import { ChatHome } from "./chat/Home";
+import { NewWorkspacePage } from "./chat/NewWorkspacePage";
 import Assignments from "./pages/Assignments";
 import Document from "./pages/Document";
 import Documents from "./pages/Documents";
@@ -309,6 +311,7 @@ export default function App() {
         <Route path="/edit/*" element={<Edit />} />
         <Route path="/new" element={<New />} />
         <Route path="/chat" element={<ChatHome />} />
+        <Route path={NEW_WORKSPACE_PATH} element={<NewWorkspacePage />} />
         <Route path="/chat/w/:space/:slug" element={<WorkspacePage />} />
         <Route path="/chat/w/:ref" element={<WorkspaceLink />} />
         <Route path="/chat/:person" element={<ChatPage />} />

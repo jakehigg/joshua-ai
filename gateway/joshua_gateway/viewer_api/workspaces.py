@@ -4,7 +4,7 @@
 - ``GET /api/v1/workspaces/options`` gives the servers (a name and one line),
   the models, and the people that the person may pick.
 - ``GET /api/v1/workspaces/templates`` gives the workspace templates the person
-  may use: the ones whose servers they may all use. The new workspace dialog
+  may use: the ones whose servers they may all use. The new workspace page
   lists them.
 - ``GET`` and ``PATCH /api/v1/workspaces/{slug}`` read and change one.
 - ``GET`` and ``POST /api/v1/workspaces/{slug}/items`` list and add items.

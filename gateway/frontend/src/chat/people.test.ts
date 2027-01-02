@@ -6,7 +6,7 @@ describe("validPerson", () => {
     expect(validPerson(id)).toBe(true);
   });
 
-  it.each(["", "Alex", "1abc", "-a", "a".repeat(33), "a_b", "../x", "a b"])(
+  it.each(["", "Alex", "1abc", "-a", "a".repeat(33), "a_b", "../x", "a b", "w", "new"])(
     "refuses %j",
     (id) => {
       expect(validPerson(id)).toBe(false);
