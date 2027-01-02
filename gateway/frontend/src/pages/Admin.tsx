@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link, useLocation } from "react-router";
 
 import Shell from "../shell/Shell";
 import Page from "../ui/Page";
 import Instance from "./admin/Instance";
+import Templates from "./admin/Templates";
 import Users from "./admin/Users";
 
 /** The section key of the admin pages, which the shell marks in its app bar. */
@@ -12,6 +13,7 @@ export const ADMIN_SECTION = "admin";
 /** The addresses of the admin pages that are built. */
 export const USERS_PATH = "/admin/users";
 export const INSTANCE_PATH = "/admin/instance";
+export const TEMPLATES_PATH = "/admin/templates";
 
 /**
  * The sections of the admin area, in the order the left nav shows them. A
@@ -21,6 +23,7 @@ export const INSTANCE_PATH = "/admin/instance";
  */
 export const SECTIONS: { label: string; path?: string }[] = [
   { label: "Users", path: USERS_PATH },
+  { label: "Templates", path: TEMPLATES_PATH },
   { label: "MCP servers" },
   { label: "Channels" },
   { label: "Instance", path: INSTANCE_PATH },
@@ -28,12 +31,12 @@ export const SECTIONS: { label: string; path?: string }[] = [
 ];
 
 /**
- * `/admin`, `/admin/users`, and `/admin/instance`: the admin area of the
- * owner, in two columns.
+ * `/admin`, `/admin/users`, `/admin/templates`, and `/admin/instance`: the
+ * admin area of the owner, in two columns.
  *
- * The left column is the nav of the area and the right one is the page. Users
- * and Instance are built, and every other line of the nav is a placeholder
- * marked "soon".
+ * The left column is the nav of the area and the right one is the page. Users,
+ * Templates and Instance are built, and every other line of the nav is a
+ * placeholder marked "soon".
  *
  * The route is the guard: `App` draws this page for the owner alone, and
  * every route under `/api/v1/admin/` refuses anybody else as well, so the
@@ -47,9 +50,19 @@ export default function Admin() {
   }, []);
 
   // `/admin` itself draws Users, so that is the page and the marked link
-  // everywhere but on the Instance address.
-  const instance = pathname === INSTANCE_PATH;
-  const here = instance ? INSTANCE_PATH : USERS_PATH;
+  // everywhere but on the address of another section.
+  const here = [INSTANCE_PATH, TEMPLATES_PATH].includes(pathname) ? pathname : USERS_PATH;
+
+  /** The page of the section the address names. */
+  function body(): ReactNode {
+    if (here === INSTANCE_PATH) {
+      return <Instance />;
+    }
+    if (here === TEMPLATES_PATH) {
+      return <Templates />;
+    }
+    return <Users />;
+  }
 
   return (
     <Shell section={ADMIN_SECTION}>
@@ -74,7 +87,7 @@ export default function Admin() {
               ),
             )}
           </nav>
-          <div className="v-admin-body">{instance ? <Instance /> : <Users />}</div>
+          <div className="v-admin-body">{body()}</div>
         </div>
       </Page>
     </Shell>

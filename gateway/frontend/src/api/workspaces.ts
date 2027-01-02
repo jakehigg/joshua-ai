@@ -32,6 +32,10 @@ export interface Workspace {
   // Joshua writes here and which servers the thread may call.
   agent: string;
   status: WorkspaceStatus;
+  // The name of the template this workspace was made from, or "" for one made
+  // by hand. The workspace holds a copy of that setup, so a later change of
+  // the template leaves it as it is.
+  template?: string;
   // A shared workspace is one thread that several people write in. `members`
   // holds the ids beside the owner, and they never change after the create.
   shared: boolean;
@@ -151,15 +155,43 @@ export interface Options {
   default_servers?: string[];
 }
 
+/**
+ * One workspace template: the whole setup of a new workspace, as an admin
+ * wrote it. A person sees only the templates whose servers they may all use,
+ * and the dialog fills its fields from the one they pick.
+ *
+ * `repositories` and `notes` may hold the placeholder `{person}`, which the
+ * server fills in with the id of the person who makes the workspace, so the
+ * dialog sends neither: the server applies them.
+ */
+export interface Template {
+  name: string;
+  description: string;
+  agent: string;
+  servers: string[];
+  repositories: string[];
+  notes: string;
+  /** Null keeps the notify setting of the instance. */
+  notify: Notify | null;
+  title: string;
+}
+
 export interface NewWorkspace {
   title: string;
   goal?: string;
   model?: string;
   agent?: string;
+  // When Joshua writes to the phone about this workspace. Absent keeps the
+  // default of the instance; a template may fill it in.
+  notify?: Notify;
   servers: string[];
   // The other people of a shared workspace. An empty list is a workspace of
   // the person alone.
   members?: string[];
+  // The name of the template the person picked. The server applies it: it
+  // checks the servers again, fills `{person}` in, and writes the
+  // repositories and the notes.
+  template?: string;
 }
 
 export type WorkspacePatch = Partial<
@@ -195,7 +227,7 @@ export const refLinkOf = (workspace: Workspace): string =>
 // The slug core gives a title (core: store/repo.py, `slugify`), so a dialog
 // can show the address a workspace will take before it exists.
 const SLUG_MAX = 48;
-const RESERVED_SLUGS = ["options"];
+const RESERVED_SLUGS = ["options", "templates"];
 
 export function slugOf(title: string): string {
   const trim = (text: string) => text.replace(/^-+|-+$/g, "");
@@ -244,6 +276,15 @@ export const createWorkspace = (body: NewWorkspace) => postJson<Workspace>(BASE,
 export const changeWorkspace = (id: string, body: WorkspacePatch) =>
   patchJson<Workspace>(at(id), body);
 export const getOptions = () => getJson<Options>(`${BASE}/options`);
+
+/**
+ * The templates this person may use, in the order the server gives them. A
+ * template whose servers they may not all use is not in the list.
+ */
+export async function listTemplates(): Promise<Template[]> {
+  const body = await getJson<{ templates?: Template[] }>(`${BASE}/templates`);
+  return Array.isArray(body.templates) ? body.templates : [];
+}
 
 /**
  * Mark the thread of a workspace read up to a row id, for the signed-in

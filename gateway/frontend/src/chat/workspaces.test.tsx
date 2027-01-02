@@ -6,7 +6,7 @@ import { SessionContext, type Session } from "../shell/Shell";
 import { ChatPage, WorkspaceLink, WorkspacePage } from "./ChatPage";
 import { DocumentPanelProvider, useDocumentPanelState } from "./DocumentPanel";
 import { GROUPS_KEY, ItemPanel, UNDO_MS, orderItems } from "./ItemPanel";
-import { NewWorkspace } from "./NewWorkspace";
+import { NewWorkspace, NO_TEMPLATE } from "./NewWorkspace";
 import { validPerson } from "./people";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -299,6 +299,94 @@ describe("the new workspace dialog", () => {
     await screen.findByText("Tasks and projects");
     expect(ticked(/tasks/)).toBe(false);
     expect(ticked(/github/)).toBe(false);
+  });
+
+  // The templates this person may use, as the server filtered them. The
+  // repositories and the notes of a template stay on the server.
+  const TEMPLATES = {
+    templates: [
+      {
+        name: "Code review",
+        description: "One repository and the review rules.",
+        agent: "ste",
+        servers: ["github"],
+        repositories: ["gitlab.example.test/{person}/games"],
+        notes: "## Rules",
+        notify: "questions" as const,
+        title: "Review",
+      },
+    ],
+  };
+
+  it("starts from a template: it fills each field and names the template on the create", async () => {
+    const { calls } = viewer({
+      "GET /api/v1/workspaces/options": WITH_DEFAULTS,
+      "GET /api/v1/workspaces/templates": TEMPLATES,
+      "POST /api/v1/workspaces": ws({ slug: "review", title: "Review" }),
+    });
+    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByText("Tasks and projects");
+
+    // "No template" is the first entry, and the dialog starts there.
+    const none = screen.getByLabelText(NO_TEMPLATE) as HTMLInputElement;
+    expect(none.checked).toBe(true);
+    expect(screen.getByText("One repository and the review rules.")).toBeDefined();
+    expect(ticked(/tasks/)).toBe(true);
+
+    fireEvent.click(screen.getByLabelText(/Code review/));
+    // The pick fills the title, the agent, the servers and the notify setting.
+    expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Review");
+    expect((screen.getByLabelText("Agent") as HTMLSelectElement).value).toBe("ste");
+    expect((screen.getByLabelText("Messages to your phone") as HTMLSelectElement).value).toBe(
+      "questions",
+    );
+    expect(ticked(/github/)).toBe(true);
+    expect(ticked(/tasks/)).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      title: "Review",
+      agent: "ste",
+      notify: "questions",
+      servers: ["github"],
+      template: "Code review",
+    });
+  });
+
+  it("lets the person change a filled field, and nothing locks one", async () => {
+    const { calls } = viewer({
+      "GET /api/v1/workspaces/options": OPTIONS,
+      "GET /api/v1/workspaces/templates": TEMPLATES,
+      "POST /api/v1/workspaces": ws({ slug: "mine", title: "Mine" }),
+    });
+    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByText("Tasks and projects");
+
+    fireEvent.click(screen.getByLabelText(/Code review/));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Mine" } });
+    fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "" } });
+    fireEvent.click(screen.getByLabelText(/tasks/));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      title: "Mine",
+      notify: "questions",
+      servers: ["github", "tasks"],
+      template: "Code review",
+    });
+  });
+
+  it("shows no template list when the person may use none", async () => {
+    viewer({
+      "GET /api/v1/workspaces/options": OPTIONS,
+      "GET /api/v1/workspaces/templates": { templates: [] },
+    });
+    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    await screen.findByText("Tasks and projects");
+    expect(screen.queryByText("Start from a template")).toBeNull();
+    expect(screen.queryByLabelText(NO_TEMPLATE)).toBeNull();
   });
 });
 
@@ -641,6 +729,22 @@ describe("the workspace header", () => {
     const field = (await screen.findByLabelText("Agent")) as HTMLSelectElement;
     expect(field.value).toBe("gone");
     expect([...field.options].map((o) => o.value)).toEqual(["", "coach", "ste", "gone"]);
+  });
+
+  it("says which template a workspace was made from, and nothing for one made by hand", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    const { unmount } = render(
+      <WorkspaceHeader
+        workspace={ws({ template: "Code review" })}
+        onChange={vi.fn()}
+        onItems={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Made from Code review")).toBeDefined();
+    unmount();
+
+    render(<WorkspaceHeader workspace={ws()} onChange={vi.fn()} onItems={vi.fn()} />);
+    expect(screen.queryByText(/Made from/)).toBeNull();
   });
 
   it("pauses, resumes and archives with a status change", async () => {

@@ -28,14 +28,16 @@ each new row of a thread to the screens that hold it open, so a message of
 another person needs no poll. It holds the reach rule of a thread
 (``viewer_api.stream``) and reads the hub of ``viewer_stream``.
 
-The workspaces have twelve routes under ``/api/v1/workspaces``, which proxy
+The workspaces have thirteen routes under ``/api/v1/workspaces``, which proxy
 core (``CORE_URL``). See ``viewer_api.workspaces``.
 
 The Users section has five routes under ``/api/v1/admin/users``, which proxy
-core's people and secret routes, and the Instance section has two under
+core's people and secret routes, the Instance section has two under
 ``/api/v1/admin/settings``, which proxy core's settings routes, and
-``/api/v1/admin/update``, which proxies core's release check. They are the
-owner's alone: a member and a guest get 403. See ``viewer_api.admin``.
+``/api/v1/admin/update``, which proxies core's release check, and the
+Templates section has four under ``/api/v1/admin/templates``, which proxy
+core's workspace template routes. They are the owner's alone: a member and a
+guest get 403. See ``viewer_api.admin``.
 
 Web push has four routes under ``/api/v1/push``, which proxy core's ``/v1/push``
 routes for the signed-in person: the public key, the subscription of this
@@ -202,6 +204,7 @@ def routes() -> list[BaseRoute]:
         Route(api_path("workspaces"), _require_auth(workspaces.list_workspaces)),
         Route(api_path("workspaces"), _require_auth(workspaces.create), methods=["POST"]),
         Route(api_path("workspaces/options"), _require_auth(workspaces.options)),
+        Route(api_path("workspaces/templates"), _require_auth(workspaces.workspace_templates)),
         # ``{slug}`` is a ref: a slug, an id, or two segments
         # (``shared/<slug>`` or ``<owner>/<slug>``), which reaches the route
         # URL-encoded. The converter takes the slash, so it is greedy, and
@@ -259,6 +262,21 @@ def routes() -> list[BaseRoute]:
         Route(
             api_path("admin/users/{id}/remove"),
             _require_auth(admin.remove),
+            methods=["POST"],
+        ),
+        # The Templates section: the workspace templates, the owner's too. The
+        # remove stands before the change, because ``remove`` is a name and not
+        # the name of a template.
+        Route(api_path("admin/templates"), _require_auth(admin.templates)),
+        Route(api_path("admin/templates"), _require_auth(admin.add_template), methods=["POST"]),
+        Route(
+            api_path("admin/templates/{name}/remove"),
+            _require_auth(admin.remove_template),
+            methods=["POST"],
+        ),
+        Route(
+            api_path("admin/templates/{name}"),
+            _require_auth(admin.change_template),
             methods=["POST"],
         ),
         # The Instance section: the settings of the instance and the release

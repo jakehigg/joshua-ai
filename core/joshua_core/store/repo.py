@@ -37,6 +37,7 @@ from joshua_core.store.models import (
     Workspace,
     WorkspaceItem,
     WorkspaceJob,
+    WorkspaceTemplate,
 )
 from joshua_core.store.notify import NotifyStore
 from joshua_core.store.push import PushStore
@@ -86,6 +87,19 @@ SUBAGENT_SOURCE = "subagent"
 # the ``notes`` column holds only what a workspace had before that document,
 # which the migration copies into it.
 WORKSPACE_FIELDS = ("title", "goal", "servers", "model", "notify", "agent", "status")
+# The columns that ``update_workspace_template`` may change. The name is one of
+# them: an admin renames a template, and a workspace keeps the name it was made
+# with (``joshua_core.workspace_templates``).
+WORKSPACE_TEMPLATE_FIELDS = (
+    "name",
+    "description",
+    "agent",
+    "servers",
+    "repositories",
+    "notes",
+    "notify",
+    "title",
+)
 _SLUG_MAX = 48
 # The namespace of a shared workspace in a link and in a ref: a shared one is
 # ``shared/<slug>``, a personal one ``<owner>/<slug>``. No person may hold this
@@ -94,7 +108,7 @@ SHARED_NAMESPACE = "shared"
 
 
 # Slugs that a route of /v1/workspaces uses.
-RESERVED_SLUGS = frozenset({"options"})
+RESERVED_SLUGS = frozenset({"options", "templates"})
 
 
 # The id of the only row of ``auth_import_marker``: the one-time import of the
@@ -116,7 +130,8 @@ def slugify(title: str) -> str:
     """A lower-case slug of ``title``: letters and digits, joined by ``-``."""
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:_SLUG_MAX].strip("-")
     slug = slug or "workspace"
-    # ``options`` is a route of /v1/workspaces, so no workspace may take it.
+    # ``options`` and ``templates`` are routes of /v1/workspaces, so no
+    # workspace may take either name.
     return f"{slug}-1" if slug in RESERVED_SLUGS else slug
 
 
@@ -179,6 +194,22 @@ def _task(row: dict[str, Any]) -> Task:
     )
 
 
+def _workspace_template(row: dict[str, Any]) -> WorkspaceTemplate:
+    return WorkspaceTemplate(
+        id=str(row["id"]),
+        name=row["name"],
+        description=row.get("description") or "",
+        agent=row.get("agent") or "",
+        servers=tuple(row.get("servers") or ()),
+        repositories=tuple(row.get("repositories") or ()),
+        notes=row.get("notes") or "",
+        notify=row.get("notify") or None,
+        title=row.get("title") or "",
+        created_at=row.get("created_at"),
+        updated_at=row.get("updated_at"),
+    )
+
+
 def _workspace(row: dict[str, Any]) -> Workspace:
     return Workspace(
         id=str(row["id"]),
@@ -192,6 +223,7 @@ def _workspace(row: dict[str, Any]) -> Workspace:
         notify=row.get("notify") or "none",
         agent=row.get("agent") or "",
         status=row.get("status") or "active",
+        template=row.get("template") or "",
         shared=bool(row.get("shared")),
         members=tuple(row.get("members") or ()),
         created_at=row.get("created_at"),
@@ -1761,6 +1793,7 @@ class Repo:
         notify: str = "none",
         agent: str = "",
         members: Collection[str] = (),
+        template: str = "",
     ) -> Workspace:
         """Create a workspace, its channel ``workspace:<id>`` (type ``workspace``,
         a direct thread of the owner), and its conversation.
@@ -1774,6 +1807,9 @@ class Repo:
         the members write in, so the channel is ``shared`` and the conversation
         belongs to nobody. Its slug is one for everyone, so a taken one raises
         ``SlugTaken`` instead of taking a number.
+
+        ``template`` is the name of the template the setup came from, which the
+        row keeps as it was at the create.
         """
         shared = bool(members)
         base = slugify(title)
@@ -1787,8 +1823,8 @@ class Repo:
                         """
                         INSERT INTO workspaces
                             (id, slug, title, owner, goal, servers, model, notify,
-                             agent, shared, members)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                             agent, shared, members, template)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         RETURNING *
                         """,
                         (
@@ -1803,6 +1839,7 @@ class Repo:
                             agent,
                             shared,
                             Json(list(members)),
+                            template,
                         ),
                     )
                     row = await cur.fetchone()
@@ -1935,6 +1972,109 @@ class Repo:
             cur = await conn.execute(sql, args)
             rows = await cur.fetchall()
         return [_workspace(r) for r in rows]
+
+    # --- the templates of a new workspace ----------------------------------
+
+    async def list_workspace_templates(self) -> list[WorkspaceTemplate]:
+        """Every template, by name. The route of a person filters them by
+        access (``joshua_core.workspace_templates``)."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM workspace_templates ORDER BY name")
+            rows = await cur.fetchall()
+        return [_workspace_template(r) for r in rows]
+
+    async def get_workspace_template(self, name: str) -> WorkspaceTemplate | None:
+        """The template of that name, or None."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT * FROM workspace_templates WHERE name = %s", (name,))
+            row = await cur.fetchone()
+        return _workspace_template(row) if row else None
+
+    async def create_workspace_template(
+        self,
+        name: str,
+        *,
+        description: str = "",
+        agent: str = "",
+        servers: Collection[str] = (),
+        repositories: Collection[str] = (),
+        notes: str = "",
+        notify: str | None = None,
+        title: str = "",
+    ) -> WorkspaceTemplate:
+        """Write one template. A name another template holds raises
+        ``psycopg.errors.UniqueViolation``."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO workspace_templates
+                    (name, description, agent, servers, repositories, notes, notify, title)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING *
+                """,
+                (
+                    name,
+                    description,
+                    agent,
+                    Json(list(servers)),
+                    Json(list(repositories)),
+                    notes,
+                    notify,
+                    title,
+                ),
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return _workspace_template(row)
+
+    async def update_workspace_template(
+        self, current: str, **fields: Any
+    ) -> WorkspaceTemplate | None:
+        """Change the given fields of the template called ``current``, and
+        return it.
+
+        ``fields`` are among ``WORKSPACE_TEMPLATE_FIELDS``, ``name`` among
+        them: an admin renames a template. A workspace made from the template
+        keeps the setup and the name it was made with: nothing here touches a
+        workspace.
+        """
+        unknown = set(fields) - set(WORKSPACE_TEMPLATE_FIELDS)
+        if unknown:
+            raise ValueError(f"cannot update {sorted(unknown)}")
+        if not fields:
+            return await self.get_workspace_template(current)
+        sets: list[str] = []
+        args: list[Any] = []
+        for key, value in fields.items():
+            sets.append(f"{key} = %s")
+            args.append(Json(list(value)) if key in ("servers", "repositories") else value)
+        args.append(current)
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                f"UPDATE workspace_templates SET {', '.join(sets)}, updated_at = now() "
+                "WHERE name = %s RETURNING *",
+                tuple(args),
+            )
+            row = await cur.fetchone()
+        return _workspace_template(row) if row else None
+
+    async def delete_workspace_template(self, name: str) -> bool:
+        """Remove one template. The workspaces made from it stay as they are:
+        each holds a copy of the setup and the name in its ``template``."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("DELETE FROM workspace_templates WHERE name = %s", (name,))
+            return cur.rowcount > 0
+
+    async def workspaces_per_template(self) -> dict[str, int]:
+        """How many workspaces each template name has made, by name. A name
+        that made none is not in the answer."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT template, count(*) AS n FROM workspaces "
+                "WHERE template <> '' GROUP BY template"
+            )
+            rows = await cur.fetchall()
+        return {row["template"]: int(row["n"]) for row in rows}
 
     async def add_chat_row(self, conversation_id: str, text: str) -> int:
         """Write ``text`` into a workspace thread as a row from normal chat. It

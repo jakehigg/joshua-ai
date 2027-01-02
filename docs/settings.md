@@ -64,7 +64,8 @@ new workspace starts with, as names separated by a comma. The new workspace
 dialog ticks them, and the person who creates the workspace can change them.
 Empty ticks nothing. A name that is not an MCP server name is refused at the
 write, and a server this instance does not have, or one the person may not
-use, is left out of the pre-pick.
+use, is left out of the pre-pick. A template ticks its own servers in place of
+this set ([workspaces.md](workspaces.md#templates)).
 [workspaces.md](workspaces.md#the-default-servers-of-a-new-workspace) has the
 rule.
 

@@ -330,6 +330,14 @@ export default function App() {
           }
         />
         <Route
+          path="/admin/templates"
+          element={
+            <OwnerOnly>
+              <Admin />
+            </OwnerOnly>
+          }
+        />
+        <Route
           path="/admin/instance"
           element={
             <OwnerOnly>

@@ -6,6 +6,26 @@ with the images and the packaged chart, are at
 
 ## Unreleased
 
+- **A workspace template holds the whole setup of a new workspace.** Each new
+  workspace was set by hand: tick the servers, pick the agent, add each
+  repository, write the first notes. One setting,
+  `workspaces.default_servers`, gave one server list to everybody, and no
+  setup existed for one kind of work. The owner now writes a template under
+  Admin → Templates: a name, a line that says what it is for, the agent, the
+  servers, the repositories, the start notes, the notify setting, and a default
+  title. A person picks it in the new workspace dialog, under "Start from a
+  template", and the dialog fills each field in; they change any of them before
+  they create the workspace. A repository and the notes may hold `{person}`,
+  which becomes the id of the person who makes the workspace, so
+  `gitlab.example.net/{person}/games` is that person's own repository. A person
+  sees a template only when they may use every server of it, and the server
+  checks that again at the create: a server they may not use refuses the whole
+  workspace and names it, rather than make a workspace with fewer servers. The
+  workspace keeps a copy of the setup and the name of its template, and says
+  "Made from &lt;template&gt;" under the title, so a change or a delete of the
+  template leaves it as it is. The update adds the table
+  `workspace_templates` and a `template` column on `workspaces`, and drops
+  nothing. See [workspaces.md](workspaces.md#templates).
 - **An artifact loads media from the origins you trust.** An HTML artifact in
   the viewer could load no file from another site: an image, a sound, a video
   and a font were all blocked, so every picture had to be in the file itself.

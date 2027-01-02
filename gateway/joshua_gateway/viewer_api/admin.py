@@ -27,6 +27,17 @@ in core's ``AUTH_CALLERS``, the callers of ``/auth/*``.
   ``POST /admin/settings``, with the signed-in person as the writer. Core
   knows which keys are secret, and answers 503 for a secret write with no
   ``JOSHUA_SETTINGS_KEY``.
+- ``GET /api/v1/admin/templates`` — the workspace templates, each with the
+  count of the workspaces made from it and the servers no person outside the
+  admins may use, plus the MCP servers and the agents the editor offers, from
+  core's ``GET /admin/workspace-templates``.
+- ``POST /api/v1/admin/templates`` — make one template, core's
+  ``POST /admin/workspace-templates``. A taken name is 409.
+- ``POST /api/v1/admin/templates/{name}`` — change one template, core's
+  ``POST /admin/workspace-templates/{name}``.
+- ``POST /api/v1/admin/templates/{name}/remove`` — delete one template, core's
+  ``POST /admin/workspace-templates/{name}/remove``. The workspaces made from
+  it stay as they are.
 - ``GET /api/v1/admin/update`` — the running release and the latest release,
   from core's ``GET /admin/update`` (``{current, latest, url, checked_at,
   error}``). Core keeps the answer for six hours, so a load of the page makes
@@ -70,6 +81,7 @@ AUTH_PEOPLE_PATH = "/auth/people"
 SECRET_PATH = "/auth/secret/admin"
 SETTINGS_PATH = "/admin/settings"
 UPDATE_PATH = "/admin/update"
+TEMPLATES_PATH = "/admin/workspace-templates"
 TIMEOUT_S = 15.0
 
 # The one role that manages the roster.
@@ -79,6 +91,7 @@ DEFAULT_ROLE = "member"
 
 FORBIDDEN = "the roster is the owner's"
 FORBIDDEN_SETTINGS = "the settings are the owner's"
+FORBIDDEN_TEMPLATES = "the workspace templates are the owner's"
 CROSS_SITE = "the request comes from another site"
 NOT_CONFIGURED = "the roster is not configured on the Joshua side"
 UNREACHABLE = "Joshua is unreachable"
@@ -312,6 +325,63 @@ async def save_setting(request: Request, person: Person) -> JSONResponse:
         {"key": key, "value": _field(fields, "value"), "person": person.id},
     )
     logger.info({"message": "admin settings: setting written", "key": key, "status": status})
+    return _json(answer, status)
+
+
+def _template_name(request: Request) -> str:
+    """The name of the template a route names in its path, for core's path."""
+    return quote(request.path_params["name"], safe="")
+
+
+async def templates(request: Request, person: Person) -> JSONResponse:
+    """The workspace templates, as core answers them.
+
+    Each template carries the count of the workspaces made from it and
+    ``unusable``, the servers of it that no person outside the admins may use.
+    The answer also holds the MCP servers and the agents the editor offers.
+    """
+    denied = _guard(request, person, write=False, refusal=FORBIDDEN_TEMPLATES)
+    if denied is not None:
+        return denied
+    status, answer = await _call("GET", TEMPLATES_PATH)
+    return _json(answer, status)
+
+
+async def add_template(request: Request, person: Person) -> JSONResponse:
+    """Make one workspace template. Core checks the name and the fields."""
+    denied = _guard(request, person, write=True, refusal=FORBIDDEN_TEMPLATES)
+    if denied is not None:
+        return denied
+    fields = await _fields(request)
+    if fields is None:
+        return _error(BAD_BODY, 422)
+    status, answer = await _call("POST", TEMPLATES_PATH, fields)
+    logger.info({"message": "admin templates: template written", "status": status})
+    return _json(answer, status)
+
+
+async def change_template(request: Request, person: Person) -> JSONResponse:
+    """Change one workspace template. A workspace made from it stays as it is."""
+    denied = _guard(request, person, write=True, refusal=FORBIDDEN_TEMPLATES)
+    if denied is not None:
+        return denied
+    fields = await _fields(request)
+    if fields is None:
+        return _error(BAD_BODY, 422)
+    path = f"{TEMPLATES_PATH}/{_template_name(request)}"
+    status, answer = await _call("POST", path, fields)
+    logger.info({"message": "admin templates: template changed", "status": status})
+    return _json(answer, status)
+
+
+async def remove_template(request: Request, person: Person) -> JSONResponse:
+    """Delete one workspace template. The route takes no body."""
+    denied = _guard(request, person, write=True, refusal=FORBIDDEN_TEMPLATES)
+    if denied is not None:
+        return denied
+    path = f"{TEMPLATES_PATH}/{_template_name(request)}/remove"
+    status, answer = await _call("POST", path)
+    logger.info({"message": "admin templates: template deleted", "status": status})
     return _json(answer, status)
 
 
