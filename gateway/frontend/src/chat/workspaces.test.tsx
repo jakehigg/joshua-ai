@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Workspace, WorkspaceItem } from "../api/workspaces";
+import { NEW_WORKSPACE_PATH, type Workspace, type WorkspaceItem } from "../api/workspaces";
 import { SessionContext, type Session } from "../shell/Shell";
 import { ChatPage, WorkspaceLink, WorkspacePage } from "./ChatPage";
 import { DocumentPanelProvider, useDocumentPanelState } from "./DocumentPanel";
+import { scrollFieldIntoView } from "./GrowTextarea";
 import { GROUPS_KEY, ItemPanel, UNDO_MS, orderItems } from "./ItemPanel";
-import { NewWorkspace, NO_TEMPLATE } from "./NewWorkspace";
+import { NewWorkspacePage, NO_TEMPLATE } from "./NewWorkspacePage";
 import { validPerson } from "./people";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 
@@ -110,14 +111,28 @@ function Trail({ seen }: { seen: string[] }) {
   return <output data-testid="where">{pathname}</output>;
 }
 
-describe("the new workspace dialog", () => {
-  it("creates a workspace with the picked model and servers, then hands it on", async () => {
+// The new workspace page at its own address. `Where` stands at every other
+// address, so a test reads where the page sent the browser.
+function newPage(entries: (string | { pathname: string; state: unknown })[] = [NEW_WORKSPACE_PATH]) {
+  return render(
+    <SessionContext.Provider value={session("alex", "Alex")}>
+      <MemoryRouter initialEntries={entries}>
+        <Routes>
+          <Route path={NEW_WORKSPACE_PATH} element={<NewWorkspacePage />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </SessionContext.Provider>,
+  );
+}
+
+describe("the new workspace page", () => {
+  it("creates a workspace with the picked model and servers, then opens it", async () => {
     const { calls } = viewer({
       "GET /api/v1/workspaces/options": OPTIONS,
       "POST /api/v1/workspaces": ws({ slug: "thanksgiving", title: "Thanksgiving" }),
     });
-    const onCreated = vi.fn();
-    render(<NewWorkspace onClose={vi.fn()} onCreated={onCreated} />);
+    newPage();
     await screen.findByText("Tasks and projects");
 
     const create = screen.getByRole("button", { name: "Create" }) as HTMLButtonElement;
@@ -128,7 +143,8 @@ describe("the new workspace dialog", () => {
     fireEvent.click(screen.getByLabelText(/tasks/));
     fireEvent.click(create);
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    // The page opens the workspace it made, at the permanent address.
+    expect((await screen.findByTestId("where")).textContent).toBe("/chat/w/w1");
     const post = calls.find((c) => c.method === "POST");
     expect(post?.body).toEqual({
       title: "Thanksgiving",
@@ -138,9 +154,87 @@ describe("the new workspace dialog", () => {
     });
   });
 
+  it("is a page of the viewer: the crumbs, the app bar, and no sheet of its own", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    newPage();
+    await screen.findByText("Tasks and projects");
+    const crumbs = document.querySelector("nav.j-crumbs") as HTMLElement;
+    expect(crumbs.textContent).toContain("Chat");
+    expect(crumbs.textContent).toContain("New workspace");
+    expect(crumbs.querySelector("a")?.getAttribute("href")).toBe("/chat/alex");
+    expect(screen.getByRole("heading", { name: "New workspace" })).toBeTruthy();
+    // The app bar of every page stands above it, and the page scrolls: the
+    // content column of the chat screen fills and this one does not.
+    expect(document.querySelector("header.j-appbar")).not.toBeNull();
+    expect(document.querySelector("main.j-content.fill")).toBeNull();
+    expect(document.querySelector(".ws-overlay")).toBeNull();
+    expect(document.querySelector(".ws-body")).toBeNull();
+    // Cancel and Create stand together in the footer of the form.
+    const footer = document.querySelector(".v-ws-actions") as HTMLElement;
+    expect(footer.contains(screen.getByRole("button", { name: "Cancel" }))).toBe(true);
+    expect(footer.contains(screen.getByRole("button", { name: "Create" }))).toBe(true);
+  });
+
+  it("keeps the place of the page when a server is ticked", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    // jsdom lays nothing out, so what a test reads is the ask: a tick asks the
+    // browser for no scroll at all, and the page stays where the person left it.
+    const intoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      value: intoView,
+      configurable: true,
+      writable: true,
+    });
+    const scrollTo = vi.fn();
+    vi.stubGlobal("scrollTo", scrollTo);
+    newPage();
+    await screen.findByText("Tasks and projects");
+    const list = document.querySelector(".ws-server-grid");
+    const box = screen.getByLabelText(/tasks/);
+    // A scroll of a field waits for the keyboard of a phone, so the test runs
+    // every timer the tick leaves behind before it reads the asks.
+    vi.useFakeTimers();
+    try {
+      // A browser gives the box the focus and then ticks it, so the test does
+      // both: a focus handler that scrolls is the way the place was lost.
+      act(() => box.focus());
+      fireEvent.click(box);
+      act(() => {
+        vi.runOnlyPendingTimers();
+      });
+
+      expect(ticked(/tasks/)).toBe(true);
+      // The same nodes: the tick changes the state of the box and remounts
+      // neither the list nor the box, so nothing scrolls back to the top.
+      expect(document.querySelector(".ws-server-grid")).toBe(list);
+      expect(screen.getByLabelText(/tasks/)).toBe(box);
+      expect(intoView).not.toHaveBeenCalled();
+      expect(scrollTo).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it("goes back to the page the person came from on Cancel", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    newPage([{ pathname: NEW_WORKSPACE_PATH, state: { from: "/chat/w/w3" } }]);
+    await screen.findByText("Tasks and projects");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((await screen.findByTestId("where")).textContent).toBe("/chat/w/w3");
+  });
+
+  it("goes to the chat on Cancel when no page is behind it", async () => {
+    viewer({ "GET /api/v1/workspaces/options": OPTIONS });
+    newPage();
+    await screen.findByText("Tasks and projects");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((await screen.findByTestId("where")).textContent).toBe("/chat/alex");
+  });
+
   it("lists each model of the instance beside Default, by the name a person reads", async () => {
     viewer({ "GET /api/v1/workspaces/options": OPTIONS });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     const field = (await screen.findByLabelText("Model")) as HTMLSelectElement;
     await waitFor(() => expect(field.options.length).toBe(3));
     // Default is the empty value: the workspace runs on the model of the instance.
@@ -157,7 +251,7 @@ describe("the new workspace dialog", () => {
       "GET /api/v1/workspaces/options": OPTIONS,
       "POST /api/v1/workspaces": ws({ slug: "docs", title: "Docs", agent: "ste" }),
     });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     const field = (await screen.findByLabelText("Agent")) as HTMLSelectElement;
     // The default is no agent, and Joshua writes as he does everywhere else.
     expect(field.value).toBe("");
@@ -178,14 +272,13 @@ describe("the new workspace dialog", () => {
     });
   });
 
-  it("shows the refusal and stays open", async () => {
+  it("shows the refusal and stays on the page", async () => {
     viewer({ "GET /api/v1/workspaces/options": OPTIONS });
-    const onCreated = vi.fn();
-    render(<NewWorkspace onClose={vi.fn()} onCreated={onCreated} />);
+    newPage();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "X" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect((await screen.findByRole("alert")).textContent).toContain("not found");
-    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("where")).toBeNull();
   });
 
   it("shares a workspace with the people picked, and shows the address it takes", async () => {
@@ -193,8 +286,7 @@ describe("the new workspace dialog", () => {
       "GET /api/v1/workspaces/options": OPTIONS,
       "POST /api/v1/workspaces": ws({ slug: "thanksgiving", title: "Thanksgiving", shared: true, members: ["mia"] }),
     });
-    const onCreated = vi.fn();
-    render(<NewWorkspace onClose={vi.fn()} onCreated={onCreated} />);
+    newPage();
     await screen.findByText("Tasks and projects");
 
     // The people and the address show only when the workspace is shared.
@@ -210,7 +302,7 @@ describe("the new workspace dialog", () => {
     expect(create.disabled).toBe(false);
     fireEvent.click(create);
 
-    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect((await screen.findByTestId("where")).textContent).toBe("/chat/w/w1");
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       title: "Thanksgiving",
       servers: [],
@@ -230,8 +322,7 @@ describe("the new workspace dialog", () => {
         return url.pathname.endsWith("/options") ? json(OPTIONS) : json({ error: "not found" }, 404);
       }),
     );
-    const onCreated = vi.fn();
-    render(<NewWorkspace onClose={vi.fn()} onCreated={onCreated} />);
+    newPage();
     await screen.findByText("Tasks and projects");
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Thanksgiving" } });
     fireEvent.click(screen.getByLabelText("Shared"));
@@ -240,7 +331,7 @@ describe("the new workspace dialog", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "A shared workspace called thanksgiving exists. Pick another title.",
     );
-    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("where")).toBeNull();
   });
 
   // The default servers of the instance: the owner's setting, which core has
@@ -260,7 +351,7 @@ describe("the new workspace dialog", () => {
       "GET /api/v1/workspaces/options": WITH_DEFAULTS,
       "POST /api/v1/workspaces": ws({ slug: "thanksgiving", title: "Thanksgiving" }),
     });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
     expect(ticked(/tasks/)).toBe(true);
     expect(ticked(/github/)).toBe(false);
@@ -280,7 +371,7 @@ describe("the new workspace dialog", () => {
 
   it("keeps the pre-pick to the servers every person of a shared workspace may use", async () => {
     viewer({ "GET /api/v1/workspaces/options": WITH_DEFAULTS });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
     expect(ticked(/tasks/)).toBe(true);
 
@@ -295,7 +386,7 @@ describe("the new workspace dialog", () => {
 
   it("pre-picks nothing when the owner has set no default", async () => {
     viewer({ "GET /api/v1/workspaces/options": OPTIONS });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
     expect(ticked(/tasks/)).toBe(false);
     expect(ticked(/github/)).toBe(false);
@@ -324,11 +415,11 @@ describe("the new workspace dialog", () => {
       "GET /api/v1/workspaces/templates": TEMPLATES,
       "POST /api/v1/workspaces": ws({ slug: "review", title: "Review" }),
     });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
 
-    // "No template" is the first entry, and the dialog starts there.
-    const none = screen.getByLabelText(NO_TEMPLATE) as HTMLInputElement;
+    // "No template" is the first row, and the page starts there.
+    const none = screen.getByLabelText(new RegExp(NO_TEMPLATE)) as HTMLInputElement;
     expect(none.checked).toBe(true);
     expect(screen.getByText("One repository and the review rules.")).toBeDefined();
     expect(ticked(/tasks/)).toBe(true);
@@ -354,13 +445,46 @@ describe("the new workspace dialog", () => {
     });
   });
 
+  it("lists each template as one row: the name, then what it is for under it", async () => {
+    viewer({
+      "GET /api/v1/workspaces/options": OPTIONS,
+      "GET /api/v1/workspaces/templates": TEMPLATES,
+    });
+    newPage();
+    await screen.findByText("One repository and the review rules.");
+
+    const rows = [...document.querySelectorAll(".v-ws-pick")] as HTMLElement[];
+    // "No template" is the first row, and it carries the highlight.
+    expect(rows.map((each) => each.querySelector("strong")?.textContent)).toEqual([
+      NO_TEMPLATE,
+      "Code review",
+    ]);
+    const none = rows[0] as HTMLElement;
+    const row = rows[1] as HTMLElement;
+    expect(none.className).toContain("picked");
+    // The whole row is the label of its radio button, so a click anywhere in
+    // it picks the template, and a screen reader reads one radio group.
+    expect(row.tagName).toBe("LABEL");
+    expect(row.querySelector(".j-list-sub")?.textContent).toBe(
+      "One repository and the review rules.",
+    );
+    const radio = row.querySelector("input") as HTMLInputElement;
+    expect(radio.type).toBe("radio");
+    expect(radio.name).toBe("ws-template");
+
+    fireEvent.click(radio);
+    expect(row.className).toContain("picked");
+    expect(none.className).not.toContain("picked");
+    expect((none.querySelector("input") as HTMLInputElement).checked).toBe(false);
+  });
+
   it("lets the person change a filled field, and nothing locks one", async () => {
     const { calls } = viewer({
       "GET /api/v1/workspaces/options": OPTIONS,
       "GET /api/v1/workspaces/templates": TEMPLATES,
       "POST /api/v1/workspaces": ws({ slug: "mine", title: "Mine" }),
     });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
 
     fireEvent.click(screen.getByLabelText(/Code review/));
@@ -383,10 +507,11 @@ describe("the new workspace dialog", () => {
       "GET /api/v1/workspaces/options": OPTIONS,
       "GET /api/v1/workspaces/templates": { templates: [] },
     });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
+    newPage();
     await screen.findByText("Tasks and projects");
     expect(screen.queryByText("Start from a template")).toBeNull();
-    expect(screen.queryByLabelText(NO_TEMPLATE)).toBeNull();
+    expect(screen.queryByLabelText(new RegExp(NO_TEMPLATE))).toBeNull();
+    expect(document.querySelector(".v-ws-pick")).toBeNull();
   });
 });
 
@@ -878,9 +1003,11 @@ describe("the workspace header", () => {
 });
 
 describe("the routes", () => {
-  it("reserves w, so /chat/w is never the chat of a person", () => {
+  it("reserves w and new, so neither address is the chat of a person", () => {
     expect(validPerson("w")).toBe(false);
     expect(validPerson("wendy")).toBe(true);
+    expect(validPerson("new")).toBe(false);
+    expect(validPerson("newton")).toBe(true);
   });
 
   it("opens a workspace at /chat/w/:space/:slug with its chat on the workspace", async () => {
@@ -1288,28 +1415,80 @@ describe("the routes", () => {
       <MemoryRouter initialEntries={["/chat/alex"]}>
         <Routes>
           <Route path="/chat/:person" element={<ChatPage />} />
+          <Route path={NEW_WORKSPACE_PATH} element={<NewWorkspacePage />} />
           <Route path="/chat/w/:ref" element={<Where />} />
         </Routes>
       </MemoryRouter>,
     );
+    // "+ New workspace" opens the page at its own address, and the chat screen
+    // holds no form of its own.
     fireEvent.click(await screen.findByRole("link", { name: "+ New workspace" }));
     fireEvent.change(await screen.findByLabelText("Title"), { target: { value: "Trip" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     expect((await screen.findByTestId("where")).textContent).toBe("/chat/w/w7");
   });
+
+  it("opens the new workspace page from the list of the threads", async () => {
+    viewer({
+      "GET /api/v1/session": {
+        person: { id: "alex", name: "Alex", role: "member" },
+        sections: [{ key: "chat", label: "Chat", path: "/chat/alex" }],
+      },
+      "GET /api/v1/workspaces": { workspaces: [] },
+      "GET /api/v1/chat/alex/history": { messages: [], nextBefore: null },
+    });
+    render(
+      <MemoryRouter initialEntries={["/chat/alex"]}>
+        <Routes>
+          <Route path="/chat/:person" element={<ChatPage />} />
+          <Route path={NEW_WORKSPACE_PATH} element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole("link", { name: "+ New workspace" });
+    expect(link.getAttribute("href")).toBe(NEW_WORKSPACE_PATH);
+    fireEvent.click(link);
+    expect((await screen.findByTestId("where")).textContent).toBe(NEW_WORKSPACE_PATH);
+  });
 });
 
 describe("the dialogs on a phone", () => {
-  it("has a growing goal field and a footer with the buttons outside the scrolling body", () => {
+  it("has a growing goal field and a footer with the buttons outside the scrolling body", async () => {
     viewer({ "GET /api/v1/workspaces/options": OPTIONS });
-    render(<NewWorkspace onClose={vi.fn()} onCreated={vi.fn()} />);
-    const goal = screen.getByLabelText("Goal (optional)");
+    render(<WorkspaceHeader workspace={ws()} onChange={vi.fn()} onItems={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const goal = await screen.findByLabelText("Goal");
     expect(goal.tagName).toBe("TEXTAREA");
     expect(goal.className).toContain("grow");
     const body = document.querySelector(".ws-body") as HTMLElement;
     const footer = document.querySelector(".ws-actions") as HTMLElement;
     expect(body.contains(goal)).toBe(true);
     expect(body.contains(footer)).toBe(false);
-    expect(footer.contains(screen.getByRole("button", { name: "Create" }))).toBe(true);
+    expect(footer.contains(screen.getByRole("button", { name: "Save" }))).toBe(true);
+  });
+
+  it("does not scroll a dialog when a box is ticked", () => {
+    // A tick opens no keyboard, so nothing is brought into sight: the body of
+    // the dialog keeps the place the person left it at.
+    const intoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      value: intoView,
+      configurable: true,
+      writable: true,
+    });
+    vi.useFakeTimers();
+    try {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      scrollFieldIntoView({ target: box });
+      const field = document.createElement("input");
+      field.type = "text";
+      scrollFieldIntoView({ target: field });
+      vi.runOnlyPendingTimers();
+      expect(intoView).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
   });
 });

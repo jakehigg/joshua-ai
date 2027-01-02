@@ -104,12 +104,9 @@
 // column, and the same state drives its close button. The hamburger of the
 // chat header opens the navigation drawer of the shell, which holds the
 // threads and the app links (Shell.tsx).
-//
-// `?new=1` on the address of the chat opens the dialog of a new workspace, so
-// the "New workspace" button of the sidebar reaches the form that lives here.
 
 import { useCallback, useContext, useEffect, useRef, useState, type SetStateAction } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useParams } from "react-router";
 import { ApiError, getJson } from "../api/client";
 import type { LiveEvent } from "../api/stream";
 import { getWorkspace, linkOf, markRead, type Workspace } from "../api/workspaces";
@@ -117,7 +114,6 @@ import Shell, { SessionContext, useNavDrawer, type Session } from "../shell/Shel
 import ErrorLine from "../ui/ErrorLine";
 import Spinner from "../ui/Spinner";
 import { Composer } from "./Composer";
-import { NewWorkspace } from "./NewWorkspace";
 import { usePanels } from "../shell/panels";
 import { clearDraft, loadDraft, type Draft } from "./draft";
 import { useComposerDraft } from "./useComposerDraft";
@@ -191,14 +187,11 @@ interface ChatProps {
 }
 
 function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
-  const navigate = useNavigate();
-  const { pathname, search } = useLocation();
   const panels = usePanels();
   const widths = usePanelWidths();
   const openDrawer = useNavDrawer();
   const [itemsOpen, setItemsOpen] = useState(false);
   const [itemsKey, setItemsKey] = useState(0);
-  const [creating, setCreating] = useState(false);
   const [view, setView] = useState<View>(EMPTY_VIEW);
   // The shell follows the visible part of the page, so the keyboard of a
   // phone never covers the composer or a dialog (viewport.ts).
@@ -419,14 +412,6 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
     return () => document.removeEventListener("keydown", onKey);
   }, [sheetOpen, panelOpen, closePanel]);
 
-  // `?new=1`, from the "New workspace" button of the sidebar: the dialog opens
-  // and the query goes, so a reload of the address does not open it again.
-  useEffect(() => {
-    if (new URLSearchParams(search).get("new") !== "1") return;
-    setCreating(true);
-    navigate(pathname, { replace: true });
-  }, [search, pathname, navigate]);
-
   useEffect(() => {
     rememberPerson(person);
     document.title = ws ? `Joshua — ${ws.title}` : `Joshua — ${person}`;
@@ -607,16 +592,6 @@ function Chat({ person, me, workspace, ws, onWs, workspaces }: ChatProps) {
           />
         )}
         {!ws && panel.view && <PagePanel view={panel.view} onClose={panel.close} />}
-        {creating && (
-          <NewWorkspace
-            onClose={() => setCreating(false)}
-            onCreated={(created) => {
-              setCreating(false);
-              workspaces.reload();
-              navigate(linkOf(created));
-            }}
-          />
-        )}
       </div>
     </DocumentPanelProvider>
   );

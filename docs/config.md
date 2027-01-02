@@ -681,7 +681,7 @@ person comes from the `X-Joshua-Person` header, which the gateway trusts only fr
 the identities in [`gateway.person_header_callers`](#gateway).
 
 `description` is one line (200 characters at most) that says what the server is
-for. The new workspace dialog of the viewer shows it beside the name.
+for. The new workspace page of the viewer shows it beside the name.
 
 `tools` filters the tool list. `allow` and `deny` are `fnmatch` globs matched
 against the tool name. `deny` beats `allow`. An absent `tools` block means every

@@ -61,7 +61,7 @@ push and is not of it; any feature uses it.
 
 The `workspaces` group holds `workspaces.default_servers`, the MCP servers a
 new workspace starts with, as names separated by a comma. The new workspace
-dialog ticks them, and the person who creates the workspace can change them.
+page ticks them, and the person who creates the workspace can change them.
 Empty ticks nothing. A name that is not an MCP server name is refused at the
 write, and a server this instance does not have, or one the person may not
 use, is left out of the pre-pick. A template ticks its own servers in place of

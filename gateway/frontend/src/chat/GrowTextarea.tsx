@@ -19,8 +19,13 @@ export function GrowTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>)
 
 // While the keyboard is up, bring the field that has the focus to the middle
 // of the dialog body. The short wait lets the keyboard finish opening.
+//
+// A checkbox and a radio button open no keyboard, so a tick moves nothing: the
+// body keeps its scroll position where the person left it.
 export function scrollFieldIntoView(e: { target: EventTarget }): void {
   const el = e.target as HTMLElement;
   if (!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+  const type = (el as HTMLInputElement).type;
+  if (type === "checkbox" || type === "radio") return;
   setTimeout(() => el.scrollIntoView?.({ block: "center", behavior: "smooth" }), 250);
 }

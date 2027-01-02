@@ -214,6 +214,13 @@ export const linkOf = (workspace: Workspace): string =>
   `/chat/w/${encodeURIComponent(workspace.id)}`;
 
 /**
+ * The page that makes a workspace: `/chat/new`, a full page of the viewer
+ * (chat/NewWorkspacePage.tsx). "+ New workspace" in the list of the threads
+ * opens it.
+ */
+export const NEW_WORKSPACE_PATH = "/chat/new";
+
+/**
  * The other address of a workspace, `/chat/w/<space>/<slug>`, where `<space>`
  * is `shared` for a shared workspace and the owner for a personal one. The
  * screen of a workspace opens there too, so the list of the threads marks the

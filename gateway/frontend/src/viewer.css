@@ -71,6 +71,69 @@
 /* the first heading of a page is its title */
 .j-prose > h1:first-child { font-size: var(--j-text-xl); font-weight: 700; margin-bottom: 14px; }
 
+/* ------------------------------------------------------- new workspace */
+/* The form at /chat/new (chat/NewWorkspacePage.tsx): one column of fields,
+   with Cancel and Create in a footer that stays at the bottom of the screen.
+   The page scrolls; nothing inside it does. */
+.v-ws-new { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.v-ws-new input:not([type="checkbox"]):not([type="radio"]),
+.v-ws-new textarea,
+.v-ws-new select {
+  width: 100%;
+  color: var(--j-text);
+  background: var(--j-surface-2);
+  border: 1px solid var(--j-line);
+  border-radius: var(--j-radius-sm);
+  padding: 10px 12px;
+}
+.v-ws-new fieldset { border: 0; padding: 0; margin: 4px 0; min-width: 0; }
+.v-ws-new legend { padding: 0; }
+/* The templates, the people and the servers: a grid of rows that holds its
+   columns at every width, and one column on a phone. */
+.v-ws-new .v-ws-grid,
+.v-ws-new .ws-server-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+/* One template: the name on the first line, what it is for under it. The whole
+   row is the click target, and the picked row carries the accent. */
+.v-ws-pick, .v-ws-check, .v-ws-new .ws-server {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  text-align: left;
+}
+.v-ws-pick {
+  padding: 10px 12px;
+  border: 1px solid var(--j-line-soft);
+  border-radius: var(--j-radius-sm);
+  background: var(--j-surface);
+  cursor: pointer;
+}
+.v-ws-pick:hover { border-color: var(--j-faint); }
+.v-ws-pick.picked { border-color: var(--j-accent); background: var(--j-accent-soft); }
+.v-ws-pick input, .v-ws-check input, .v-ws-new .ws-server input { margin-top: 2px; flex: none; }
+.v-ws-pick-text { display: flex; flex-direction: column; min-width: 0; }
+/* A server row is compact: the box, then the name and the line that says what
+   the server is for, on the same line. */
+.v-ws-new .ws-server .j-meta { display: inline; }
+.v-ws-new .ws-server span, .v-ws-check span { min-width: 0; }
+.v-ws-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--j-line-soft);
+  background: var(--j-bg);
+}
+
 /* --------------------------------------------------------- the wiki tree */
 ul.tree {
   list-style: none;

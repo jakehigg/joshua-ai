@@ -71,8 +71,9 @@ describe("the list of the threads", () => {
     expect(screen.getByRole("link", { name: "Chat" }).getAttribute("href")).toBe("/chat/alex");
     // The link of a workspace is its permanent address, its id.
     expect(screen.getByRole("link", { name: "g" }).getAttribute("href")).toBe("/chat/w/g");
+    // "+ New workspace" is the page that makes one.
     expect(screen.getByRole("link", { name: "+ New workspace" }).getAttribute("href")).toBe(
-      "/chat/alex?new=1",
+      "/chat/new",
     );
   });
 

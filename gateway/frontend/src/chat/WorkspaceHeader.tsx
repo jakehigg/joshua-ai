@@ -36,8 +36,8 @@ import { SharedMark } from "./SharedMark";
 import { WorkCharm } from "./WorkCharm";
 
 /** When Joshua writes to the phone about a workspace, as a person reads it.
- * The new workspace dialog shows the same words for a template that fills the
- * setting in (NewWorkspace.tsx). */
+ * The new workspace page shows the same words for a template that fills the
+ * setting in (NewWorkspacePage.tsx). */
 export const NOTIFY: [Notify, string][] = [
   ["none", "Never"],
   ["questions", "Questions"],

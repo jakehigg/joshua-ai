@@ -117,11 +117,11 @@ export function embedded(view: Window = window): boolean {
  * column inherit it. A code block (`j-code-block`), a cell of a table and a
  * row of the item list keep their words whole and scroll or clip instead.
  */
-function contentClass(section: string): string {
+function contentClass(section: string, fill: boolean): string {
   if (section === "usage") {
     return "j-content wide j-wrap";
   }
-  return section === "chat" ? "j-content fill j-wrap" : "j-content j-wrap";
+  return fill ? "j-content fill j-wrap" : "j-content j-wrap";
 }
 
 /**
@@ -139,7 +139,9 @@ function contentClass(section: string): string {
  *
  * The chat has its own compact top bar on a phone (the chat header), so the
  * app bar is not drawn on the chat page at any width, and the hamburger of
- * that header opens this same drawer (`NavDrawerContext`).
+ * that header opens this same drawer (`NavDrawerContext`). A plain page of
+ * the chat section, such as the new workspace page, says `fill={false}`: it
+ * scrolls as every other page does, under the app bar.
  *
  * In a frame there is no navigation at all: no sidebar and no app bar, so the
  * page of the frame is the content and the person navigates in the app that
@@ -151,9 +153,14 @@ function contentClass(section: string): string {
  */
 export default function Shell({
   section = "",
+  fill: fills,
   children,
 }: {
   section?: string;
+  /** Whether the page takes the whole height and scrolls in its own column.
+   * The chat screen does; every other page, the chat section's own pages
+   * included, does not. */
+  fill?: boolean;
   children: ReactNode;
 }) {
   const { session: given, waiting } = useSession();
@@ -231,8 +238,9 @@ export default function Shell({
 
   const sections = session?.sections ?? [];
   const owner = session?.person.role === "owner";
-  // The chat fills the screen: its own column scrolls, and the page does not.
-  const fill = section === "chat";
+  // The chat screen fills the screen: its own column scrolls, and the page
+  // does not. A page of the chat section that says otherwise scrolls itself.
+  const fill = fills ?? section === "chat";
   return (
     <NavContext.Provider value={{ sections, section, owner }}>
       <NavDrawerContext.Provider value={openDrawer}>
@@ -306,7 +314,7 @@ export default function Shell({
                 <strong>{title(section)}</strong>
               </a>
             </header>
-            <main className={contentClass(section)}>{children}</main>
+            <main className={contentClass(section, fill)}>{children}</main>
           </div>
         </div>
       </NavDrawerContext.Provider>
