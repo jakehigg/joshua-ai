@@ -335,6 +335,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_owner_slug_live
 CREATE UNIQUE INDEX IF NOT EXISTS ux_workspaces_shared_slug_live
     ON workspaces (slug) WHERE shared AND status <> 'archived';
 
+-- The name of the template a workspace was made from, or '' for a workspace
+-- made by hand (joshua_core.workspace_templates). The workspace holds a copy
+-- of the setup, so the column is plain text and references nothing: a change
+-- of the template leaves the workspace as it is, and a delete of the template
+-- leaves the name standing.
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS template TEXT NOT NULL DEFAULT '';
+
+-- The workspace templates: the whole setup of a new workspace, as an admin
+-- writes it (joshua_core.workspace_templates). `name` is what the new
+-- workspace dialog shows and what a workspace records. `servers` are the MCP
+-- servers the workspace gets, and a person sees the template only when they
+-- may use every one of them. `repositories` are the addresses of the `repo`
+-- items the create adds. `notes` is the start text of the notes of the
+-- workspace, and a repository and the notes may hold the placeholder
+-- `{person}`. `notify` is NULL for the default of the instance, and `agent`
+-- and `title` are '' for none. Nothing reads this table until a row exists.
+CREATE TABLE IF NOT EXISTS workspace_templates (
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name         TEXT NOT NULL UNIQUE,
+    description  TEXT NOT NULL DEFAULT '',
+    agent        TEXT NOT NULL DEFAULT ''
+                 CHECK (agent = '' OR agent ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
+    servers      JSONB NOT NULL DEFAULT '[]'::jsonb,
+    repositories JSONB NOT NULL DEFAULT '[]'::jsonb,
+    notes        TEXT NOT NULL DEFAULT '',
+    notify       TEXT CHECK (notify IS NULL
+                             OR notify IN ('none', 'questions', 'questions+finishes')),
+    title        TEXT NOT NULL DEFAULT '',
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS workspace_items (
     id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,

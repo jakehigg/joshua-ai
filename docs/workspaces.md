@@ -29,6 +29,7 @@ reads them.
 | `notify` | `none` (default), `questions`, or `questions+finishes`. |
 | `agent` | The agent of the workspace: the slug of an agent of the library, or `""` (default) for none. It sets how Joshua writes here and the servers the thread may call. See [The agent](#the-agent). |
 | `status` | `active`, `paused`, or `archived`. `archived` means closed: it frees the name for a new workspace, and the closed row keeps its own slug. `archived_at` is the stamp of the close, and null for every other status. |
+| `template` | The name of the template the workspace was made from, or `""` for one made by hand. The workspace holds a copy of that setup, so a change or a delete of the template leaves it as it is. See [Templates](#templates). |
 
 An item is a link: a `kind` (`document`, `artifact`, `plan`, `wiki`,
 `tasks_project`, `task`, `assignment`, `developer_task`, `pr`, `link`, `file`,
@@ -650,6 +651,73 @@ workspace with `direction` `inject` and `meta` `{"source": "normal_chat",
 "seen": false}`. Core sets `seen` to true after the workspace turn that showed
 them. There is no schema change.
 
+## Templates
+
+A template holds the whole setup of a new workspace. A person picks one in the
+new workspace dialog, and the workspace starts with that setup: they tick no
+server, pick no agent, and add no repository by hand.
+
+| Field | Meaning |
+|---|---|
+| `name` | A short name, unique over the instance. The dialog shows it, and the workspace records it. Letters, digits, spaces, dots, dashes and underscores, 60 characters at most. |
+| `description` | One or two sentences, shown under the name. |
+| `agent` | The agent of the workspace, or `""` for none. |
+| `servers` | The MCP servers the workspace gets, ticked at the create. |
+| `repositories` | The repositories of the workspace, as addresses. The create writes each one as a `repo` item. |
+| `notes` | The start text of the notes of the workspace, in `## ` sections. |
+| `notify` | The notify setting of the workspace. Empty keeps the default of the instance. |
+| `title` | The default title of the workspace. The person changes it in the dialog. |
+
+A repository and the notes may hold the placeholder `{person}`, which becomes
+the id of the person who makes the workspace. With it,
+`gitlab.example.net/{person}/games` becomes `gitlab.example.net/alex/games` for
+`alex`.
+
+### Who sees a template
+
+**An admin writes a template.** An admin is a person with the `owner` role: the
+role that opens Admin in the viewer. The Templates page under Admin makes,
+changes and deletes one. A member and a guest get 403 from every admin route.
+
+**A person sees a template only when they may use every server of it.** The
+check is the allow list of each server, the same one the gateway applies, with
+the identities of that person. A template they may not use is not in their
+list: the dialog does not show it as disabled.
+
+### What the create does
+
+The dialog fills its fields from the template the person picks: the title, the
+agent, the servers and the notify setting. Nothing is locked, so the person
+changes a filled field before they make the workspace. "No template" is the
+first entry of the list, and it gives the dialog of today.
+
+The server applies the template itself, and trusts no field the client filled
+in from it:
+
+1. It checks the servers of the template against the allow lists again,
+   because an allow list can change between the open of the dialog and the
+   create. A server the person may not use refuses the whole workspace, with a
+   line that names the server (422). It never makes a workspace with fewer
+   servers.
+2. It fills `{person}` in each repository and in the notes.
+3. It checks each repository the way it checks a repository a person adds by
+   hand. One that fails refuses the whole workspace and names it (422).
+4. It writes the notes document with the notes of the template, and each
+   repository as a `repo` item.
+5. It records the name of the template on the workspace, so the viewer says
+   "Made from &lt;template&gt;" under the title.
+
+**The workspace gets a copy of the setup.** A later change of the template, and
+a delete of it, leave every workspace made from it as it is.
+
+### The Templates page
+
+The page lists each template with its name, its servers, and how many
+workspaces were made from it. The editor shows each MCP server of the instance
+as a checkbox. A server that no person outside the admins may use gets a
+warning, because a member would not see the template at all; the save goes
+through all the same.
+
 ## Routes
 
 The viewer calls `/v1/workspaces` on core. The caller names the person with the
@@ -665,7 +733,8 @@ Every `{slug}` below is a ref: a slug, an id, or two segments
 | Route | Use |
 |---|---|
 | `GET /v1/workspaces?status=` | List the workspaces the person reaches, the newest activity in the thread first. |
-| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `agent`, `members`. `members` makes it shared. A taken shared slug answers 409 with the slug. The create also writes the notes document and pins it as the first item. |
+| `POST /v1/workspaces` | Create one: `title`, `goal`, `model`, `servers`, `notify`, `agent`, `members`, `template`. `members` makes it shared. A taken shared slug answers 409 with the slug. The create also writes the notes document and pins it as the first item. `template` is the name of a template, and the server applies it (see Templates). |
+| `GET /v1/workspaces/templates` | The templates this person may use: the ones whose servers they may all use. |
 | `GET`, `PATCH /v1/workspaces/{slug}` | Read or change: `title`, `goal`, `notes`, `servers`, `model`, `notify`, `agent`, `status`. `notes` is the body of the notes document, which the answer also names as `notes_url`: a read gives the body, a write replaces it with every section, so the person changes a rule here. Notes longer than `workspaces.notes_max_chars` are 422. A `status` of `archived` closes it, which frees its name for a new workspace and keeps its own slug. No route changes the people, and no route changes a slug. |
 | `GET`, `POST /v1/workspaces/{slug}/items` | List or add items. The assignments container adds the outputs of a run that started in a workspace here, as the person of the run. |
 | `PATCH`, `DELETE /v1/workspaces/{slug}/items/{id}` | Change `pinned` or `seen`, or remove an item. |
@@ -964,7 +1033,12 @@ compose and on Kubernetes, and it adds no container.
   counts again after each mark.
 - The new workspace dialog asks for a title, a goal (optional), a model, and
   the servers. The servers start at the default set of the instance (below),
-  and a tick or an untick in the dialog wins. "Shared" offers the other people
+  and a tick or an untick in the dialog wins. Above the fields stands "Start
+  from a template", the templates this person may use, with "No template"
+  first: a pick fills in the title, the agent, the servers and the notify
+  setting, and the person changes any of them before they create the workspace
+  (see [Templates](#templates)). The list is there only when the person may
+  use at least one template. "Shared" offers the other people
   of the roster as checkboxes
   and shows the address the workspace will take; Create waits until at least
   one person is picked. A title whose shared slug is taken says so. The dialog
@@ -1065,6 +1139,7 @@ read of one workspace carry one field that core does not give: `charm` (above).
 |---|---|
 | `GET`, `POST /api/v1/workspaces` | `GET`, `POST /v1/workspaces` |
 | `GET /api/v1/workspaces/options` | `GET /v1/workspaces/options` |
+| `GET /api/v1/workspaces/templates` | `GET /v1/workspaces/templates` |
 | `GET`, `PATCH /api/v1/workspaces/{slug}` | `GET`, `PATCH /v1/workspaces/{slug}` |
 | `GET`, `POST /api/v1/workspaces/{slug}/items` | `GET`, `POST /v1/workspaces/{slug}/items` |
 | `PATCH`, `DELETE /api/v1/workspaces/{slug}/items/{id}` | the same on core |
@@ -1080,8 +1155,15 @@ member of the roster but the caller, each with an `id`, a `name`, and the
 servers a new workspace starts with). The `servers` of a person are kept to
 the servers of `servers`, so a server this instance hides from the caller is
 named in no entry of `people`. The description is the optional
-`description` of the server in `mcp:`. Without it, the name is used. The slug
-`options` is reserved.
+`description` of the server in `mcp:`. Without it, the name is used. The slugs
+`options` and `templates` are reserved.
+
+The Templates page of the admin area reads and writes the templates under
+`/api/v1/admin/templates`: `GET` lists them, `POST` makes one,
+`POST /api/v1/admin/templates/{name}` changes one, and
+`POST /api/v1/admin/templates/{name}/remove` deletes one. Each one proxies
+core's `/admin/workspace-templates` routes. They are the owner's alone: a
+member and a guest get 403.
 
 The chat routes take `workspace` (a ref, two segments for a workspace on
 screen): `POST
@@ -1149,5 +1231,8 @@ rest as people are added.
 
 An empty setting ticks nothing. A workspace that exists already does not
 change: the set applies at the create alone.
+
+A template ticks its own servers: the person who picks one gets the servers of
+the template in place of the default set (see [Templates](#templates)).
 
 See [config.md](config.md#workspaces).

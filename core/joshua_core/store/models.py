@@ -123,6 +123,32 @@ WORKSPACE_STATUSES = ("active", "paused", "archived")
 
 
 @dataclass(frozen=True)
+class WorkspaceTemplate:
+    """The whole setup of a new workspace, as an admin writes it.
+
+    A person picks a template in the new workspace dialog and the workspace
+    starts with this setup (``joshua_core.workspace_templates``). ``name`` is
+    short and unique, and a workspace keeps it in its ``template`` column. A
+    repository and the notes may hold the placeholder ``{person}``, which
+    becomes the id of the person who makes the workspace. ``notify`` is None
+    for "the default of the instance", and ``agent``, ``title`` and ``notes``
+    are empty for "none".
+    """
+
+    id: str
+    name: str
+    description: str = ""
+    agent: str = ""
+    servers: tuple[str, ...] = ()
+    repositories: tuple[str, ...] = ()
+    notes: str = ""
+    notify: str | None = None
+    title: str = ""
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class Workspace:
     """One place in Chat for a large piece of work. The thread of a workspace is
     the conversation of the channel ``workspace:<id>``."""
@@ -145,6 +171,10 @@ class Workspace:
     # sets the words and the tools of the thread.
     agent: str = ""
     status: str = "active"
+    # The name of the template this workspace was made from, or ``""``. The
+    # workspace holds a copy of that setup, so a later change of the template
+    # leaves it as it is, and a delete of the template leaves this name.
+    template: str = ""
     # A shared workspace is one thread that several people write in. ``members``
     # holds the ids beside the owner, and they never change after the create.
     shared: bool = False

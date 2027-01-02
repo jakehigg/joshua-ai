@@ -39,6 +39,11 @@ Routes:
 - ``POST /admin/inference/check`` — send one short prompt to each distinct
   server, model, and credential of the ``inference`` jobs, and return the
   outcome of each job. The error text holds no key.
+- ``GET``, ``POST /admin/workspace-templates``,
+  ``POST /admin/workspace-templates/{name}``,
+  ``POST /admin/workspace-templates/{name}/remove`` — the workspace templates
+  (``joshua_core.workspace_templates``). The callers of ``AUTH_CALLERS`` reach
+  them too, because the viewer serves the Templates page to the owner.
 - ``GET /admin/update`` — the running release and the latest release of the
   repository in ``admin.update_repo`` (``{current, latest, url, checked_at,
   error}``). Core keeps the answer for six hours, so a page load makes no call
@@ -195,6 +200,17 @@ def authorize_settings(request: Request) -> JSONResponse | None:
     alone, the way it serves the roster (``joshua_core.settings_api``).
     """
     return _authorize_admin_or_auth(request, "may not read or change the settings")
+
+
+def authorize_templates(request: Request) -> JSONResponse | None:
+    """The guard of the workspace template routes: an admin caller, or one of
+    ``AUTH_CALLERS``.
+
+    The viewer is in ``AUTH_CALLERS``, and it serves the Templates page to the
+    owner alone, the way it serves the roster
+    (``joshua_core.workspace_templates``).
+    """
+    return _authorize_admin_or_auth(request, "may not change the workspace templates")
 
 
 def _people_error(exc: people.PeopleError) -> JSONResponse:

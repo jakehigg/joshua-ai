@@ -9,7 +9,10 @@
 // here", the notify mode of the signed-in person: it governs the `notify_user`
 // tool, it is theirs alone, and it saves as it changes. A shared workspace carries a two-person icon
 // beside its title and names its people under it, "Alex, Mia". They are not in
-// the drawer: they are set at the create and never change. A workspace Joshua
+// the drawer: they are set at the create and never change. A workspace made
+// from a template says "Made from <template>" under the title, and holds its
+// own copy of that setup: a later change of the template leaves it as it is.
+// A workspace Joshua
 // is working for, or one that waits for a person, carries the charm of that
 // beside the title too (WorkCharm.tsx).
 
@@ -32,7 +35,10 @@ import { ServerChecklist } from "./ServerChecklist";
 import { SharedMark } from "./SharedMark";
 import { WorkCharm } from "./WorkCharm";
 
-const NOTIFY: [Notify, string][] = [
+/** When Joshua writes to the phone about a workspace, as a person reads it.
+ * The new workspace dialog shows the same words for a template that fills the
+ * setting in (NewWorkspace.tsx). */
+export const NOTIFY: [Notify, string][] = [
   ["none", "Never"],
   ["questions", "Questions"],
   ["questions+finishes", "Questions and finishes"],
@@ -290,6 +296,9 @@ export function WorkspaceHeader({
           <WorkCharm charm={workspace.charm} />
         </h1>
         {workspace.shared && <People workspace={workspace} />}
+        {workspace.template !== undefined && workspace.template !== "" && (
+          <span className="subtitle">Made from {workspace.template}</span>
+        )}
         {workspace.status !== "active" && <span className="subtitle">{workspace.status}</span>}
         {workspace.goal && <span className="subtitle ws-goal">{workspace.goal}</span>}
       </div>

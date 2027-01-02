@@ -80,6 +80,7 @@ from joshua_core.turns import RepoMessageClaims, TurnService, build_router
 from joshua_core.update import running_version
 from joshua_core.usage_api import build_usage_router
 from joshua_core.workspace_notes import migrate_notes
+from joshua_core.workspace_templates import build_templates_router
 from joshua_core.workspaces_api import build_workspaces_router
 
 logger = get_logger("core")
@@ -619,6 +620,7 @@ def build_app() -> FastAPI:
     app.include_router(build_transcript_router())
     app.include_router(build_usage_router())
     app.include_router(build_workspaces_router())
+    app.include_router(build_templates_router())
     app.include_router(build_limits_router())
     app.state.forwarder = ModelForwarder()
     app.include_router(app.state.forwarder.router)

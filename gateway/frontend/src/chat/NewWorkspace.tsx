@@ -1,5 +1,14 @@
-// The new workspace dialog: title, goal, model, the agent, the servers, and
-// whether the workspace is shared. The agent sets how Joshua writes here, and
+// The new workspace dialog: the template, the title, the goal, the model, the
+// agent, the servers, and whether the workspace is shared.
+// "Start from a template" stands above the fields and lists the templates this
+// person may use: an admin writes them (Admin → Templates), and a person sees
+// only the ones whose servers they may all use. "No template" is the first
+// entry and gives the plain dialog. A pick fills in the title, the agent, the
+// servers and the notify setting, and the person may change each one before
+// they create the workspace. The repositories and the start notes of a
+// template stay on the server: the create applies them and fills in the
+// placeholder `{person}`.
+// The agent sets how Joshua writes here, and
 // an agent that names tools keeps the thread to those servers, inside the ones
 // each person of the workspace may use. The servers start at the
 // default set of the instance, which the owner writes as
@@ -22,13 +31,20 @@ import { ApiError, errorText } from "../api/client";
 import {
   createWorkspace,
   getOptions,
+  listTemplates,
   SHARED,
   slugOf,
+  type Notify,
   type Options,
+  type Template,
   type Workspace,
 } from "../api/workspaces";
 import { GrowTextarea, scrollFieldIntoView } from "./GrowTextarea";
 import { ServerChecklist } from "./ServerChecklist";
+import { NOTIFY } from "./WorkspaceHeader";
+
+/** The first entry of the template list: the plain dialog. */
+export const NO_TEMPLATE = "No template";
 
 export function NewWorkspace({
   onClose,
@@ -38,13 +54,18 @@ export function NewWorkspace({
   onCreated: (workspace: Workspace) => void;
 }) {
   const [options, setOptions] = useState<Options | null>(null);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  // The name of the template the person picked, or "" for none.
+  const [template, setTemplate] = useState("");
   const [title, setTitle] = useState("");
   const [goal, setGoal] = useState("");
   const [model, setModel] = useState("");
   const [agent, setAgent] = useState("");
+  const [notify, setNotify] = useState<Notify | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   // Whether the person has touched the checklist. Until they do, the servers
-  // follow the pre-pick, which the roster of a shared workspace narrows.
+  // follow the pre-pick, which the roster of a shared workspace narrows. A
+  // template fills the list, so picking one counts as their own pick.
   const [ownPick, setOwnPick] = useState(false);
   const [shared, setShared] = useState(false);
   const [members, setMembers] = useState<string[]>([]);
@@ -56,10 +77,32 @@ export function NewWorkspace({
     getOptions()
       .then((o) => live && setOptions(o))
       .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "no options"));
+    // A template list that does not load is no template list: the dialog then
+    // works as it did before templates, and says nothing of its own.
+    listTemplates()
+      .then((list) => live && setTemplates(list))
+      .catch(() => undefined);
     return () => {
       live = false;
     };
   }, []);
+
+  // The pick of a template fills each field it holds. The person may change
+  // any of them after: nothing here locks a field.
+  const pickTemplate = (name: string) => {
+    setTemplate(name);
+    const found = templates.find((t) => t.name === name);
+    if (found === undefined) {
+      setOwnPick(false);
+      setNotify(null);
+      return;
+    }
+    if (found.title !== "") setTitle(found.title);
+    setAgent(found.agent);
+    setNotify(found.notify);
+    setPicked(found.servers);
+    setOwnPick(true);
+  };
 
   // The pre-pick: the default servers of the instance, kept to the ones every
   // other person of a shared workspace may use. A person who has ticked a
@@ -92,8 +135,10 @@ export function NewWorkspace({
       ...(goal.trim() ? { goal: goal.trim() } : {}),
       ...(model ? { model } : {}),
       ...(agent ? { agent } : {}),
+      ...(notify ? { notify } : {}),
       servers: picked,
       ...(shared ? { members } : {}),
+      ...(template ? { template } : {}),
     })
       .then(onCreated)
       .catch((err: unknown) => {
@@ -111,6 +156,36 @@ export function NewWorkspace({
       <form className="ws-dialog" role="dialog" aria-modal="true" aria-label="New workspace" onSubmit={submit} onFocus={scrollFieldIntoView}>
         <h2>New workspace</h2>
         <div className="ws-body">
+        {templates.length > 0 && (
+          <fieldset className="ws-servers">
+            <legend className="j-field-label">Start from a template</legend>
+            <label className="ws-server">
+              <input
+                type="radio"
+                name="ws-template"
+                checked={template === ""}
+                onChange={() => pickTemplate("")}
+              />
+              <span>
+                <strong>{NO_TEMPLATE}</strong>
+              </span>
+            </label>
+            {templates.map((t) => (
+              <label key={t.name} className="ws-server">
+                <input
+                  type="radio"
+                  name="ws-template"
+                  checked={template === t.name}
+                  onChange={() => pickTemplate(t.name)}
+                />
+                <span>
+                  <strong>{t.name}</strong>
+                  {t.description !== "" && <span className="j-meta"> {t.description}</span>}
+                </span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         <label className="j-field-label" htmlFor="ws-title">
           Title
         </label>
@@ -141,6 +216,24 @@ export function NewWorkspace({
             </option>
           ))}
         </select>
+        {notify !== null && (
+          <>
+            <label className="j-field-label" htmlFor="ws-notify">
+              Messages to your phone
+            </label>
+            <select
+              id="ws-notify"
+              value={notify}
+              onChange={(e) => setNotify(e.target.value as Notify)}
+            >
+              {NOTIFY.map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <label className="ws-person">
           <input
             type="checkbox"

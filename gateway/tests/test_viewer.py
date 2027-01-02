@@ -276,6 +276,8 @@ PATH_SAMPLES = {
     "path": "pizza.md",
     "cid": "1",
     "id": "1",
+    # The name of a workspace template.
+    "name": "Code-review",
 }
 
 

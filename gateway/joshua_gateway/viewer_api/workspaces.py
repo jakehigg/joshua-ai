@@ -3,6 +3,9 @@
 - ``GET`` and ``POST /api/v1/workspaces`` list and create.
 - ``GET /api/v1/workspaces/options`` gives the servers (a name and one line),
   the models, and the people that the person may pick.
+- ``GET /api/v1/workspaces/templates`` gives the workspace templates the person
+  may use: the ones whose servers they may all use. The new workspace dialog
+  lists them.
 - ``GET`` and ``PATCH /api/v1/workspaces/{slug}`` read and change one.
 - ``GET`` and ``POST /api/v1/workspaces/{slug}/items`` list and add items.
 - ``PATCH`` and ``DELETE /api/v1/workspaces/{slug}/items/{id}`` change
@@ -155,6 +158,12 @@ async def create(request: Request, person: Person) -> JSONResponse:
 
 async def options(request: Request, person: Person) -> JSONResponse:
     return await _call(request, person, "GET", "/options", write=False)
+
+
+async def workspace_templates(request: Request, person: Person) -> JSONResponse:
+    """The workspace templates this person may use. Core filters the list by
+    the servers of each template, so a template they may not use is not in it."""
+    return await _call(request, person, "GET", "/templates", write=False)
 
 
 async def read(request: Request, person: Person) -> JSONResponse:

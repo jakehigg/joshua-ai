@@ -95,6 +95,7 @@ def test_each_route_proxies_to_core_with_the_person_and_the_token(client, core) 
         ("get", BASE, "GET", "/v1/workspaces", None),
         ("post", BASE, "POST", "/v1/workspaces", {"title": "Solar"}),
         ("get", BASE + "/options", "GET", "/v1/workspaces/options", None),
+        ("get", BASE + "/templates", "GET", "/v1/workspaces/templates", None),
         ("get", BASE + "/solar", "GET", "/v1/workspaces/solar", None),
         ("patch", BASE + "/solar", "PATCH", "/v1/workspaces/solar", {"goal": "g"}),
         ("get", BASE + "/solar/items", "GET", "/v1/workspaces/solar/items", None),
@@ -194,9 +195,11 @@ def test_a_two_segment_ref_reaches_core_whole(client, core) -> None:
         request = core.requests[-1]
         assert (request.method, request.url.path) == (method, path), url
         assert request.url.params["person"] == "alex"
-    # The options route is a name, never a ref.
+    # The options and templates routes are names, never a ref.
     assert client.get(BASE + "/options", auth=ALEX).status_code == 200
     assert core.requests[-1].url.path == "/v1/workspaces/options"
+    assert client.get(BASE + "/templates", auth=ALEX).status_code == 200
+    assert core.requests[-1].url.path == "/v1/workspaces/templates"
 
 
 def test_the_status_filter_of_the_list_goes_to_core(client, core) -> None:
@@ -215,6 +218,7 @@ def test_a_guest_is_403_on_every_route_and_core_hears_nothing(client, core) -> N
         ("get", BASE),
         ("post", BASE),
         ("get", BASE + "/options"),
+        ("get", BASE + "/templates"),
         ("patch", BASE + "/a"),
         ("delete", BASE + "/a/items/b"),
         ("post", BASE + "/a/read"),

@@ -21,10 +21,16 @@ checked before the body is read. A ``person`` that is not a member of
   beside the name. A closed workspace also carries ``archived_at``, the stamp
   of its close; it is null for every other one.
 - ``POST /v1/workspaces`` creates one (``title``, ``goal``, ``model``,
-  ``servers``, ``notify``, ``agent``, ``members``). The slug comes from the
-  title. The create also makes the channel ``workspace:<id>`` and its
-  conversation, writes the notes document of the workspace, and pins that
-  document as the first item (``role`` ``notes``).
+  ``servers``, ``notify``, ``agent``, ``members``, ``template``). The slug
+  comes from the title. The create also makes the channel ``workspace:<id>``
+  and its conversation, writes the notes document of the workspace, and pins
+  that document as the first item (``role`` ``notes``).
+  ``template`` is the name of a workspace template, and the server applies it:
+  it checks the servers of the template against the allow lists again, fills
+  ``{person}`` in each repository and in the notes, writes the repositories as
+  ``repo`` items, and records the name on the workspace
+  (``joshua_core.workspace_templates``). A field the body sends wins over the
+  one of the template, so the person changes a filled field in the dialog.
   ``members`` makes it a shared workspace: one thread that the owner and the
   members write in. The slug of a shared workspace is one for everyone, so a
   taken one answers 409 and names it. The people are set here and never
@@ -56,6 +62,9 @@ checked before the body is read. A ``person`` that is not a member of
   the servers they may use, kept to the servers of this caller, so the dialog
   of a shared workspace pre-picks the servers all of its people can use and
   names no server the instance hides from the caller.
+- ``GET /v1/workspaces/templates`` gives the workspace templates this person
+  may use: the ones whose servers they may all use. A template they may not
+  use is not in the list (``joshua_core.workspace_templates``).
 - ``GET /v1/workspaces/of-item?ref=`` gives the workspace of the person that
   holds the item ``ref``, or ``workspace`` null. The viewer asks it where the
   comments of a document go.
@@ -118,6 +127,7 @@ from joshua_shared.repo_address import normalize_repo_address
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from joshua_core import workspace_jobs
+from joshua_core import workspace_templates as templates
 from joshua_core.agents import AGENT_SLUG_RE, KIND_WORKSPACE, list_agents, workspace_agent
 from joshua_core.engine.workspace import WorkspaceBlock
 from joshua_core.store.models import (
@@ -180,7 +190,9 @@ class _Body(BaseModel):
 
 
 class CreateBody(_Body):
-    title: str = Field(min_length=1, max_length=200)
+    # A template gives the title of a workspace the person did not name, so an
+    # empty title is checked after the template is applied.
+    title: str = Field(default="", max_length=200)
     goal: str = Field(default="", max_length=4000)
     model: str | None = Field(default=None, max_length=200)
     servers: list[str] = Field(default_factory=list, max_length=100)
@@ -190,6 +202,9 @@ class CreateBody(_Body):
     # The other people of a shared workspace. They are set at the create and
     # never change, so no body below holds them.
     members: list[str] = Field(default_factory=list, max_length=100)
+    # The name of the workspace template to start from, or "" for none. The
+    # server applies the template itself (``joshua_core.workspace_templates``).
+    template: str = Field(default="", max_length=templates.NAME_MAX)
 
 
 class PatchBody(_Body):
@@ -325,6 +340,7 @@ def workspace_json(workspace: Workspace) -> dict[str, Any]:
         "notify": workspace.notify,
         "agent": workspace.agent,
         "status": workspace.status,
+        "template": workspace.template,
         "shared": workspace.shared,
         "members": list(workspace.members),
         "channel": workspace.channel_id,
@@ -581,34 +597,87 @@ def build_workspaces_router() -> APIRouter:
 
     @router.post(WORKSPACES_PATH)
     async def create_workspace(request: Request):  # type: ignore[no-untyped-def]
+        """Make one workspace, by hand or from a template.
+
+        With a ``template``, the server applies the setup itself and trusts no
+        field the client filled in from it: it checks the servers of the
+        template against the allow lists again, fills ``{person}`` in each
+        repository and in the notes, and writes the repositories as ``repo``
+        items. A field the body sends wins over the one of the template, so a
+        person changes a filled field in the dialog; a field it does not send
+        comes from the template.
+        """
         denied, person_id, _ = await _scope(request)
         if denied is not None:
             return denied
+        assert person_id is not None
         try:
             body = CreateBody.model_validate_json(await request.body())
         except ValidationError as exc:
             return _invalid(exc)
-        settings = request.app.state.ctx.settings
-        servers = _dedupe(body.servers)
+        ctx = request.app.state.ctx
+        settings = ctx.settings
+        sent = body.model_fields_set
+        template = None
+        notes = ""
+        repositories: list[str] = []
+        if body.template.strip():
+            template = await ctx.repo.get_workspace_template(body.template.strip())
+            if template is None:
+                return JSONResponse(
+                    {
+                        "error": "invalid request",
+                        "detail": f"unknown template: {body.template.strip()}",
+                    },
+                    status_code=422,
+                )
+            # The allow lists can change between the open of the dialog and the
+            # create, so the access is checked here too, on the servers of the
+            # template and not on the ones the client sent.
+            refused = templates.refuse_servers(settings, person_id, template)
+            if refused is not None:
+                return refused
+            repositories, refusal = templates.repositories_of(template, person_id)
+            if refusal:
+                return JSONResponse(
+                    {"error": "invalid request", "detail": refusal}, status_code=422
+                )
+            notes = templates.fill(template.notes, person_id)
+        title = (body.title or (template.title if template else "")).strip()
+        if not title:
+            return JSONResponse(
+                {"error": "invalid request", "detail": "A workspace needs a title."},
+                status_code=422,
+            )
+        servers = _dedupe(
+            body.servers if "servers" in sent or template is None else list(template.servers)
+        )
+        agent = (body.agent if "agent" in sent or template is None else template.agent).strip()
+        notify = (
+            body.notify
+            if "notify" in sent or template is None or template.notify is None
+            else template.notify
+        )
         members = _dedupe(body.members)
         refused = (
             _check_people(settings, person_id, members)
             or _check_servers(settings, [person_id, *members], servers)
             or _check_model(settings, body.model)
-            or _check_agent(body.agent.strip())
+            or _check_agent(agent)
         )
         if refused is not None:
             return refused
         try:
-            workspace = await request.app.state.ctx.repo.create_workspace(
+            workspace = await ctx.repo.create_workspace(
                 person_id,
-                body.title.strip(),
+                title,
                 goal=body.goal.strip(),
                 model=(body.model or "").strip() or None,
                 servers=servers,
-                notify=body.notify,
-                agent=body.agent.strip(),
+                notify=notify,
+                agent=agent,
                 members=members,
+                template=template.name if template is not None else "",
             )
         except SlugTaken as taken:
             # The slug of a shared workspace is one for everyone, and no number
@@ -616,9 +685,43 @@ def build_workspaces_router() -> APIRouter:
             return JSONResponse({"error": str(taken), "slug": taken.slug}, status_code=409)
         # The notes of the workspace are a document, and it is the first item
         # of the panel, so the workspace has both from its first turn.
-        await ensure_notes(request.app.state.ctx.repo, workspace)
-        logger.info({"message": "workspace created", "workspace": workspace.id})
+        await ensure_notes(ctx.repo, workspace, notes=notes)
+        for address in repositories:
+            await ctx.repo.add_workspace_item(
+                workspace.id,
+                "repo",
+                address,
+                address,
+                added_by="person",
+                state=WORKSPACE_REPO_LIVE,
+            )
+        logger.info(
+            {
+                "message": "workspace created",
+                "workspace": workspace.id,
+                "template": workspace.template,
+            }
+        )
         return JSONResponse(workspace_json(workspace), status_code=201)
+
+    @router.get(WORKSPACES_PATH + "/" + templates.TEMPLATES_ROUTE)
+    async def list_templates(request: Request):  # type: ignore[no-untyped-def]
+        """The workspace templates this person may use.
+
+        A template is in the list only when the person may use every server of
+        it, by the allow lists the gateway applies
+        (``joshua_core.workspace_templates``). A template they may not use is
+        not in their list at all, so the dialog never shows one it cannot
+        start.
+        """
+        denied, person_id, _ = await _scope(request)
+        if denied is not None:
+            return denied
+        assert person_id is not None
+        ctx = request.app.state.ctx
+        rows = await ctx.repo.list_workspace_templates()
+        mine = templates.for_person(ctx.settings, person_id, rows)
+        return JSONResponse({"templates": [templates.template_json(t) for t in mine]})
 
     @router.get(WORKSPACES_PATH + "/options")
     async def get_options(request: Request):  # type: ignore[no-untyped-def]
